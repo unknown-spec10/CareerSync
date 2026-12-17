@@ -1303,4 +1303,131 @@ describe('StudentProfile', () => {
     await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
     expect(main.style.getPropertyValue('--scroll-pad-bottom')).toBe('0px')
   })
+
+  it('triggers non-blocking POST /api/applicant/{id}/generate-recommendations and refreshes recommendations after it settles when recommendations_refresh_needed is true', async () => {
+    const user = userEvent.setup()
+    let resolveGenerate
+    api.post.mockImplementation((url) => {
+      if (url === `/api/applicant/${parsedResume.id}/generate-recommendations`) {
+        return new Promise((resolve) => {
+          resolveGenerate = resolve
+        })
+      }
+      if (url === '/api/student/resume/preview-token') {
+        return Promise.resolve({ data: { preview_token: PREVIEW_TOKEN } })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'Go'],
+        recommendations_refresh_needed: true,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(1)
+    })
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    // Form exits edit mode and shows success toast without waiting for the follow-up POST.
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+
+    // Follow-up POST fires without bypass_cooldown.
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/applicant/${parsedResume.id}/generate-recommendations`
+      )
+    })
+    // Recommendations reload waits until the follow-up POST settles.
+    expect(
+      api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+    ).toHaveLength(1)
+
+    await act(async () => {
+      resolveGenerate({ data: { status: 'success', job_recommendations_count: 5 } })
+    })
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
+  })
+
+  it('skips POST /api/applicant/{id}/generate-recommendations when recommendations_refresh_needed is false', async () => {
+    const user = userEvent.setup()
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'SQL'],
+        recommendations_refresh_needed: false,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
+    expect(api.post).not.toHaveBeenCalledWith(
+      expect.stringContaining('/generate-recommendations')
+    )
+  })
+
+  it('keeps the saved profile state intact and still succeeds when the follow-up generate-recommendations call rejects', async () => {
+    const user = userEvent.setup()
+    api.post.mockImplementation((url) => {
+      if (url === `/api/applicant/${parsedResume.id}/generate-recommendations`) {
+        return Promise.reject({
+          response: { status: 500, data: { detail: 'Recommendation engine unavailable' } },
+        })
+      }
+      return Promise.reject(new Error(`unexpected POST ${url}`))
+    })
+    api.patch.mockResolvedValue({
+      data: {
+        ...parsedResume,
+        skills: ['Python', 'React', 'Rust'],
+        recommendations_refresh_needed: true,
+      },
+    })
+
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    expect(screen.queryByText('Recommendation engine unavailable')).not.toBeInTheDocument()
+    expect(screen.queryByText('Failed to update profile')).not.toBeInTheDocument()
+    expect(screen.getByText('Rust')).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/applicant/${parsedResume.id}/generate-recommendations`
+      )
+    })
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
+      ).toHaveLength(2)
+    })
+  })
 })
