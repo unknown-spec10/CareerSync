@@ -151,6 +151,11 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
     : null
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
+  const resumeLabel = typeof app.resume_label === 'string' ? app.resume_label.trim() : ''
+  const resumeFilename = typeof app.resume_filename === 'string' ? app.resume_filename.trim() : ''
+  const displayResume = resumeLabel || resumeFilename
+  const resumeTooltip =
+    resumeFilename && resumeFilename !== displayResume ? resumeFilename : displayResume || undefined
   const coverLetterText = typeof app.cover_letter === 'string' ? app.cover_letter.trim() : ''
   const hasCoverLetter = Boolean(coverLetterText)
   const hasJobId = Boolean(app.job_id)
@@ -229,6 +234,16 @@ function ApplicationCard({ app, laneId, index, onPrepareAI, onOfferDecision, onW
           <div className="flex items-center gap-1.5 text-caption text-ink-muted mb-3">
             <Clock className="w-3.5 h-3.5" />
             <span>Applied {formattedDate}</span>
+          </div>
+        )}
+
+        {displayResume && (
+          <div
+            className="flex items-center gap-1.5 text-caption text-ink-muted mb-3 min-w-0"
+            title={resumeTooltip}
+          >
+            <FileText className="w-3.5 h-3.5 text-ink-subtle shrink-0" aria-hidden="true" />
+            <span className="truncate">Resume: {displayResume}</span>
           </div>
         )}
 
