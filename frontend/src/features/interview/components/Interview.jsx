@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX } from 'lucide-react'
+import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX, WifiOff } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -198,7 +198,110 @@ function PaneResizeControls({
   )
 }
 
-export default function Interview({ iv, onEnded }) {
+function InterviewWorkspaceSkeleton({ blurred = false }) {
+  const pulse = blurred ? '' : 'animate-pulse'
+  return (
+    <div
+      aria-hidden="true"
+      className={`flex-1 min-h-0 flex flex-col overflow-hidden ${
+        blurred ? 'opacity-50 blur-sm pointer-events-none select-none' : ''
+      }`}
+    >
+      <div className="h-12 shrink-0 bg-surface-raised border-b border-hairline px-md flex items-center justify-between gap-sm">
+        <div className="flex items-center gap-sm min-w-0">
+          <div className={`h-5 w-48 max-w-[40vw] rounded bg-hairline/80 ${pulse}`} />
+          <div className={`hidden lg:block h-6 w-24 rounded-pill bg-surface-sunken ${pulse}`} />
+          <div className="h-7 px-sm rounded-full bg-canvas border border-hairline flex items-center justify-center">
+            <span className="font-mono text-caption text-ink-muted tabular-nums">00:00</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-xs shrink-0">
+          <div className={`w-8 h-8 rounded bg-surface-sunken border border-hairline ${pulse}`} />
+          <div className={`w-8 h-8 rounded bg-surface-sunken border border-hairline ${pulse}`} />
+          <div className="h-8 px-sm xl:px-md rounded bg-surface-raised border border-hairline flex items-center font-body text-caption text-ink-muted">
+            Pause
+          </div>
+          <div className="h-8 px-sm xl:px-md rounded bg-surface-raised border border-hairline flex items-center font-body text-caption text-ink-muted">
+            End Interview
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-hidden flex">
+        <section
+          className="flex flex-col border-r border-hairline min-h-0 overflow-hidden bg-canvas"
+          style={{ flexBasis: `${DEFAULT_MAIN_PCT}%` }}
+        >
+          <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-sm flex items-center gap-md">
+            <span className="h-full px-xs border-b-2 border-primary flex items-center font-body text-body text-ink">
+              Problem Statement
+            </span>
+            <span className="h-full px-xs border-b-2 border-transparent flex items-center font-body text-body text-ink-muted">
+              Code Editor
+            </span>
+          </div>
+          <div className="flex-1 min-h-0 p-lg flex flex-col gap-lg overflow-hidden">
+            <div className="flex flex-col gap-sm">
+              <div className={`h-6 w-2/3 rounded bg-hairline/80 ${pulse}`} />
+              <div className={`h-4 w-full rounded bg-surface-sunken ${pulse}`} />
+              <div className={`h-4 w-11/12 rounded bg-surface-sunken ${pulse}`} />
+              <div className={`h-4 w-4/5 rounded bg-surface-sunken ${pulse}`} />
+            </div>
+            <div className="p-md rounded-lg border border-hairline bg-surface-raised flex flex-col gap-sm">
+              <div className={`h-4 w-32 rounded bg-hairline/80 ${pulse}`} />
+              <div className={`h-4 w-3/4 rounded bg-surface-sunken ${pulse}`} />
+              <div className={`h-4 w-1/2 rounded bg-surface-sunken ${pulse}`} />
+            </div>
+            <div className="flex-1 min-h-0 p-md rounded-lg border border-hairline bg-surface-raised flex flex-col gap-sm">
+              <div className={`h-4 w-1/3 rounded bg-surface-sunken ${pulse}`} />
+              <div className={`h-4 w-1/2 rounded bg-surface-sunken ${pulse}`} />
+              <div className={`h-4 w-2/5 rounded bg-surface-sunken ${pulse}`} />
+            </div>
+          </div>
+        </section>
+
+        <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
+          <div className="h-10 shrink-0 border-b border-hairline px-sm grid grid-cols-2">
+            <span className="h-full border-b-2 border-primary flex items-center justify-center font-body text-body text-ink">
+              Interviewer
+            </span>
+            <span className="h-full border-b-2 border-transparent flex items-center justify-center font-body text-body text-ink-muted">
+              AI Assistant
+            </span>
+          </div>
+          <div className="flex-1 min-h-0 p-md flex flex-col gap-md overflow-hidden">
+            <div className="flex items-start gap-sm">
+              <div className={`w-8 h-8 rounded-full bg-hairline/80 shrink-0 ${pulse}`} />
+              <div className="flex-1 rounded-lg bg-canvas border border-hairline p-md flex flex-col gap-xs">
+                <div className={`h-3.5 w-full rounded bg-surface-sunken ${pulse}`} />
+                <div className={`h-3.5 w-5/6 rounded bg-surface-sunken ${pulse}`} />
+              </div>
+            </div>
+            <div className="flex items-start gap-sm justify-end">
+              <div className="w-4/5 rounded-lg bg-surface-sunken p-md flex flex-col gap-xs">
+                <div className={`h-3.5 w-full rounded bg-hairline/80 ${pulse}`} />
+                <div className={`h-3.5 w-2/3 rounded bg-hairline/80 ${pulse}`} />
+              </div>
+            </div>
+            <div className="mt-auto h-11 w-full rounded-lg bg-canvas border border-hairline" />
+          </div>
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+export default function Interview({
+  iv,
+  onEnded,
+  hydrationState,
+  unavailableReason = 'missing',
+  otherActiveSession = null,
+  retrying = false,
+  onRetry,
+  onBackToLobby,
+  onResumeOtherSession,
+}) {
   const [leftTab, setLeftTab] = useState('editor')
   const [split, setSplit] = useState(false)
   const [splitPct, setSplitPct] = useState(DEFAULT_SPLIT_PCT)
@@ -211,6 +314,8 @@ export default function Interview({ iv, onEnded }) {
   const [endError, setEndError] = useState('')
   const endDialogRef = useRef(null)
   const wrapUpOpenedRef = useRef(false)
+  const effectiveState = hydrationState || (iv.session ? 'ready' : 'unavailable')
+  const isReadyWorkspace = effectiveState === 'ready' && Boolean(iv.session)
 
   useEffect(() => {
     if (iv.wrapUp && !wrapUpOpenedRef.current) {
@@ -222,10 +327,13 @@ export default function Interview({ iv, onEnded }) {
   }, [iv.wrapUp])
 
   useEffect(() => {
-    if (showEndModal) endDialogRef.current?.showModal()
-  }, [showEndModal])
+    if (!isReadyWorkspace || !showEndModal) return
+    const el = endDialogRef.current
+    if (el && !el.open) el.showModal()
+  }, [isReadyWorkspace, showEndModal])
 
   useEffect(() => {
+    if (!isReadyWorkspace) return
     const el = endDialogRef.current
     if (!el) return
     const onClose = () => {
@@ -234,16 +342,16 @@ export default function Interview({ iv, onEnded }) {
     }
     el.addEventListener('close', onClose)
     return () => el.removeEventListener('close', onClose)
-  }, [])
+  }, [isReadyWorkspace])
 
   const onConfirmEnd = async () => {
     if (ending) return
     setEnding(true)
     setEndError('')
     try {
-      await iv.endInterview()
+      const endedSessionId = await iv.endInterview()
       endDialogRef.current?.close()
-      onEnded?.()
+      onEnded?.(endedSessionId)
     } catch (err) {
       setEndError(
         getApiError(err, 'Could not end the interview. Check your connection and try again.')
@@ -253,10 +361,147 @@ export default function Interview({ iv, onEnded }) {
     }
   }
 
-  if (!iv.session) {
+  if (!isReadyWorkspace) {
+    const isLoading = effectiveState === 'loading'
+    const isError = effectiveState === 'error'
+    const isAbandoned = unavailableReason === 'abandoned'
+    const hasOtherActive = Boolean(otherActiveSession?.session_id)
+
     return (
-      <div className="h-full flex items-center justify-center font-body text-body text-ink-muted bg-canvas">
-        No active session — join from the lobby.
+      <div
+        className="h-full overflow-hidden flex flex-col bg-canvas relative"
+        aria-busy={isLoading || retrying ? 'true' : undefined}
+      >
+        <div aria-live="polite" className="sr-only">
+          {iv.announcement}
+        </div>
+        {isLoading && (
+          <span role="status" className="sr-only">
+            Loading interview workspace…
+          </span>
+        )}
+
+        <InterviewWorkspaceSkeleton blurred={!isLoading} />
+
+        {isError && (
+          <div
+            role="region"
+            aria-labelledby="recovery-card-title"
+            className="absolute inset-0 z-20 flex items-center justify-center p-lg bg-canvas/40"
+          >
+            <div
+              role="alert"
+              className="w-full max-w-lg rounded-xl border border-hairline bg-surface-raised p-xl shadow-soft-lg flex flex-col gap-lg"
+            >
+              <div className="flex items-start gap-md">
+                <div className="w-10 h-10 rounded-lg bg-warning/15 text-warning-ink flex items-center justify-center shrink-0">
+                  <WifiOff size={20} aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-xs">
+                  <h1 id="recovery-card-title" className="font-display text-title text-ink">
+                    Couldn't reconnect to your interview
+                  </h1>
+                  <p className="font-body text-body text-ink-muted text-pretty">
+                    We ran into a temporary connection issue while loading your session. Your 10-credit session and saved work are safe.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-hairline bg-canvas px-md py-sm flex flex-wrap items-center justify-between gap-md">
+                <div className="flex items-center gap-sm">
+                  <span aria-hidden="true" className="w-2 h-2 rounded-full bg-warning shrink-0" />
+                  <span className="font-body text-caption text-ink-muted">
+                    Session status: <span className="text-ink font-medium">Connection interrupted</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-sm">
+                  <span aria-hidden="true" className="w-2 h-2 rounded-full bg-primary shrink-0" />
+                  <span className="font-body text-caption text-ink-muted">
+                    Saved work: <span className="text-ink font-medium">Protected</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-sm pt-xs">
+                <button
+                  type="button"
+                  onClick={() => onBackToLobby?.()}
+                  className="px-md py-sm rounded-lg bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors"
+                >
+                  Back to lobby
+                </button>
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => onRetry?.()}
+                  className="px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity disabled:opacity-60"
+                >
+                  {retrying ? 'Reconnecting…' : 'Retry connection'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!isLoading && !isError && (
+          <div
+            role="region"
+            aria-labelledby="unavailable-card-title"
+            className="absolute inset-0 z-20 flex items-center justify-center p-lg bg-canvas/40"
+          >
+            <div className="w-full max-w-lg rounded-xl border border-hairline bg-surface-raised p-xl shadow-soft-lg flex flex-col gap-lg">
+              <div className="flex items-start gap-md">
+                <div className="w-10 h-10 rounded-lg bg-surface-overlay text-ink-muted flex items-center justify-center shrink-0">
+                  <AlertCircle size={20} aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-xs">
+                  <h1 id="unavailable-card-title" className="font-display text-title text-ink">
+                    {isAbandoned ? 'This interview session has ended' : 'Interview session unavailable'}
+                  </h1>
+                  <p className="font-body text-body text-ink-muted text-pretty">
+                    {isAbandoned
+                      ? 'This interview was ended before evaluation and can no longer be resumed. Return to the lobby to start a new session.'
+                      : "We couldn't find an active interview at this link. It may have ended or belong to another account."}
+                  </p>
+                </div>
+              </div>
+
+              {hasOtherActive && (
+                <div className="rounded-lg border border-hairline bg-canvas px-md py-sm flex items-center justify-between gap-md">
+                  <span className="font-body text-caption text-ink-muted truncate">
+                    Active session in progress:{' '}
+                    <span className="text-ink font-medium">
+                      {otherActiveSession.problem?.title || 'Live interview'}
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-sm pt-xs">
+                <button
+                  type="button"
+                  onClick={() => onBackToLobby?.()}
+                  className={
+                    hasOtherActive
+                      ? 'px-md py-sm rounded-lg bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors'
+                      : 'px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity'
+                  }
+                >
+                  Back to lobby
+                </button>
+                {hasOtherActive && (
+                  <button
+                    type="button"
+                    onClick={() => onResumeOtherSession?.(otherActiveSession.session_id)}
+                    className="px-md py-sm rounded-lg bg-primary text-white font-body text-body hover:opacity-90 transition-opacity"
+                  >
+                    Resume active interview
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     )
   }

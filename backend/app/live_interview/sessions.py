@@ -669,30 +669,10 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
     }
 
 
-@router.get("/active")
-def get_active_session(
-    db: DBSession = Depends(get_db),
-    current_user=Depends(require_role("student")),
-):
-    """Caller's latest CREATED/ACTIVE session with full UI state — the
-    reload-resume path (a refresh must not orphan a paid session). Scoped
-    per applicant: never another user's session."""
-    applicant = _get_applicant(current_user, db)
-    session = db.scalars(
-        select(LiveSession)
-        .where(
-            LiveSession.applicant_id == applicant.id,
-            LiveSession.status.in_(("created", "active", "paused")),
-        )
-        .order_by(LiveSession.created_at.desc())
-        .limit(1)
-    ).first()
-    if session is None:
-        return {"status": "none"}
+def _session_hydration_payload(db: DBSession, session: LiveSession) -> dict:
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
     elapsed = elapsed_seconds(session)
-
     transcript = _session_transcript(db, session)
     role_out = _session_role(session)
     return {
@@ -713,6 +693,29 @@ def get_active_session(
         "copilot_log": _session_copilot_log(notepad),
         "execution_enabled": execution_enabled(),
     }
+
+
+@router.get("/active")
+def get_active_session(
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Caller's latest CREATED/ACTIVE session with full UI state — the
+    reload-resume path (a refresh must not orphan a paid session). Scoped
+    per applicant: never another user's session."""
+    applicant = _get_applicant(current_user, db)
+    session = db.scalars(
+        select(LiveSession)
+        .where(
+            LiveSession.applicant_id == applicant.id,
+            LiveSession.status.in_(("created", "active", "paused")),
+        )
+        .order_by(LiveSession.created_at.desc())
+        .limit(1)
+    ).first()
+    if session is None:
+        return {"status": "none"}
+    return _session_hydration_payload(db, session)
 
 
 @router.post("/{session_id}/abandon")
@@ -1272,6 +1275,19 @@ def coach_ai_guru(
 ):
     """Answer a follow-up coaching question grounded in the caller's AI Guru profile."""
     return _ai_guru_coach(body, db, current_user)
+
+
+@router.get("/{session_id}")
+def get_session(
+    session_id: str,
+    db: DBSession = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Full UI hydration state for a specific applicant-owned session by ID."""
+    applicant = _get_applicant(current_user, db)
+    session = get_owned_live_session(session_id, applicant, db)
+    assert session is not None
+    return _session_hydration_payload(db, session)
 
 
 # Legacy-path alias: the frontend's AI Guru page (and existing bookmarks)

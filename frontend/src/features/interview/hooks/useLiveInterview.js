@@ -154,6 +154,8 @@ export default function useLiveInterview() {
   const pendingBargeInRef = useRef(null)
   const startVoiceInputRef = useRef(null)
   const greetedRef = useRef(false)
+  const transcriptRef = useRef(transcript)
+  transcriptRef.current = transcript
 
   const notify = useCallback((text) => {
     setNotice(text)
@@ -492,6 +494,11 @@ export default function useLiveInterview() {
     return data
   }, [])
 
+  const fetchSession = useCallback(async (sessionId) => {
+    const { data } = await api.get(`${LIVE_BASE}/${encodeURIComponent(sessionId)}`)
+    return data
+  }, [])
+
   /** Lobby join: create (flat-credit charge server-side) + start, then the
    *  workspace page resumes from /active. Errors propagate with a readable
    *  message (402 insufficient credits etc.) for the lobby to render.
@@ -601,9 +608,14 @@ export default function useLiveInterview() {
       setNotice('')
       setCopilotNotice('')
       setAnnouncement('')
-      setTranscript(
-        (state.transcript || []).map((t) => ({ id: ++idRef.current, role: t.role, text: t.text, ts: t.ts }))
-      )
+      const restoredTranscript = (state.transcript || []).map((t) => ({
+        id: ++idRef.current,
+        role: t.role,
+        text: t.text,
+        ts: t.ts,
+      }))
+      transcriptRef.current = restoredTranscript
+      setTranscript(restoredTranscript)
       const restoredCopilot = []
       for (const entry of state.copilot_log || []) {
         if (entry.prompt) {
@@ -658,6 +670,9 @@ export default function useLiveInterview() {
       const { data } = await api.post(`${LIVE_BASE}/${sid}/pause`)
       pausedRef.current = true
       setPaused(true)
+      if (transcriptRef.current.length === 0) {
+        greetedRef.current = false
+      }
       const remaining =
         typeof data?.remaining_sec === 'number' ? data.remaining_sec : remainingRef.current
       setClockRemaining(remaining, false)
@@ -690,8 +705,13 @@ export default function useLiveInterview() {
       lastActivityRef.current = Date.now()
       if (remaining <= 0) {
         enterWrapUp('time_expired')
-      } else if (dirtyRef.current) {
-        scheduleSnapshot()
+      } else {
+        if (dirtyRef.current) {
+          scheduleSnapshot()
+        }
+        if (transcriptRef.current.length === 0) {
+          sendGreeting()
+        }
       }
       setAnnouncement('Interview resumed.')
       return true
@@ -702,7 +722,7 @@ export default function useLiveInterview() {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [enterWrapUp, scheduleSnapshot, setClockRemaining])
+  }, [enterWrapUp, scheduleSnapshot, sendGreeting, setClockRemaining])
 
   const send = useCallback(
     (text) => {
@@ -1093,6 +1113,7 @@ export default function useLiveInterview() {
     setWrapUpReason(null)
     setSaveStatus('idle')
     setLastSavedAt(null)
+    transcriptRef.current = []
     setTranscript([])
     setCopilot([])
     setRunResult(null)
@@ -1266,6 +1287,7 @@ export default function useLiveInterview() {
     resumeSession,
     flushSnapshot,
     refreshActive,
+    fetchSession,
     loadProblems,
     refreshHistory,
     sendGreeting,
