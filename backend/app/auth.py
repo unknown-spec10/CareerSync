@@ -9,9 +9,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import bcrypt
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
-from jose import JWTError, jwt
+from jwt import PyJWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -228,7 +229,7 @@ def get_password_hash(password: str) -> str:
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token (embeds issued-at for revocation checks)."""
     to_encode = data.copy()
-    now = utcnow()
+    now = utcnow().replace(tzinfo=timezone.utc)
     to_encode.setdefault("iat", now)
     if expires_delta:
         expire = now + expires_delta
@@ -269,7 +270,7 @@ def decode_access_token(token: str) -> dict:
     try:
         payload = jwt.decode(token, _active_secret_key(), algorithms=[ALGORITHM])
         return payload
-    except JWTError:
+    except PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",

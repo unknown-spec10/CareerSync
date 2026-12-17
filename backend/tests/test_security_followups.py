@@ -118,6 +118,59 @@ def test_token_revoked_when_iat_equals_password_changed_at(env):
     assert _token_is_revoked({"sub": str(user.id), "iat": same_second_iat + 1}, user) is False
 
 
+def test_hs256_wire_compatibility_and_invalid_token_401(env):
+    """Prior HS256 tokens decode cleanly; expired, malformed, or wrong-key tokens raise 401."""
+    import base64
+    import datetime
+    import hashlib
+    import hmac
+    import json
+
+    from fastapi import HTTPException
+
+    import app.auth as auth_module
+
+    def _b64url(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    def _sign_hs256(payload: dict, secret: str) -> str:
+        header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+        body = _b64url(json.dumps(payload, separators=(",", ":")).encode())
+        sig = hmac.new(secret.encode(), f"{header}.{body}".encode(), hashlib.sha256).digest()
+        return f"{header}.{body}.{_b64url(sig)}"
+
+    now_epoch = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    legacy_token = _sign_hs256(
+        {"sub": "71", "role": "student", "iat": now_epoch, "exp": now_epoch + 600},
+        auth_module._active_secret_key(),
+    )
+    decoded = decode_access_token(legacy_token)
+    assert decoded["sub"] == "71"
+    assert decoded["role"] == "student"
+    assert decoded["iat"] == now_epoch
+
+    # Newly created tokens carry UTC integer epoch iat/exp claims.
+    created = decode_access_token(create_access_token({"sub": "71", "role": "student"}))
+    assert isinstance(created["iat"], int)
+    assert isinstance(created["exp"], int)
+    assert abs(created["iat"] - now_epoch) <= 5
+    assert created["exp"] > created["iat"]
+
+    expired_token = create_access_token(
+        {"sub": "71"}, expires_delta=datetime.timedelta(seconds=-10)
+    )
+    wrong_key_token = _sign_hs256(
+        {"sub": "71", "iat": now_epoch, "exp": now_epoch + 600},
+        "wrong_secret_key_that_is_definitely_not_active_123456",
+    )
+    for bad_token in (expired_token, wrong_key_token, "not-a-jwt", "a.b.c"):
+        with pytest.raises(HTTPException) as exc_info:
+            decode_access_token(bad_token)
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.detail == "Could not validate credentials"
+        assert exc_info.value.headers == {"WWW-Authenticate": "Bearer"}
+
+
 # ---------------------------------------------------------------------------
 # Change-password stamps the revocation timestamp
 # ---------------------------------------------------------------------------

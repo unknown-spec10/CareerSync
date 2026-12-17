@@ -59,17 +59,13 @@ cryptography==51.0.1
     #   -c requirements.lock
     #   google-auth
     #   pdfminer-six
-    #   python-jose
+    #   pyjwt
 distlib==0.4.5
     # via virtualenv
 dnspython==2.9.2
     # via
     #   -c requirements.lock
     #   email-validator
-ecdsa==0.19.2
-    # via
-    #   -c requirements.lock
-    #   python-jose
 email-validator==2.4.0
     # via
     #   -c requirements.lock
@@ -252,8 +248,6 @@ pyasn1==0.6.5
     # via
     #   -c requirements.lock
     #   pyasn1-modules
-    #   python-jose
-    #   rsa
 pyasn1-modules==0.4.2
     # via
     #   -c requirements.lock
@@ -278,6 +272,11 @@ pydantic-settings==2.16.4
     #   -r requirements.txt
 pygments==2.21.0
     # via pytest
+pyjwt==2.15.1
+    # via
+    #   -c requirements.lock
+    #   -r requirements.txt
+    #   pyjwt
 pypdfium2==5.15.2
     # via
     #   -c requirements.lock
@@ -300,10 +299,6 @@ python-dotenv==1.2.4
     #   -r requirements.txt
     #   pydantic-settings
     #   uvicorn
-python-jose==3.5.0
-    # via
-    #   -c requirements.lock
-    #   -r requirements.txt
 python-multipart==0.0.34
     # via
     #   -c requirements.lock
@@ -324,10 +319,6 @@ requests==2.34.2
     #   -r requirements.txt
     #   google-api-core
     #   google-cloud-storage
-rsa==4.9.1
-    # via
-    #   -c requirements.lock
-    #   python-jose
 ruff==0.17.7
     # via -r requirements-dev.txt
 scikit-learn==1.4.0
@@ -338,10 +329,6 @@ scipy==1.17.1
     # via
     #   -c requirements.lock
     #   scikit-learn
-six==1.17.0
-    # via
-    #   -c requirements.lock
-    #   ecdsa
 sqlalchemy==2.1.10
     # via
     #   -c requirements.lock
