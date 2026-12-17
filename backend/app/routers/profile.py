@@ -34,7 +34,12 @@ from ..db import (
     Upload,
     User,
 )
-from ..db.helpers import active_job_criteria, latest_applicant_for_user
+from ..db.helpers import (
+    active_job_criteria,
+    active_resumes_for_applicant,
+    latest_applicant_for_user,
+    primary_active_resume_for_applicant,
+)
 from ..recommendation.locking import get_applicant_lock
 from ..resume import profile_view
 from ..resume.pointer import METADATA_FILE_NAME
@@ -119,30 +124,23 @@ def _clean_profile_entries(
     return cleaned
 
 
-def _primary_active_resume(db: Session, applicant_id: int) -> Upload | None:
-    """Return the applicant's primary active resume (newest active resume as fallback)."""
-    return db.scalars(
-        select(Upload)
-        .where(
-            Upload.applicant_id == applicant_id,
-            Upload.file_type == "resume",
-            Upload.archived_at.is_(None),
-        )
-        .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        .limit(1)
-    ).first()
-
-
 def _resolve_owned_resume(
     db: Session,
-    applicant: Applicant,
+    applicant: Applicant | None,
     upload_id: int | None,
     *,
     allow_archived: bool = False,
+    forbidden_detail: str = "Access denied. You can only access your own resumes.",
+    missing_applicant_detail: str | None = None,
 ) -> Upload:
     """Resolve an owned resume by id, or fall back to the applicant's primary active resume."""
     if upload_id is None:
-        upload = _primary_active_resume(db, applicant.id)
+        if applicant is None:
+            raise HTTPException(
+                status_code=404,
+                detail=missing_applicant_detail or "No resume uploaded yet",
+            )
+        upload = primary_active_resume_for_applicant(db, applicant.id)
         if not upload:
             raise HTTPException(status_code=404, detail="No resume uploaded yet")
         return upload
@@ -151,12 +149,14 @@ def _resolve_owned_resume(
         select(Upload).where(Upload.id == upload_id, Upload.file_type == "resume").limit(1)
     ).first()
     if not upload or (not allow_archived and upload.archived_at is not None):
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if upload.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only access your own resumes.",
+        detail = (
+            missing_applicant_detail
+            if applicant is None and missing_applicant_detail is not None
+            else "Resume not found"
         )
+        raise HTTPException(status_code=404, detail=detail)
+    if applicant is None or upload.applicant_id != applicant.id:
+        raise HTTPException(status_code=403, detail=forbidden_detail)
     return upload
 
 
@@ -179,7 +179,7 @@ def _build_student_profile_response(
     current_user: User,
     db: Session,
 ) -> dict[str, Any]:
-    upload = _primary_active_resume(db, applicant.id)
+    upload = primary_active_resume_for_applicant(db, applicant.id)
     resume_filename = upload.file_name if upload else None
     primary_resume_id = upload.id if upload else None
 
@@ -547,17 +547,7 @@ def list_student_resumes(
     if not applicant:
         return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
 
-    uploads_list = list(
-        db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        ).all()
-    )
+    uploads_list = active_resumes_for_applicant(db, applicant.id)
     if not uploads_list:
         return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
 
@@ -586,18 +576,13 @@ def update_student_resume(
 ):
     """Rename a resume label and/or promote it to be the student's primary resume."""
     applicant = latest_applicant_for_user(db, current_user.id)
-    target = db.scalars(
-        select(Upload)
-        .where(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
-        .limit(1)
-    ).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if not applicant or target.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only manage your own resumes.",
-        )
+    target = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=False,
+        forbidden_detail="Access denied. You can only manage your own resumes.",
+    )
 
     if payload.label is not None:
         target.label = payload.label
@@ -666,18 +651,13 @@ def delete_student_resume(
     primary if the primary resume was removed.
     """
     applicant = latest_applicant_for_user(db, current_user.id)
-    target = db.scalars(
-        select(Upload)
-        .where(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
-        .limit(1)
-    ).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if not applicant or target.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only manage your own resumes.",
-        )
+    target = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=False,
+        forbidden_detail="Access denied. You can only manage your own resumes.",
+    )
 
     was_primary = bool(target.is_primary)
     storage_path = target.storage_path
@@ -757,21 +737,13 @@ def mint_resume_preview_token(
     JWTs are NOT accepted in the URL.
     """
     applicant = latest_applicant_for_user(db, current_user.id)
-    if not applicant:
-        if upload_id is not None:
-            exists = db.scalars(
-                select(Upload.id)
-                .where(Upload.id == upload_id, Upload.file_type == "resume")
-                .limit(1)
-            ).first()
-            if exists:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Access denied. You can only access your own resumes.",
-                )
-        raise HTTPException(status_code=404, detail="No resume uploaded yet")
-
-    _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
+    _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=True,
+        missing_applicant_detail="No resume uploaded yet",
+    )
 
     from ..auth import create_access_token as _create_token
 
@@ -843,21 +815,13 @@ def preview_resume(
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     applicant = latest_applicant_for_user(db, user.id)
-    if not applicant:
-        if upload_id is not None:
-            exists = db.scalars(
-                select(Upload.id)
-                .where(Upload.id == upload_id, Upload.file_type == "resume")
-                .limit(1)
-            ).first()
-            if exists:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Access denied. You can only access your own resumes.",
-                )
-        raise HTTPException(status_code=404, detail="Applicant profile not found")
-
-    upload = _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
+    upload = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=True,
+        missing_applicant_detail="Applicant profile not found",
+    )
 
     # Check if the storage path is a local file path (from legacy database entries)
     is_local_path = (

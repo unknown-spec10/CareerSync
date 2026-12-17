@@ -21,7 +21,7 @@ from ..db import (
     UserFeedback,
     active_job_criteria,
 )
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import latest_applicant_for_user, primary_active_resume_for_applicant
 from ..schemas import (
     JobApplicationCreate,
     JobApplicationResponse,
@@ -99,16 +99,7 @@ def apply_to_job(
             )
         chosen_upload_id = selected_upload.id
     else:
-        primary_upload = db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-            .limit(1)
-        ).first()
+        primary_upload = primary_active_resume_for_applicant(db, applicant.id)
         if primary_upload is not None:
             chosen_upload_id = primary_upload.id
 
