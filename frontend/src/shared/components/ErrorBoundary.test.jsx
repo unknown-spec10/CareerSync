@@ -37,6 +37,7 @@ describe('ErrorBoundary — role-aware recovery, support escalation, and inline 
       configurable: true,
       value: originalLocation,
     })
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -148,5 +149,48 @@ describe('ErrorBoundary — role-aware recovery, support escalation, and inline 
     expect(wrapper.className).not.toContain('min-h-screen')
     expect(wrapper.className).toContain('min-h-full')
     expect(screen.getByText(/we kept your navigation intact/i)).toBeInTheDocument()
+  })
+
+  it('shows Show Technical Details when import.meta.env.DEV is true and error has a stack', () => {
+    vi.stubEnv('DEV', true)
+    const err = new Error('Dev stack boom')
+    err.stack = 'Error: Dev stack boom\n    at Thrower (ErrorBoundary.test.jsx:13:9)'
+
+    render(
+      <ErrorBoundary>
+        <Thrower error={err} />
+      </ErrorBoundary>
+    )
+
+    expect(screen.getByText('Show Technical Details')).toBeInTheDocument()
+    expect(screen.getByText(/at Thrower \(ErrorBoundary\.test\.jsx:13:9\)/)).toBeInTheDocument()
+  })
+
+  it('hides Show Technical Details when import.meta.env.DEV is false', () => {
+    vi.stubEnv('DEV', false)
+    const err = new Error('Prod stack boom')
+    err.stack = 'Error: Prod stack boom\n    at Thrower (ErrorBoundary.test.jsx:13:9)'
+
+    render(
+      <ErrorBoundary>
+        <Thrower error={err} />
+      </ErrorBoundary>
+    )
+
+    expect(screen.queryByText('Show Technical Details')).not.toBeInTheDocument()
+  })
+
+  it('hides Show Technical Details when error.stack is missing even in DEV mode', () => {
+    vi.stubEnv('DEV', true)
+    const err = new Error('No stack boom')
+    err.stack = ''
+
+    render(
+      <ErrorBoundary>
+        <Thrower error={err} />
+      </ErrorBoundary>
+    )
+
+    expect(screen.queryByText('Show Technical Details')).not.toBeInTheDocument()
   })
 })

@@ -3,6 +3,7 @@ import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw } from 'lucide-rea
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
@@ -78,8 +79,9 @@ const TransactionHistoryPage = () => {
   if (loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="surface-card p-6">
-          <div className="animate-pulse space-y-4">
+        <div role="status" className="surface-card p-6">
+          <span className="sr-only">Loading credit transactions...</span>
+          <div aria-hidden="true" className="animate-pulse space-y-4">
             <div className="h-6 bg-surface-sunken rounded-card w-1/4"></div>
             {[...Array(5)].map((_, i) => (
               <div key={i} className="h-20 bg-surface-sunken rounded-card"></div>
@@ -90,8 +92,19 @@ const TransactionHistoryPage = () => {
     )
   }
 
+  const transactionsStatusMessage = loadError
+    ? ''
+    : filteredTransactions.length === 0
+      ? filter === 'all'
+        ? 'No transactions found.'
+        : `No ${filter} transactions found.`
+      : filter === 'all'
+        ? `Showing ${filteredTransactions.length} ${filteredTransactions.length === 1 ? 'transaction' : 'transactions'}.`
+        : `Showing ${filteredTransactions.length} ${filter} ${filteredTransactions.length === 1 ? 'transaction' : 'transactions'}.`
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 text-ink font-body">
+      <LiveRegion message={transactionsStatusMessage} />
       <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="eyebrow mb-2">Credits</p>

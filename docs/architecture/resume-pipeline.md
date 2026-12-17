@@ -32,7 +32,9 @@
 | `backend/scripts/expand_unrecognized_skills.py` | Offline job that reads the queue and enriches the taxonomy (`--apply`, `--limit`) |
 | `backend/app/embedding_tasks.py` | `parse_resume_task()` — the real worker: persist, review entry, embed, recommend |
 | `backend/app/tasks/dispatch.py` | Schedules the parse as an in-process `BackgroundTasks` task; raises when the caller supplied none |
-| `backend/app/routers/resume.py` | `POST /upload`, `POST /api/upload/resume`, `POST /parse/{applicant_id}` |
+| `backend/app/resume/pdf_generator.py` | Server-rendered ATS PDF builder (ReportLab templates, bounded section overrides) |
+| `backend/app/resume/linkedin_import.py` | Offline LinkedIn "Save to PDF" parser used by the import route |
+| `backend/app/routers/resume.py` | `POST /upload`, `POST /api/upload/resume`, `POST /parse/{applicant_id}`, ATS generation and LinkedIn import |
 | `backend/app/routers/profile.py` | `GET /api/student/resume/scorecard`, `GET /api/student/resume/preview` |
 
 The taxonomy curator is deliberately **not** in this package: `backend/app/tasks/skill_taxonomy.py` appends skills to the taxonomy JSON (Google Custom Search when keys exist) and is only reached from the offline script, never from a parse.
@@ -75,6 +77,10 @@ An explicit re-parse of a stored `.txt` that predates the character cap answers 
 ### ATS scorecard
 
 `GET /api/student/resume/scorecard` (`?job_id=` optional) reads the caller's `llm_parsed_records.normalized` and calls `score_resume()` in `backend/app/resume/ats_scorer.py`. The total is a weighted average of five sub-scores: keyword match 35%, completeness 20%, formatting 15%, experience depth 20%, contact information 10%, clamped to 0–100 and returned with `breakdown`, `target_job_title`, and at most six `suggestions`. Keywords come from the target job's `required_skills` when `job_id` is given; otherwise `_market_top_skills()` ranks the `required_skills` of publicly visible jobs (top 20, cached per engine for 600 s) and falls back to a static nine-skill list only when no job is visible. Formatting is floored at 50.
+
+### Resume builder and LinkedIn import
+
+`POST /api/student/resumes/generate` renders an ATS PDF from the parsed profile with `reportlab` (`backend/app/resume/pdf_generator.py`) and stores it in the resume library (subject to the 10-resume cap); optional per-version overrides are schema-bounded (item caps, 2,000-character text cap, nesting depth) and never mutate the master profile. `POST /api/student/resumes/import-linkedin` parses a LinkedIn exported PDF through `backend/app/resume/linkedin_import.py` offline, fills missing personal fields and merges new education/experience/skills entries into `LLMParsedRecord.normalized` without overwriting existing curated values, resets `needs_review`, and can generate and store an ATS PDF (`generate_pdf=true`) in the same request. Both routes are student-only, rate-limited, and run PDF generation/storage work in a worker thread.
 
 ### File-type routing
 

@@ -583,7 +583,7 @@ const LearningPathPage = () => {
         {skillGapEntries.length > 0 && (
           <div className="surface-card p-6 md:p-8 mb-8">
             <h2 className="app-section-title mb-5 flex items-center gap-3">
-              <Target size={24} className="text-warning" aria-hidden="true" />
+              <Target size={24} className="text-warning-ink" aria-hidden="true" />
               Key Focus Areas
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">

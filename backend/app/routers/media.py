@@ -15,6 +15,7 @@ bucket migration can never break an existing row.
 """
 
 from pathlib import Path
+from typing import Annotated
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Response
@@ -36,7 +37,6 @@ def avatar_public_url(user_id: int) -> str:
     return f"{base}/api/media/avatar/{user_id}"
 
 
-_AVATAR_MARKER = "avatars/"
 # The upload gate accepts these types. The same allowlist is applied on the read
 # side because a legacy row (or a direct bucket write) may point at any object.
 _AVATAR_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -128,7 +128,7 @@ def _neutral_placeholder_svg() -> bytes:
 @router.get("/api/media/avatar/{user_id}")
 def get_avatar(
     user_id: int,
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Stream a user's avatar (public; only this user's avatar key is reachable)."""
     user = db.scalars(select(User).where(User.id == user_id)).first()

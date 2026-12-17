@@ -13,7 +13,7 @@ import {
   Bookmark,
   X
 } from 'lucide-react'
-import { checkSkillMatch } from '../../../shared/utils/skillMatch'
+import { checkSkillMatch, normalizeMatchScore } from '../../../shared/utils/skillMatch'
 import JobDescription from './JobDescription'
 
 // One chip language for the card. Metadata (location, work type, experience,
@@ -24,6 +24,15 @@ const CHIP_BASE =
 const CHIP_ON = 'border-success/25 bg-success/10 text-success-ink'
 const CHIP_OFF = 'border-hairline bg-surface-sunken text-ink-muted'
 const SKILL_CHIP = 'inline-flex items-center rounded-pill border px-2 py-0.5 text-[10px] font-semibold'
+
+const MATCH_BADGE_BASE =
+  'inline-flex items-center rounded-pill border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap'
+
+function getMatchScoreTierClass(score) {
+  if (score >= 90) return 'border-success/25 bg-success/10 text-success-ink'
+  if (score >= 75) return 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
+  return 'border-warning/25 bg-warning/10 text-warning-ink'
+}
 
 const JobCard = React.memo(({
   job,
@@ -44,82 +53,114 @@ const JobCard = React.memo(({
     onOpenDetails(job)
   }
 
+  const rawScore = rec?.normalizedScore ?? rec?.match_score ?? rec?.score
+  const normalizedScore =
+    typeof rawScore === 'number' && Number.isFinite(rawScore)
+      ? normalizeMatchScore(rawScore)
+      : null
+  const matchScore = normalizedScore !== null ? Math.round(normalizedScore) : null
+  const showTriageActions = Boolean(showApplicantFeatures && (onToggleSave || onDismiss))
+
   return (
     <div
       className="app-reveal surface-card surface-card-interactive p-6 flex flex-col h-full relative overflow-hidden group"
     >
-      <div className="flex justify-between items-start mb-3 gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start gap-3 mb-1.5">
-            <div className="w-11 h-11 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
-              <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 className="font-display text-title leading-tight mb-1 text-ink group-hover:text-primary-600 dark:group-hover:text-primary-400 transition-colors line-clamp-2">{job.title}</h3>
-              <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
-            </div>
+      <div className="mb-3">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="w-10 h-10 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
+            <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
           </div>
+          {(matchScore !== null || showTriageActions) && (
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              {matchScore !== null && (
+                <span className={`${MATCH_BADGE_BASE} ${getMatchScoreTierClass(matchScore)}`}>
+                  {matchScore}% Match
+                </span>
+              )}
+              {showTriageActions && onToggleSave && (
+                <button
+                  type="button"
+                  onClick={() => onToggleSave(job.id)}
+                  disabled={isTriageBusy}
+                  aria-label={isSaved ? 'Remove from saved jobs' : 'Save job'}
+                  aria-pressed={isSaved}
+                  title={isSaved ? 'Remove from saved jobs' : 'Save job'}
+                  className={`p-1.5 rounded-card transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+                    isSaved
+                      ? 'text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-500/10 hover:bg-primary-100 dark:hover:bg-primary-500/20'
+                      : 'text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 hover:bg-surface-sunken'
+                  }`}
+                >
+                  <Bookmark
+                    className="w-4 h-4"
+                    fill={isSaved ? 'currentColor' : 'none'}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+              {showTriageActions && onDismiss && (
+                <button
+                  type="button"
+                  onClick={() => onDismiss(job.id)}
+                  disabled={isTriageBusy}
+                  aria-label="Dismiss recommendation"
+                  title="Not interested"
+                  className="p-1.5 rounded-card text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
-        {showApplicantFeatures && (onToggleSave || onDismiss) && (
-          <div className="flex items-center gap-1 flex-shrink-0">
-            {onToggleSave && (
-              <button
-                type="button"
-                onClick={() => onToggleSave(job.id)}
-                disabled={isTriageBusy}
-                aria-label={isSaved ? 'Remove from saved jobs' : 'Save job'}
-                aria-pressed={isSaved}
-                title={isSaved ? 'Remove from saved jobs' : 'Save job'}
-                className={`p-1.5 rounded-card transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isSaved
-                    ? 'text-primary-600 dark:text-primary-400 bg-primary-50 dark:bg-primary-500/10 hover:bg-primary-100 dark:hover:bg-primary-500/20'
-                    : 'text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 hover:bg-surface-sunken'
-                }`}
-              >
-                <Bookmark
-                  className="w-4 h-4"
-                  fill={isSaved ? 'currentColor' : 'none'}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-            {onDismiss && (
-              <button
-                type="button"
-                onClick={() => onDismiss(job.id)}
-                disabled={isTriageBusy}
-                aria-label="Dismiss recommendation"
-                title="Not interested"
-                className="p-1.5 rounded-card text-ink-muted hover:text-ink hover:bg-surface-sunken transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        )}
+        <div className="min-w-0">
+          <h3 className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
+            <Link
+              to={`/job/${job.id}`}
+              className="hover:text-primary-600 dark:hover:text-primary-400 hover:underline underline-offset-2 transition-colors focus-visible:rounded-sm"
+            >
+              {job.title}
+            </Link>
+          </h3>
+          <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
+        </div>
       </div>
 
       {(() => {
-        const userCity = candidateCity || ''
+        const userCity = (candidateCity || '').toLowerCase().trim()
         const jobCity = (job.location_city || '').toLowerCase().trim()
+        const workType = (job.work_type || '').toLowerCase().trim()
         const isCityMatched = userCity && jobCity && (userCity.includes(jobCity) || jobCity.includes(userCity))
 
-        const showLocGreen = isCityMatched || (!job.location_city && job.work_type === 'remote')
-        const showWorkTypeGreen = job.work_type === 'remote' || job.work_type === 'hybrid'
+        const isRemoteWorkType = workType === 'remote'
+        const isRemoteLocation = (!jobCity || jobCity === 'remote') && !job.location_state
+        const isUnifiedRemote = isRemoteLocation && isRemoteWorkType
+
+        const showLocGreen = isCityMatched || isUnifiedRemote
+        const showWorkTypeGreen = isRemoteWorkType || workType === 'hybrid'
         const isExpMatched = Boolean(rec?.experience_met)
         const isCgpaMatched = Boolean(rec?.academic_met)
 
         return (
           <>
             <div className="flex flex-wrap gap-2 mb-3">
-              <div className={`${CHIP_BASE} ${showLocGreen ? CHIP_ON : CHIP_OFF}`}>
-                <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
-                <span>{job.location_city || 'Remote'}{job.location_state ? `, ${job.location_state}` : ''}</span>
-              </div>
-              <div className={`${CHIP_BASE} capitalize ${showWorkTypeGreen ? CHIP_ON : CHIP_OFF}`}>
-                <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
-                <span>{job.work_type || 'Full-time'}</span>
-              </div>
+              {isUnifiedRemote ? (
+                <div className={`${CHIP_BASE} ${CHIP_ON}`}>
+                  <MapPin className="w-3.5 h-3.5 text-success-ink" />
+                  <span>Remote</span>
+                </div>
+              ) : (
+                <>
+                  <div className={`${CHIP_BASE} ${showLocGreen ? CHIP_ON : CHIP_OFF}`}>
+                    <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
+                    <span>{job.location_city || 'Remote'}{job.location_state ? `, ${job.location_state}` : ''}</span>
+                  </div>
+                  <div className={`${CHIP_BASE} capitalize ${showWorkTypeGreen ? CHIP_ON : CHIP_OFF}`}>
+                    <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
+                    <span>{job.work_type || 'Full-time'}</span>
+                  </div>
+                </>
+              )}
               {job.min_experience_years !== null && job.min_experience_years !== undefined && (
                 <div className={`${CHIP_BASE} ${isExpMatched ? CHIP_ON : CHIP_OFF}`}>
                   <Sparkles className={`w-3.5 h-3.5 ${isExpMatched ? 'text-success-ink' : 'text-ink-subtle'}`} />
@@ -185,44 +226,35 @@ const JobCard = React.memo(({
         </div>
       )}
 
-      <div className="mt-auto pt-4 border-t border-hairline flex flex-col gap-2">
-        <div className="flex gap-2 w-full">
-          <button type="button"
-            onClick={handleOpenDetails}
-            className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
-          >
-            <span>Quick View</span>
-          </button>
-
-          {isApplied ? (
-            <button type="button"
-              disabled
-              className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-success/25 bg-success/10 px-3 text-xs font-bold text-success-ink"
-            >
-              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0" />
-              Applied
-            </button>
-          ) : (
-            <button type="button"
-              onClick={() => onApply(job)}
-              disabled={isApplying}
-              aria-busy={isApplying}
-              className="app-btn-primary app-btn-sm inline-flex flex-1 items-center justify-center gap-1.5 active:scale-95 duration-200 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isApplying
-                ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                : <Send className="h-4 w-4 shrink-0" />}
-              <span>Easy Apply</span>
-            </button>
-          )}
-        </div>
-
-        <Link
-          to={`/job/${job.id}`}
-          className="app-label text-primary-600 dark:text-primary-400 hover:underline self-center pt-0.5"
+      <div className="mt-auto pt-4 border-t border-hairline flex gap-2 w-full">
+        <button type="button"
+          onClick={handleOpenDetails}
+          className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
         >
-          View full job details
-        </Link>
+          <span>Quick View</span>
+        </button>
+
+        {isApplied ? (
+          <button type="button"
+            disabled
+            className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-success/25 bg-success/10 px-3 text-xs font-bold text-success-ink"
+          >
+            <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0" />
+            Applied
+          </button>
+        ) : (
+          <button type="button"
+            onClick={() => onApply(job)}
+            disabled={isApplying}
+            aria-busy={isApplying}
+            className="app-btn-primary app-btn-sm inline-flex flex-1 items-center justify-center gap-1.5 active:scale-95 duration-200 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isApplying
+              ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              : <Send className="h-4 w-4 shrink-0" />}
+            <span>Easy Apply</span>
+          </button>
+        )}
       </div>
     </div>
   )

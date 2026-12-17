@@ -7,13 +7,20 @@ Read endpoints aggregate existing models; write endpoints record an
 """
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
+from ..account_lifecycle import (
+    cleanup_user_storage_objects,
+    count_employer_owned_jobs,
+    delete_user_rows_and_commit,
+    purge_due_scheduled_deletions,
+)
 from ..api_deps import get_db
 from ..auth import require_role
 from ..core.time import utcnow
@@ -27,11 +34,13 @@ from ..db import (
     HumanReview,
     InterviewSession,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobRecommendation,
     LearningPath,
     LiveSession,
     LLMParsedRecord,
+    SavedSearch,
     SecurityAttempt,
     SystemConfiguration,
     Upload,
@@ -46,6 +55,7 @@ from ..db.helpers import (
     latest_applicant_ids_for_users,
 )
 from ..schemas import AdminCreditAdjustment
+from ..services.job_alerts import dispatch_job_alerts_for_approved_job
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +103,8 @@ _DEPENDENT_ROW_LABELS = (
     ("credit_transactions", "credit transaction", "credit_transactions"),
     ("credit_usage_stats", "credit usage stat", "credit_usage_stats"),
     ("audit_entries", "audit entry", "audit_logs"),
+    ("saved_searches", "saved search", "saved_searches"),
+    ("job_alert_notifications", "job alert notification", "job_alert_notifications"),
 )
 
 _DEPENDENT_TABLES = frozenset(table for _, _, table in _DEPENDENT_ROW_LABELS)
@@ -222,6 +234,20 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
         db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.user_id == user.id))
         or 0
     )
+    counts["saved_searches"] = (
+        db.scalar(
+            select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user.id)
+        )
+        or 0
+    )
+    counts["job_alert_notifications"] = (
+        db.scalar(
+            select(func.count())
+            .select_from(JobAlertNotification)
+            .where(JobAlertNotification.user_id == user.id)
+        )
+        or 0
+    )
     return counts
 
 
@@ -308,8 +334,8 @@ def _user_dict(
 
 @router.get("/api/admin/overview")
 def admin_overview(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Counts of users/applicants/uploads, jobs grouped by status, credit
     totals, plus the latest audit rows and recent security attempts.
@@ -399,11 +425,11 @@ def admin_overview(
 
 @router.get("/api/admin/users")
 def admin_list_users(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    search: str | None = Query(default=None),
+    search: Annotated[str | None, Query()] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated user list with optional email/name search."""
     skip, limit = _clamp_pagination(skip, limit)
@@ -430,8 +456,8 @@ def admin_list_users(
 def admin_update_user(
     user_id: int,
     payload: AdminUserUpdate,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Set ``is_active`` only. Self-deactivation is rejected; role changes
     are rejected by the request schema (extra fields → 422)."""
@@ -450,6 +476,11 @@ def admin_update_user(
         # the extra commit is pointless. Return the current state untouched.
         return _user_dict(user)
     setattr(user, "is_active", payload.is_active)
+    if payload.is_active and getattr(user, "deletion_scheduled_for", None) is not None:
+        # Reactivating an account in its deletion grace period cancels the pending purge.
+        user.deletion_requested_at = None
+        user.deletion_scheduled_for = None
+        user.deletion_cancel_token_hash = None
     _write_audit(
         db,
         action="admin_user_active_update",
@@ -469,19 +500,32 @@ def admin_update_user(
     return _user_dict(user)
 
 
+@router.post("/api/admin/users/purge-deleted")
+def admin_purge_scheduled_deleted_users(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("admin")),
+):
+    """Permanently purge accounts whose self-service deletion grace period elapsed."""
+    purged = purge_due_scheduled_deletions(db)
+    logger.info(f"Admin {current_user.email} purged {len(purged)} scheduled deleted account(s)")
+    return {"purged": purged, "count": len(purged)}
+
+
 @router.delete("/api/admin/users/{user_id}")
 def admin_delete_user(
     user_id: int,
-    force: bool = Query(
-        default=False,
-        description=(
-            "Delete the account even when it still owns applications, recommendations, "
-            "uploads, interviews, learning paths, parsed records, embeddings, feedback, "
-            "reviews, credit rows or audit entries."
+    db: Annotated[Session, Depends(get_db)],
+    force: Annotated[
+        bool,
+        Query(
+            description=(
+                "Delete the account even when it still owns applications, recommendations, "
+                "uploads, interviews, learning paths, parsed records, embeddings, feedback, "
+                "reviews, credit rows or audit entries."
+            )
         ),
-    ),
+    ] = False,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Delete a user account, refusing while it still owns dependent rows.
 
@@ -511,21 +555,16 @@ def admin_delete_user(
             detail="Refusing to delete an admin account",
         )
 
-    employer = getattr(user, "employer", None)
-    if employer is not None:
-        owned_jobs = (
-            db.scalar(select(func.count()).select_from(Job).where(Job.employer_id == employer.id))
-            or 0
+    owned_jobs = count_employer_owned_jobs(db, user)
+    if owned_jobs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
+                "those listings and every applicant's application to them. Delete or "
+                "reassign the listings first, or deactivate the account instead."
+            ),
         )
-        if owned_jobs:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
-                    "those listings and every applicant's application to them. Delete or "
-                    "reassign the listings first, or deactivate the account instead."
-                ),
-            )
 
     counts = _dependent_row_counts(db, user)
     if any(counts.values()) and not force:
@@ -539,31 +578,28 @@ def admin_delete_user(
             ),
         )
 
-    applicant = getattr(user, "applicant", None)
-    if force and applicant is not None:
-        # These two tables have no ORM cascade from Applicant — only a DB-level
-        # ON DELETE CASCADE. Delete them explicitly so force=true is complete
-        # even where the database does not enforce foreign keys (the test stub).
-        for model in (ApplicantEmbedding, UserFeedback):
+    if force:
+        for model in (JobAlertNotification, SavedSearch):
             db.execute(
                 delete(model)
-                .where(model.applicant_id == applicant.id)
+                .where(model.user_id == user.id)
                 .execution_options(synchronize_session=False)
             )
-
     email = user.email
     try:
-        db.delete(user)
-        _write_audit(
+        upload_paths, avatar_key = delete_user_rows_and_commit(
             db,
-            action="admin_user_delete",
-            target_type="User",
-            target_id=user_id,
-            user_id=current_user.id,
-            details={"email": email, "forced": force, "removed": counts},
-            commit=False,
+            user,
+            before_commit=lambda: _write_audit(
+                db,
+                action="admin_user_delete",
+                target_type="User",
+                target_id=user_id,
+                user_id=current_user.id,
+                details={"email": email, "forced": force, "removed": counts},
+                commit=False,
+            ),
         )
-        db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(
@@ -573,6 +609,8 @@ def admin_delete_user(
     except Exception:
         db.rollback()
         raise
+
+    cleanup_user_storage_objects(db, upload_paths, avatar_key)
 
     logger.info(
         f"Admin {current_user.email} deleted user {user_id} ({email})"
@@ -588,11 +626,11 @@ def admin_delete_user(
 
 @router.get("/api/admin/jobs")
 def admin_list_jobs(
-    status_filter: str = Query(default="pending", alias="status"),
+    db: Annotated[Session, Depends(get_db)],
+    status_filter: Annotated[str, Query(alias="status")] = "pending",
     skip: int = 0,
     limit: int = 20,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated jobs filtered by status (default pending), including the
     employer's company name."""
@@ -635,8 +673,8 @@ def admin_list_jobs(
 @router.get("/api/admin/jobs/{job_id}")
 def admin_get_job_detail(
     job_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Full job listing and employer trust details for admin moderation review."""
     job = db.scalars(
@@ -730,20 +768,23 @@ def _transition_job_from_pending(
 @router.post("/api/admin/jobs/{job_id}/approve")
 def admin_approve_job(
     job_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
-    """Approve a pending job."""
+    """Approve a pending job and dispatch saved-search alerts inside the request."""
     job = _transition_job_from_pending(db, job_id, "approved", current_user)
+    bind = db.get_bind()
+    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
+    dispatch_job_alerts_for_approved_job(job.id, session_factory)
     return {"id": job.id, "status": job.status}
 
 
 @router.post("/api/admin/jobs/{job_id}/reject")
 def admin_reject_job(
     job_id: int,
-    payload: JobRejectBody | None = Body(default=None),
+    db: Annotated[Session, Depends(get_db)],
+    payload: Annotated[JobRejectBody | None, Body()] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Reject a pending job (optional ``{"reason": ...}`` body)."""
     raw_reason = payload.reason.strip() if payload and payload.reason else ""
@@ -759,13 +800,13 @@ def admin_reject_job(
 
 @router.get("/api/admin/credits/transactions")
 def admin_list_credit_transactions(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    search: str | None = Query(default=None, description="Filter by user email"),
-    applicant_id: int | None = Query(default=None, description="Filter by exact applicant ID"),
-    user_id: int | None = Query(default=None, description="Filter by exact user ID"),
+    search: Annotated[str | None, Query(description="Filter by user email")] = None,
+    applicant_id: Annotated[int | None, Query(description="Filter by exact applicant ID")] = None,
+    user_id: Annotated[int | None, Query(description="Filter by exact user ID")] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated credit transactions, newest first, with optional exact
     applicant/user ID or user-email search filter."""
@@ -832,8 +873,8 @@ def admin_list_credit_transactions(
 @router.post("/api/admin/credits/adjust")
 def admin_adjust_credits(
     payload: AdminCreditAdjustment,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Manual credit adjustment for a user.
 
@@ -931,8 +972,8 @@ def admin_adjust_credits(
 
 @router.get("/api/admin/config")
 def admin_list_config(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Read-only list of SystemConfiguration key/value entries."""
     entries = db.scalars(select(SystemConfiguration).order_by(SystemConfiguration.key.asc())).all()
@@ -952,12 +993,12 @@ def admin_list_config(
 
 @router.get("/api/admin/audit-logs")
 def admin_list_audit_logs(
+    db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 20,
-    actor: int | None = Query(default=None, description="Filter by user id"),
-    action: str | None = Query(default=None, description="Filter by action name"),
+    actor: Annotated[int | None, Query(description="Filter by user id")] = None,
+    action: Annotated[str | None, Query(description="Filter by action name")] = None,
     current_user=Depends(require_role("admin")),
-    db: Session = Depends(get_db),
 ):
     """Paginated audit logs, newest first, filterable by actor or action."""
     skip, limit = _clamp_pagination(skip, limit)

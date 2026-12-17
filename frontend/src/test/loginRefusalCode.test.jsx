@@ -137,6 +137,17 @@ describe('LoginPage — machine-readable refusal codes', () => {
     expect(verificationLink()).toBeNull()
   })
 
+  it('does not offer the password verification path for oauth_email_unverified', async () => {
+    localStorage.setItem('remembered_email', 'prefill@example.com')
+    renderLogin(
+      '/login?error=Your%20Google%20account%20email%20must%20be%20verified%20to%20sign%20in.&code=oauth_email_unverified'
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Your Google account email must be verified to sign in.')
+    expect(verificationLink()).toBeNull()
+  })
+
   it('offers the verification path from a callback ?code= when an email can be prefilled', async () => {
     localStorage.setItem('remembered_email', 'prefill@example.com')
     renderLogin('/login?error=Please%20verify%20your%20email.&code=email_not_verified')

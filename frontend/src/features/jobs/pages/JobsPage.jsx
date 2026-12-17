@@ -33,6 +33,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
@@ -40,8 +41,10 @@ import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
+import FormField from '../../../shared/components/FormField'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
+import LiveRegion from '../../../shared/components/LiveRegion'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -112,7 +115,7 @@ export default function JobsPage() {
   const appliedJobIds = useMemo(() => {
     const ids = new Set(
       (applicationsData ?? [])
-        .filter((app) => String(app.status || '').toLowerCase() !== 'withdrawn')
+        .filter((app) => app.job_id != null && String(app.status || '').toLowerCase() !== 'withdrawn')
         .map((app) => app.job_id)
     )
     for (const id of optimisticAppliedIds) ids.add(id)
@@ -121,8 +124,13 @@ export default function JobsPage() {
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
-  const [resumes, setResumes] = useState([])
-  const [selectedUploadId, setSelectedUploadId] = useState('')
+  const [savedSearches, setSavedSearches] = useState([])
+  const [savedSearchesLimit, setSavedSearchesLimit] = useState(10)
+  const [showSaveSearchModal, setShowSaveSearchModal] = useState(false)
+  const [saveSearchName, setSaveSearchName] = useState('')
+  const [saveSearchAlerts, setSaveSearchAlerts] = useState(true)
+  const [savingSearch, setSavingSearch] = useState(false)
+  const [busySavedSearchIds, setBusySavedSearchIds] = useState(() => new Set())
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
   const applyingIdsRef = useRef(new Set())
@@ -237,6 +245,24 @@ export default function JobsPage() {
     setShowUploadModal(false)
   }, [])
 
+  const handleUploadComplete = useCallback(
+    ({ libraryOnly }) => {
+      if (libraryOnly) {
+        toastSuccess(
+          'Resume added to your library. Your master profile was not modified.',
+          6000,
+          {
+            label: 'View in Library',
+            onClick: () => navigate('/student/profile#resume'),
+          }
+        )
+        return
+      }
+      toastSuccess('Resume uploaded and your master profile has been updated.')
+    },
+    [toastSuccess, navigate]
+  )
+
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
   }, [showBypassModal])
@@ -281,33 +307,149 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
+  const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes, addResume } = useStudentResumes({
+    enabled: isStudent && !needsResume,
+  })
+
   useEffect(() => {
-    if (!isStudent || needsResume) {
-      setResumes([])
-      setSelectedUploadId('')
-      return
+    if (!isStudent) {
+      setSavedSearches([])
+      return undefined
     }
     let cancelled = false
     api
-      .get('/api/student/resumes')
+      .get('/api/student/saved-searches')
       .then((res) => {
         if (cancelled) return
-        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
-        setResumes(list)
-        const primary = list.find((r) => r.is_primary) || list[0]
-        setSelectedUploadId(primary ? String(primary.id) : '')
+        const list = Array.isArray(res?.data?.saved_searches) ? res.data.saved_searches : []
+        setSavedSearches(list)
+        if (typeof res?.data?.limit === 'number') {
+          setSavedSearchesLimit(res.data.limit)
+        }
       })
       .catch(() => {
-        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        // silent-ok: saved searches are optional toolbar enrichment; browsing stays usable
         if (!cancelled) {
-          setResumes([])
-          setSelectedUploadId('')
+          setSavedSearches([])
         }
       })
     return () => {
       cancelled = true
     }
-  }, [isStudent, needsResume])
+  }, [isStudent])
+
+  const handleOpenSaveSearch = useCallback(() => {
+    const suggested = [filters.q, filters.location, filters.work_type]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean)
+      .join(' · ')
+    setSaveSearchName(suggested.slice(0, 100))
+    setSaveSearchAlerts(true)
+    setShowSaveSearchModal(true)
+  }, [filters.q, filters.location, filters.work_type])
+
+  const handleSaveSearchSubmit = useCallback(async (event) => {
+    event.preventDefault()
+    const trimmedName = saveSearchName.trim()
+    if (!trimmedName || savingSearch) return
+    setSavingSearch(true)
+    try {
+      const response = await api.post('/api/student/saved-searches', {
+        name: trimmedName,
+        q: filters.q.trim() || null,
+        location: filters.location.trim() || null,
+        work_type: filters.work_type || null,
+        sort: filters.sort || (isPersonalizedMode ? 'relevance' : 'recent'),
+        alerts_enabled: Boolean(saveSearchAlerts),
+      })
+      const created = response?.data?.saved_search
+      if (created) {
+        setSavedSearches((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+      }
+      setShowSaveSearchModal(false)
+      setSaveSearchName('')
+      toastSuccess(
+        saveSearchAlerts
+          ? `Saved "${trimmedName}" with in-app alerts enabled.`
+          : `Saved search "${trimmedName}".`
+      )
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to save search'))
+    } finally {
+      setSavingSearch(false)
+    }
+  }, [
+    saveSearchName,
+    savingSearch,
+    filters.q,
+    filters.location,
+    filters.work_type,
+    filters.sort,
+    isPersonalizedMode,
+    saveSearchAlerts,
+    toastSuccess,
+    toastError,
+  ])
+
+  const handleApplySavedSearch = useCallback((search) => {
+    const requestedSort = search.sort || (isPersonalizedMode ? 'relevance' : 'recent')
+    const normalizedSort = !isPersonalizedMode && requestedSort === 'relevance'
+      ? 'recent'
+      : requestedSort
+    setFilters({
+      q: search.q || '',
+      location: search.location || '',
+      work_type: search.work_type || '',
+      sort: normalizedSort,
+      saved_only: false,
+    })
+    setPage(1)
+    toastSuccess(`Applied saved search "${search.name}".`)
+  }, [isPersonalizedMode, toastSuccess])
+
+  const handleToggleSavedSearchAlerts = useCallback(async (search) => {
+    if (busySavedSearchIds.has(search.id)) return
+    setBusySavedSearchIds((prev) => new Set(prev).add(search.id))
+    const nextEnabled = !search.alerts_enabled
+    try {
+      const response = await api.patch(`/api/student/saved-searches/${search.id}`, {
+        alerts_enabled: nextEnabled,
+      })
+      const updated = response?.data?.saved_search ?? { ...search, alerts_enabled: nextEnabled }
+      setSavedSearches((prev) => prev.map((item) => (item.id === search.id ? updated : item)))
+      toastSuccess(
+        nextEnabled
+          ? `Alerts enabled for "${search.name}".`
+          : `Alerts paused for "${search.name}".`
+      )
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to update alert setting'))
+    } finally {
+      setBusySavedSearchIds((prev) => {
+        const next = new Set(prev)
+        next.delete(search.id)
+        return next
+      })
+    }
+  }, [busySavedSearchIds, toastSuccess, toastError])
+
+  const handleDeleteSavedSearch = useCallback(async (search) => {
+    if (busySavedSearchIds.has(search.id)) return
+    setBusySavedSearchIds((prev) => new Set(prev).add(search.id))
+    try {
+      await api.delete(`/api/student/saved-searches/${search.id}`)
+      setSavedSearches((prev) => prev.filter((item) => item.id !== search.id))
+      toastSuccess(`Deleted saved search "${search.name}".`)
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to delete saved search'))
+    } finally {
+      setBusySavedSearchIds((prev) => {
+        const next = new Set(prev)
+        next.delete(search.id)
+        return next
+      })
+    }
+  }, [busySavedSearchIds, toastSuccess, toastError])
 
   const handleOpenApplyReview = useCallback((jobOrId) => {
     const user = secureStorage.getItem('user')
@@ -572,6 +714,33 @@ export default function JobsPage() {
   // useRecommendations stays intact; purpose=browse is preserved there).
   const showSeeMore = isPersonalizedMode && (hasMoreBatched || canLoadMoreMatches)
   const studentExhausted = isPersonalizedMode && !hasMoreBatched && !canLoadMoreMatches
+  const isListExhausted = isPersonalizedMode ? studentExhausted : !hasMore
+
+  const jobsStatusMessage = useMemo(() => {
+    if (fetchError || loading) return ''
+    if (moreLoading) return 'Loading more jobs...'
+    if (displayJobs.length === 0) {
+      if (filters.saved_only) return 'No saved jobs yet.'
+      if (activeFilterCount > 0) {
+        const trimmedQuery = debouncedFilters.q.trim()
+        return trimmedQuery
+          ? `No matching jobs found for "${trimmedQuery}".`
+          : 'No matching jobs found.'
+      }
+      return 'No open jobs available right now.'
+    }
+    const countText = `Showing ${displayJobs.length} ${displayJobs.length === 1 ? 'job' : 'jobs'}`
+    return isListExhausted ? `${countText}. No more jobs to load.` : `${countText}.`
+  }, [
+    fetchError,
+    loading,
+    moreLoading,
+    displayJobs.length,
+    filters.saved_only,
+    activeFilterCount,
+    debouncedFilters.q,
+    isListExhausted,
+  ])
 
   // Retry re-issues whichever fetch owns the banner's error: the shared
   // applications read (students only), the public listings (non-students or
@@ -661,14 +830,14 @@ export default function JobsPage() {
                     type="button"
                     onClick={() => runRecommendations(false)}
                     disabled={recalcLoading}
-                    className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
                     <span>Refresh Matches ({bypassCost} credits)</span>
                     <CooldownTimer
                       expiresAt={cooldownExpiresAt}
                       onCooldownEnd={handleCooldownEnd}
-                      className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
+                      className="ml-1 rounded-pill border border-hairline bg-surface-sunken px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-ink-muted"
                     />
                   </button>
                 ) : (
@@ -694,7 +863,17 @@ export default function JobsPage() {
           activeFilterCount={activeFilterCount}
           showApplicantFeatures={isPersonalizedMode}
           savedCount={savedCount}
+          isStudent={isStudent}
+          savedSearches={savedSearches}
+          savedSearchesLimit={savedSearchesLimit}
+          busySavedSearchIds={busySavedSearchIds}
+          onOpenSaveSearch={handleOpenSaveSearch}
+          onApplySavedSearch={handleApplySavedSearch}
+          onToggleSavedSearchAlerts={handleToggleSavedSearchAlerts}
+          onDeleteSavedSearch={handleDeleteSavedSearch}
         />
+
+        <LiveRegion message={jobsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
 
         {isStudent && needsResume && (
           <section
@@ -747,9 +926,10 @@ export default function JobsPage() {
         </div>
 
         {loading && (
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div role="status" className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <span className="sr-only">Loading jobs...</span>
             {Array(3).fill(0).map((_, i) => (
-              <div key={i} className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
+              <div key={i} aria-hidden="true" className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
             ))}
           </div>
         )}
@@ -1182,10 +1362,12 @@ export default function JobsPage() {
       <ResumeUploadModal
         isOpen={showUploadModal}
         onClose={closeUploadModal}
+        hasProfile={!needsResume}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
+        onLibraryUpdated={refreshResumes}
+        onUploadComplete={handleUploadComplete}
         fileInputId="jobs-resume-file"
-        includeJeeRank={true}
         noValidate={true}
       />
 
@@ -1212,6 +1394,7 @@ export default function JobsPage() {
         resumes={resumes}
         selectedUploadId={selectedUploadId}
         onUploadIdChange={setSelectedUploadId}
+        onResumeGenerated={addResume}
         isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
         onClose={() => setApplyReviewJob(null)}
         onSubmit={(coverLetter) => {
@@ -1220,6 +1403,75 @@ export default function JobsPage() {
           }
         }}
       />
+
+      <Modal
+        isOpen={showSaveSearchModal}
+        onClose={() => {
+          if (!savingSearch) setShowSaveSearchModal(false)
+        }}
+        title="Save job search"
+        size="sm"
+      >
+        <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
+          <FormField
+            id="save-search-name"
+            label="Search name"
+            type="text"
+            maxLength={100}
+            required
+            placeholder="e.g. Remote React roles"
+            value={saveSearchName}
+            onChange={(e) => setSaveSearchName(e.target.value)}
+            className="app-input w-full"
+          />
+
+          <div className="rounded-card border border-hairline bg-surface-sunken p-3 text-caption text-ink-muted space-y-1">
+            <p className="font-semibold text-ink">Filters included</p>
+            <p>
+              Keyword: <span className="text-ink">{filters.q.trim() || 'Any'}</span>
+            </p>
+            <p>
+              Location: <span className="text-ink">{filters.location.trim() || 'Any'}</span>
+            </p>
+            <p>
+              Work type: <span className="text-ink">{filters.work_type || 'All'}</span>
+            </p>
+            <p>
+              Sort: <span className="text-ink">{filters.sort || 'recent'}</span>
+            </p>
+          </div>
+
+          <label className="flex items-start gap-2.5 text-caption text-ink cursor-pointer">
+            <input
+              type="checkbox"
+              checked={saveSearchAlerts}
+              onChange={(e) => setSaveSearchAlerts(e.target.checked)}
+              className="mt-0.5 rounded border-hairline text-primary-600 focus:ring-primary-500"
+            />
+            <span>
+              Notify me in the bell when new matching jobs are approved
+            </span>
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowSaveSearchModal(false)}
+              disabled={savingSearch}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingSearch || !saveSearchName.trim()}
+              className="app-btn-primary app-btn-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {savingSearch ? 'Saving...' : 'Save search'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>

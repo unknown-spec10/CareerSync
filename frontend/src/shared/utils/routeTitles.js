@@ -10,6 +10,7 @@ const ROUTE_TITLES = {
   '/resend-verification': 'Verify email',
   '/forgot-password': 'Forgot password',
   '/reset-password': 'Reset password',
+  '/cancel-account-deletion': 'Cancel account deletion',
   '/no-portal': 'No portal',
   '/jobs': 'Jobs',
   '/student/dashboard': 'Dashboard',

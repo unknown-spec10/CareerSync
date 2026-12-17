@@ -86,6 +86,34 @@ export default [
           selector: 'TemplateElement[value.raw=/bg-white([\\s\\x2f]|$)|bg-(gray|slate)-50([\\s\\x2f]|$)/]',
           message: 'Hardcoded surface color banned — use bg-surface-container-lowest (cards) or bg-surface-muted (washes/wells).',
         },
+        // WCAG 2.2 AA contrast guardrails: raw status swatches (success/warning/error)
+        // are wash/border tokens, unguarded text-primary-400 fails light contrast, and
+        // opacity-80 dims semantic ink tokens below 4.5:1. For permanently dark
+        // surfaces, use a documented `// eslint-disable-next-line no-restricted-syntax`.
+        {
+          selector: 'Literal[value=/(^|[\\s:])text-(success|warning|error)([\\s\\x2f]|$)/]',
+          message: 'Raw status foreground swatch banned — use text-success-ink, text-warning-ink, or text-error-ink for WCAG 2.2 AA contrast.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/(^|[\\s:])text-(success|warning|error)([\\s\\x2f]|$)/]',
+          message: 'Raw status foreground swatch banned — use text-success-ink, text-warning-ink, or text-error-ink for WCAG 2.2 AA contrast.',
+        },
+        {
+          selector: 'Literal[value=/(^|\\s)((?!dark:)[a-z0-9-]+:)*text-primary-400([\\s\\x2f]|$)/]',
+          message: 'Unguarded light-mode text-primary-400 fails WCAG contrast — use text-primary or pair text-primary-600 with dark:text-primary-400.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/(^|\\s)((?!dark:)[a-z0-9-]+:)*text-primary-400([\\s\\x2f]|$)/]',
+          message: 'Unguarded light-mode text-primary-400 fails WCAG contrast — use text-primary or pair text-primary-600 with dark:text-primary-400.',
+        },
+        {
+          selector: 'Literal[value=/(^|\\s)opacity-80(\\s|$)/]',
+          message: 'opacity-80 dimming degrades semantic ink contrast in light mode — use semantic ink tokens and font-size/weight hierarchy instead.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/(^|\\s)opacity-80(\\s|$)/]',
+          message: 'opacity-80 dimming degrades semantic ink contrast in light mode — use semantic ink tokens and font-size/weight hierarchy instead.',
+        },
       ],
     },
   },

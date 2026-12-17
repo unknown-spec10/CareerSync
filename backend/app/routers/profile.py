@@ -6,7 +6,7 @@ import io
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
@@ -34,30 +34,33 @@ from ..db import (
     Upload,
     User,
 )
-from ..db.helpers import active_job_criteria, latest_applicant_for_user
-from ..recommendation.locking import get_applicant_lock
+from ..db.helpers import (
+    active_job_criteria,
+    active_resumes_for_applicant,
+    latest_applicant_for_user,
+    primary_active_resume_for_applicant,
+)
 from ..resume import profile_view
+from ..resume.pdf_generator import generate_resume_pdf
 from ..resume.pointer import METADATA_FILE_NAME
-from ..resume.uploads import default_resume_label
+from ..resume.uploads import UploadError, default_resume_label, store_generated_resume
 from ..schemas import (
+    STUDENT_APPLICATION_STATUSES,
     ResumeDeleteResponse,
+    ResumeGenerateRequest,
     ResumeItemResponse,
     ResumeListResponse,
     ResumeUpdateRequest,
+    StudentApplicationUpdate,
     StudentProfileResponse,
     StudentProfileUpdateRequest,
 )
 from .auth.session import clean_profile_text
-from .deps import authorize_applicant_access, rate_limit
+from .deps import DATA_ROOT, authorize_applicant_access, rate_limit
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-def _recommendation_lock(applicant_id: int):
-    """Return the shared lock serializing recommendation work per applicant."""
-    return get_applicant_lock(applicant_id)
 
 
 def _split_location(location: str) -> tuple[str, str | None]:
@@ -119,30 +122,23 @@ def _clean_profile_entries(
     return cleaned
 
 
-def _primary_active_resume(db: Session, applicant_id: int) -> Upload | None:
-    """Return the applicant's primary active resume (newest active resume as fallback)."""
-    return db.scalars(
-        select(Upload)
-        .where(
-            Upload.applicant_id == applicant_id,
-            Upload.file_type == "resume",
-            Upload.archived_at.is_(None),
-        )
-        .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        .limit(1)
-    ).first()
-
-
 def _resolve_owned_resume(
     db: Session,
-    applicant: Applicant,
+    applicant: Applicant | None,
     upload_id: int | None,
     *,
     allow_archived: bool = False,
+    forbidden_detail: str = "Access denied. You can only access your own resumes.",
+    missing_applicant_detail: str | None = None,
 ) -> Upload:
     """Resolve an owned resume by id, or fall back to the applicant's primary active resume."""
     if upload_id is None:
-        upload = _primary_active_resume(db, applicant.id)
+        if applicant is None:
+            raise HTTPException(
+                status_code=404,
+                detail=missing_applicant_detail or "No resume uploaded yet",
+            )
+        upload = primary_active_resume_for_applicant(db, applicant.id)
         if not upload:
             raise HTTPException(status_code=404, detail="No resume uploaded yet")
         return upload
@@ -151,12 +147,14 @@ def _resolve_owned_resume(
         select(Upload).where(Upload.id == upload_id, Upload.file_type == "resume").limit(1)
     ).first()
     if not upload or (not allow_archived and upload.archived_at is not None):
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if upload.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only access your own resumes.",
+        detail = (
+            missing_applicant_detail
+            if applicant is None and missing_applicant_detail is not None
+            else "Resume not found"
         )
+        raise HTTPException(status_code=404, detail=detail)
+    if applicant is None or upload.applicant_id != applicant.id:
+        raise HTTPException(status_code=403, detail=forbidden_detail)
     return upload
 
 
@@ -179,7 +177,7 @@ def _build_student_profile_response(
     current_user: User,
     db: Session,
 ) -> dict[str, Any]:
-    upload = _primary_active_resume(db, applicant.id)
+    upload = primary_active_resume_for_applicant(db, applicant.id)
     resume_filename = upload.file_name if upload else None
     primary_resume_id = upload.id if upload else None
 
@@ -278,7 +276,10 @@ def _build_student_profile_response(
 
 
 @router.get("/api/student/profile")
-def get_student_profile(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def get_student_profile(
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
+):
     """Get student resume profile with parsed data.
 
     Identifier contract (AGENTS.md #1): ``applicant_id`` is the opaque
@@ -314,16 +315,17 @@ def get_student_profile(current_user=Depends(get_current_user), db: Session = De
 def update_student_profile(
     request: Request,
     payload: StudentProfileUpdateRequest,
-    current_user: User = Depends(require_role("student")),
-    db: Session = Depends(get_db),
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Create or update the student's profile sections in ``LLMParsedRecord.normalized``.
 
     Supports manual onboarding without an uploaded resume by upserting the
     ``Applicant``, ``CreditAccount``, and ``LLMParsedRecord`` rows when absent.
     Leaves ``Applicant.candidate_profile`` untouched (owned by AI Guru).
-    Refreshes embeddings synchronously and triggers recommendation generation only
-    when the applicant is not in the 24-hour recommendation cooldown.
+    Reports ``recommendations_refresh_needed`` based on the 24-hour recommendation
+    cooldown so the client can trigger a follow-up refresh request without holding
+    this request's database session open.
     """
     rate_limit(request, max_requests=10, window=60, key=f"user:{current_user.id}")
 
@@ -465,35 +467,25 @@ def update_student_profile(
     db.refresh(applicant)
     db.refresh(parsed)
 
-    # Synchronous embedding and recommendation refresh (never post-response BackgroundTasks).
-    # The shared per-applicant lock also coordinates with the async recommendation refresh route.
-    with _recommendation_lock(applicant.id):
-        try:
-            from ..recommendation.precompute import ensure_applicant_embeddings
+    recommendations_refresh_needed = False
+    try:
+        from .recommendations import cooldown_state
 
-            ensure_applicant_embeddings(applicant, db)
-        except Exception as exc:
-            logger.warning("Applicant embedding precompute failed after profile edit: %s", exc)
+        _last_computed, in_cooldown, _expires_at = cooldown_state(applicant.id, db)
+        recommendations_refresh_needed = not in_cooldown
+    except Exception as exc:
+        logger.warning("Cooldown state check failed after profile edit: %s", exc)
 
-        try:
-            from ..embedding_tasks import generate_recommendations_task
-            from .recommendations import cooldown_state
-
-            db.commit()
-            _last_computed, in_cooldown, _expires_at = cooldown_state(applicant.id, db)
-            if not in_cooldown:
-                generate_recommendations_task(None, applicant.id)
-        except Exception as exc:
-            logger.warning("Recommendation refresh failed after profile edit: %s", exc)
-
-    return _build_student_profile_response(applicant, parsed, user, db)
+    response = _build_student_profile_response(applicant, parsed, user, db)
+    response["recommendations_refresh_needed"] = recommendations_refresh_needed
+    return response
 
 
 @router.get("/api/student/resume/scorecard")
 def get_student_resume_scorecard(
+    db: Annotated[Session, Depends(get_db)],
     job_id: int | None = None,
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Calculate and return the student's ATS Resume Score Card"""
     from ..resume.ats_scorer import score_resume
@@ -539,25 +531,15 @@ def get_student_resume_scorecard(
 
 @router.get("/api/student/resumes", response_model=ResumeListResponse)
 def list_student_resumes(
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """List all active resumes in the current student's document library."""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
 
-    uploads_list = list(
-        db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        ).all()
-    )
+    uploads_list = active_resumes_for_applicant(db, applicant.id)
     if not uploads_list:
         return ResumeListResponse(resumes=[], total=0, max_resumes=MAX_RESUMES_PER_APPLICANT)
 
@@ -577,27 +559,111 @@ def list_student_resumes(
     )
 
 
+_TEMPLATE_LABELS = {
+    "classic": "Classic ATS",
+    "technical": "Technical",
+    "clean_modern": "Clean Modern",
+}
+
+
+@router.post("/api/student/resumes/generate", response_model=ResumeItemResponse)
+def generate_student_resume(
+    request: Request,
+    payload: ResumeGenerateRequest,
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Render an ATS-friendly PDF resume from the student's profile and store it in the library."""
+    rate_limit(request, max_requests=10, window=300, key=f"user:{current_user.id}")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Applicant profile not found. Save your profile details before generating a PDF.",
+        )
+
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    parsed = applicant.parsed_record
+    has_structured_profile = parsed is not None and bool(parsed.normalized)
+    if not has_structured_profile and payload.overrides is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Add profile details before generating a PDF resume.",
+        )
+
+    auth_location = ", ".join(
+        part
+        for part in (
+            (getattr(applicant, "location_city", None) or "").strip(),
+            (getattr(applicant, "location_state", None) or "").strip(),
+        )
+        if part
+    )
+    fallback_personal = {
+        "name": (getattr(current_user, "name", None) or "").strip()
+        or (applicant.display_name or "").strip(),
+        "email": (getattr(current_user, "email", None) or "").strip(),
+        "phone": (getattr(current_user, "phone", None) or "").strip(),
+        "location": auth_location,
+    }
+
+    try:
+        pdf_bytes = generate_resume_pdf(
+            parsed or {},
+            template=payload.template,
+            fallback_personal=fallback_personal,
+            overrides=payload.overrides,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    template_title = _TEMPLATE_LABELS.get(payload.template, "ATS")
+    resolved_label = payload.label or f"{template_title} Resume"
+    slug_base = (payload.file_name or resolved_label or "careersync_resume").strip()
+    slug_clean = "_".join(slug_base.split())
+    if not slug_clean.lower().endswith(".pdf"):
+        slug_clean = f"{slug_clean}.pdf"
+
+    try:
+        upload = store_generated_resume(
+            db=db,
+            applicant=applicant,
+            pdf_bytes=pdf_bytes,
+            file_name=slug_clean,
+            data_root=DATA_ROOT,
+            label=resolved_label,
+            set_as_primary=payload.set_as_primary,
+        )
+    except UploadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    app_count = (
+        db.scalar(
+            select(func.count(JobApplication.id)).where(JobApplication.upload_id == upload.id)
+        )
+        or 0
+    )
+    return _serialize_resume_item(upload, int(app_count))
+
+
 @router.patch("/api/student/resumes/{upload_id}", response_model=ResumeItemResponse)
 def update_student_resume(
     upload_id: int,
     payload: ResumeUpdateRequest,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Rename a resume label and/or promote it to be the student's primary resume."""
     applicant = latest_applicant_for_user(db, current_user.id)
-    target = db.scalars(
-        select(Upload)
-        .where(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
-        .limit(1)
-    ).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if not applicant or target.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only manage your own resumes.",
-        )
+    target = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=False,
+        forbidden_detail="Access denied. You can only manage your own resumes.",
+    )
 
     if payload.label is not None:
         target.label = payload.label
@@ -655,8 +721,8 @@ def _retarget_resume_metadata_pointer(applicant: Applicant, replacement: Upload 
 @router.delete("/api/student/resumes/{upload_id}", response_model=ResumeDeleteResponse)
 def delete_student_resume(
     upload_id: int,
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
-    db: Session = Depends(get_db),
 ):
     """Remove a resume from the active library.
 
@@ -666,18 +732,13 @@ def delete_student_resume(
     primary if the primary resume was removed.
     """
     applicant = latest_applicant_for_user(db, current_user.id)
-    target = db.scalars(
-        select(Upload)
-        .where(Upload.id == upload_id, Upload.file_type == "resume", Upload.archived_at.is_(None))
-        .limit(1)
-    ).first()
-    if not target:
-        raise HTTPException(status_code=404, detail="Resume not found")
-    if not applicant or target.applicant_id != applicant.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied. You can only manage your own resumes.",
-        )
+    target = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=False,
+        forbidden_detail="Access denied. You can only manage your own resumes.",
+    )
 
     was_primary = bool(target.is_primary)
     storage_path = target.storage_path
@@ -745,9 +806,9 @@ def delete_student_resume(
 
 @router.post("/api/student/resume/preview-token")
 def mint_resume_preview_token(
-    upload_id: int | None = Query(None),
+    db: Annotated[Session, Depends(get_db)],
+    upload_id: Annotated[int | None, Query()] = None,
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Mint a short-lived (5-min) single-purpose token for resume preview embeds.
 
@@ -757,21 +818,13 @@ def mint_resume_preview_token(
     JWTs are NOT accepted in the URL.
     """
     applicant = latest_applicant_for_user(db, current_user.id)
-    if not applicant:
-        if upload_id is not None:
-            exists = db.scalars(
-                select(Upload.id)
-                .where(Upload.id == upload_id, Upload.file_type == "resume")
-                .limit(1)
-            ).first()
-            if exists:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Access denied. You can only access your own resumes.",
-                )
-        raise HTTPException(status_code=404, detail="No resume uploaded yet")
-
-    _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
+    _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=True,
+        missing_applicant_detail="No resume uploaded yet",
+    )
 
     from ..auth import create_access_token as _create_token
 
@@ -785,11 +838,11 @@ def mint_resume_preview_token(
 @router.get("/api/student/resume/preview")
 def preview_resume(
     request: Request,
-    token: str | None = Query(None),
-    download: bool = Query(False),
-    upload_id: int | None = Query(None),
+    db: Annotated[Session, Depends(get_db)],
+    token: Annotated[str | None, Query()] = None,
+    download: Annotated[bool, Query()] = False,
+    upload_id: Annotated[int | None, Query()] = None,
     current_user=Depends(get_current_user_allow_preview),
-    db: Session = Depends(get_db),
 ):
     """Get a preview of the student's uploaded resume (GCS redirect or local file response)
 
@@ -843,21 +896,13 @@ def preview_resume(
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     applicant = latest_applicant_for_user(db, user.id)
-    if not applicant:
-        if upload_id is not None:
-            exists = db.scalars(
-                select(Upload.id)
-                .where(Upload.id == upload_id, Upload.file_type == "resume")
-                .limit(1)
-            ).first()
-            if exists:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Access denied. You can only access your own resumes.",
-                )
-        raise HTTPException(status_code=404, detail="Applicant profile not found")
-
-    upload = _resolve_owned_resume(db, applicant, upload_id, allow_archived=True)
+    upload = _resolve_owned_resume(
+        db,
+        applicant,
+        upload_id,
+        allow_archived=True,
+        missing_applicant_detail="Applicant profile not found",
+    )
 
     # Check if the storage path is a local file path (from legacy database entries)
     is_local_path = (
@@ -917,7 +962,8 @@ def preview_resume(
 
 @router.get("/api/student/applicant")
 def get_current_student_applicant(
-    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
 ):
     """Get the current student's applicant profile (DB id, applicant_id, etc)"""
     # Always resolve to the latest applicant row for this user so dashboard
@@ -942,43 +988,88 @@ def get_current_student_applicant(
     }
 
 
+def _serialize_student_application(
+    app: JobApplication,
+    job: Job | None,
+    employer: Employer | None,
+    upload: Upload | None,
+) -> dict[str, Any]:
+    is_external = app.job_id is None
+    return {
+        "application_id": app.id,
+        "job_id": app.job_id,
+        "is_external": is_external,
+        "job_title": (
+            app.external_title
+            if is_external
+            else (job.title if job is not None else app.external_title)
+        ),
+        "company": (
+            app.external_company
+            if is_external
+            else (employer.company_name if employer is not None else app.external_company)
+        ),
+        "cover_letter": app.cover_letter,
+        "status": app.status,
+        "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+        "updated_at": app.updated_at.isoformat() if app.updated_at else None,
+        "external_url": app.external_url,
+        "salary_range": app.salary_range,
+        "interview_date": app.interview_date.isoformat() if app.interview_date else None,
+        "student_notes": app.student_notes,
+        "upload_id": app.upload_id,
+        "resume_label": (
+            (upload.label or "").strip() or default_resume_label(upload.file_name)
+            if upload is not None
+            else None
+        ),
+        "resume_filename": upload.file_name if upload is not None else None,
+    }
+
+
+def _validate_student_status_transition(old_status: str, new_status: str) -> None:
+    if new_status not in STUDENT_APPLICATION_STATUSES:
+        allowed = ", ".join(STUDENT_APPLICATION_STATUSES)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status. Allowed values: {allowed}",
+        )
+
+    if new_status in ("accepted", "declined") and old_status != "offered":
+        raise HTTPException(
+            status_code=409,
+            detail="Can only accept or decline when an offer is active",
+        )
+
+    if new_status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
+        )
+
+
 @router.get("/api/student/applications/jobs")
 def get_student_job_applications(
-    current_user=Depends(require_role("student")), db: Session = Depends(get_db)
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
 ):
-    """Get all job applications by current student"""
+    """Get all job applications (internal and external) by current student."""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         return {"applications": [], "total": 0}
 
     applications = db.execute(
         select(JobApplication, Job, Employer, Upload)
-        .join(Job, JobApplication.job_id == Job.id)
-        .join(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(Upload, JobApplication.upload_id == Upload.id)
         .where(JobApplication.applicant_id == applicant.id)
     ).all()
 
-    result = []
-    for app, job, employer, upload in applications:
-        result.append(
-            {
-                "application_id": app.id,
-                "job_id": job.id,
-                "job_title": job.title,
-                "company": employer.company_name,
-                "cover_letter": app.cover_letter,
-                "status": app.status,
-                "applied_at": app.applied_at.isoformat() if app.applied_at else None,
-                "upload_id": app.upload_id,
-                "resume_label": (
-                    (upload.label or "").strip() or default_resume_label(upload.file_name)
-                    if upload is not None
-                    else None
-                ),
-                "resume_filename": upload.file_name if upload is not None else None,
-            }
-        )
+    result = [
+        _serialize_student_application(app, job, employer, upload)
+        for app, job, employer, upload in applications
+    ]
 
     return {"applications": result, "total": len(result)}
 
@@ -986,11 +1077,11 @@ def get_student_job_applications(
 @router.patch("/api/student/applications/{application_id}/status")
 def update_student_job_application_status(
     application_id: int,
-    status: str = Body(...),
-    db: Session = Depends(get_db),
+    status: Annotated[str, Body()],
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(require_role("student")),
 ):
-    """Allows students to accept/decline offers or withdraw their applications"""
+    """Allows students to update pipeline stage, accept/decline offers, or withdraw."""
     applicant = latest_applicant_for_user(db, current_user.id)
     if not applicant:
         raise HTTPException(status_code=404, detail="Applicant profile not found")
@@ -1003,31 +1094,8 @@ def update_student_job_application_status(
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    valid_statuses = ["accepted", "declined", "withdrawn"]
-    if status not in valid_statuses:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid status. Students can only update status to: accepted, declined, or withdrawn",
-        )
-
-    old_status = getattr(application, "status", "applied")
-
-    # Simple validation: can only accept/decline if status was 'offered'
-    # or withdraw at any non-terminal state
-    if status in ("accepted", "declined") and old_status != "offered":
-        # The request is well-formed but conflicts with the row's current state.
-        raise HTTPException(
-            status_code=409, detail="Can only accept or decline when an offer is active"
-        )
-
-    # An accepted/declined/rejected decision is terminal: it cannot be withdrawn.
-    # Without this guard a student could undo a finalized offer or employer decision.
-    # The conflict is about the row's state, so it is a 409.
-    if status == "withdrawn" and old_status in ("accepted", "declined", "rejected"):
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot withdraw an application that is already accepted, declined, or rejected",
-        )
+    old_status = getattr(application, "status", "applied") or "applied"
+    _validate_student_status_transition(old_status, status)
 
     application.status = status  # type: ignore
     application.updated_at = utcnow()  # type: ignore
@@ -1048,3 +1116,129 @@ def update_student_job_application_status(
         logger.warning(f"Failed to create audit log: {e}")
 
     return {"status": "success", "message": f"Application status updated to {status}"}
+
+
+@router.patch("/api/student/applications/{application_id}")
+def update_student_job_application(
+    application_id: int,
+    payload: StudentApplicationUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Update student tracking fields (interview date, salary, notes, stage) and external metadata."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    row = db.execute(
+        select(JobApplication, Job, Employer, Upload)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
+        .where(JobApplication.id == application_id, JobApplication.applicant_id == applicant.id)
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    application, job, employer, upload = row
+    fields_set = payload.model_fields_set
+    is_external = application.job_id is None
+
+    external_only_fields = {"external_title", "external_company", "external_url"}
+    if not is_external and (fields_set & external_only_fields):
+        raise HTTPException(
+            status_code=400,
+            detail="External job metadata can only be edited on external applications",
+        )
+
+    old_status = getattr(application, "status", "applied") or "applied"
+    status_changed = False
+    if "status" in fields_set and payload.status is not None and payload.status != old_status:
+        _validate_student_status_transition(old_status, payload.status)
+        application.status = payload.status  # type: ignore
+        status_changed = True
+
+    if "interview_date" in fields_set:
+        application.interview_date = payload.interview_date
+    if "salary_range" in fields_set:
+        application.salary_range = payload.salary_range
+    if "student_notes" in fields_set:
+        application.student_notes = payload.student_notes
+
+    if is_external:
+        if "external_title" in fields_set:
+            if payload.external_title is None:
+                raise HTTPException(status_code=400, detail="Job title must not be blank")
+            application.external_title = payload.external_title
+        if "external_company" in fields_set:
+            if payload.external_company is None:
+                raise HTTPException(status_code=400, detail="Company name must not be blank")
+            application.external_company = payload.external_company
+        if "external_url" in fields_set:
+            application.external_url = payload.external_url
+
+    application.updated_at = utcnow()  # type: ignore
+
+    if status_changed:
+        db.add(
+            AuditLog(
+                action="student_application_status_update",
+                target_type="JobApplication",
+                target_id=application_id,
+                user_id=current_user.id,
+                details={
+                    "old_status": old_status,
+                    "new_status": application.status,
+                    "applicant_id": applicant.id,
+                },
+            )
+        )
+
+    db.commit()
+    db.refresh(application)
+
+    return _serialize_student_application(application, job, employer, upload)
+
+
+@router.delete("/api/student/applications/{application_id}")
+def delete_external_job_application(
+    application_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Delete an external job application owned by the current student."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Applicant profile not found")
+
+    application = db.scalars(
+        select(JobApplication).where(
+            JobApplication.id == application_id, JobApplication.applicant_id == applicant.id
+        )
+    ).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    if application.job_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Only external applications can be deleted; withdraw internal applications instead",
+        )
+
+    db.add(
+        AuditLog(
+            action="student_external_application_delete",
+            target_type="JobApplication",
+            target_id=application.id,
+            user_id=current_user.id,
+            details={
+                "applicant_id": applicant.id,
+                "external_title": application.external_title,
+                "external_company": application.external_company,
+            },
+        )
+    )
+    db.delete(application)
+    db.commit()
+
+    return {"status": "success", "deleted_id": application_id}

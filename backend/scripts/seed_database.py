@@ -1941,27 +1941,10 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
                 "seed_mock",
             )
 
-        def mock_generate_employer_match_analysis(applicant, job, breakdown, db=None):
-            req_skill_names = [s["name"] for s in job.required_skills or []]
-            cand_skills = []
-            if applicant.parsed_record and applicant.parsed_record.normalized:
-                skills = applicant.parsed_record.normalized.get("skills", [])
-                cand_skills = [s.get("name", "") if isinstance(s, dict) else str(s) for s in skills]
-            missing_skills = [s for s in req_skill_names if s not in cand_skills]
-            missing_str = ", ".join(missing_skills[:3]) if missing_skills else "None critical"
-            return {
-                "reasons": f"Strong technical alignment on core required technologies like {', '.join(req_skill_names[:3])}.",
-                "gaps": f"Missing direct mention of: {missing_str} in resume."
-                if missing_skills
-                else "No major skill gaps identified.",
-            }
-
         # Dynamic mock injection for the namespaces that look up the explainer
         # names at import time (explainer, ranking, reranking).
         explainer.generate_explanation = mock_generate_explanation
-        explainer.generate_employer_match_analysis = mock_generate_employer_match_analysis
         ranking.generate_explanation = mock_generate_explanation
-        ranking.generate_employer_match_analysis = mock_generate_employer_match_analysis
         reranking.generate_explanation = mock_generate_explanation
 
         from app.recommendation.service import get_recommendations as facade_get_recommendations

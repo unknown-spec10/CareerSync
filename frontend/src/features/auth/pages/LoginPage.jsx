@@ -4,9 +4,7 @@ import { Mail, Lock, AlertTriangle, CheckCircle, ArrowRight, Sparkles, Sun, Moon
 import api from '../../../shared/api/api'
 import { oauthRedirectUrl } from '../../../shared/api/endpoints'
 import { loadCurrentUser } from '../../../shared/api/queries'
-import secureStorage from '../../../shared/utils/secureStorage'
-import { setAuthToken } from '../../../shared/utils/authToken'
-import { endSession } from '../../../shared/utils/session'
+import { establishSession } from '../../../shared/utils/session'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
@@ -33,6 +31,7 @@ const REFUSAL_CODES = new Set([
   'oauth_exchange_failed',
   'oauth_account_unavailable',
   'oauth_no_email',
+  'oauth_email_unverified',
   'oauth_userinfo_failed',
   'oauth_callback_failed',
 ])
@@ -55,8 +54,11 @@ export default function LoginPage() {
   // `completeLogin` stable, which is what lets the URL/exchange effect below
   // list it honestly instead of suppressing the dependency.
   const toastSuccess = toast.success
+  const initialEmail =
+    sanitizeEmail(location.state?.email || '') ||
+    (typeof window !== 'undefined' ? (localStorage.getItem('remembered_email') || '') : '')
   const [formData, setFormData] = useState({
-    username: typeof window !== 'undefined' ? (localStorage.getItem('remembered_email') || '') : '',
+    username: initialEmail,
     password: ''
   })
   const [rememberMe, setRememberMe] = useState(
@@ -87,31 +89,13 @@ export default function LoginPage() {
   const redeemedExchangeRef = useRef(null)
 
   /**
-   * The auth boundary for a sign-in: end whatever session was live before this
-   * one, then adopt the new credential.
-   *
-   * `endSession()` runs *before* the token is stored, so both caches (the shared
-   * query cache and the API client's read-through cache) are dropped while the
-   * previous identity is still the only one that could own an entry. Every read
-   * issued after this point is therefore answered by the new account, and a
-   * response that was in flight is discarded rather than adopted.
+   * Shared post-login success path, used by the password flow and the Google
+   * OAuth exchange flow: cross the session boundary, persist the identity the
+   * server returned with the credential, refresh the shared `user` entry, and
+   * route by role (or resume a preserved safe return URL).
    */
-  const openSession = useCallback((accessToken) => {
-    endSession()
-    setAuthToken(accessToken)
-    api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`
-  }, [])
-
-  /**
-   * Persist the authenticated identity and route by role (or resume an
-   * interview redirect preserved by a 401). `user` must describe the credential
-   * `openSession()` just adopted — the login response's own payload, or a read
-   * issued after the boundary. Callers that read from the cache verify the id
-   * against the token's subject before calling this.
-   */
-  const commitLogin = useCallback((user, { replace = false, refreshUser = true } = {}) => {
-    secureStorage.setItem('user', user)
-    secureStorage.setItem('login_time', Date.now())
+  const completeLogin = useCallback((accessToken, user, { replace = false, refreshUser = true } = {}) => {
+    establishSession(accessToken, user)
 
     // Refresh the shared `user` entry so the layout adopts this request instead
     // of starting its own. The login response's `user` only carries the session
@@ -132,16 +116,6 @@ export default function LoginPage() {
     }
     toastSuccess('Login successful!')
   }, [navigate, refetchUser, toastSuccess])
-
-  /**
-   * Shared post-login success path, used by the password flow and the Google
-   * OAuth exchange flow: cross the session boundary, then commit the identity
-   * the server returned with the credential.
-   */
-  const completeLogin = useCallback((accessToken, user, options = {}) => {
-    openSession(accessToken)
-    commitLogin(user, options)
-  }, [openSession, commitLogin])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -348,7 +322,7 @@ export default function LoginPage() {
         {/* Footer info */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-white/70 text-caption">
-            <Sparkles className="w-4 h-4 text-primary-400" />
+            <Sparkles className="w-4 h-4 text-primary-300" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>

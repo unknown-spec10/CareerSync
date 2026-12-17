@@ -31,7 +31,9 @@ trash countdown, the six-card journey cap) but writes nothing that outlives the 
 | `backend/app/tasks/` | `dispatch.py` queues the parse as an in-process FastAPI `BackgroundTask`, **only when `ASYNC_PARSE_ENABLED` is true**. The demo sets it false and parses inside the request ([serverless-decisions.md](serverless-decisions.md)). There is no external queue. |
 | `backend/app/background_tasks.py` | Startup sweeps: the job-expiry sweep, the learning-path legacy-bookkeeping normaliser and 30-day purge, plus the synchronous `expand_unrecognized_skills()` that the offline curation script calls. |
 | `backend/app/admin_seed.py` | Idempotent admin bootstrap from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. |
-| `backend/app/email_verification.py` | Codes, SMTP delivery over STARTTLS, code TTLs. |
+| `backend/app/email_verification.py` | Verification/reset codes and account-deletion cancellation links, SMTP delivery over STARTTLS, code TTLs. |
+| `backend/app/account_lifecycle.py` | Shared account deletion, 7-day grace scheduling/cancellation/purge, bounded ZIP export (including live-interview Notepad/whiteboard state), and storage cleanup. |
+| `backend/app/services/` | Cross-router domain services, currently `job_alerts.py` (shared job-filter clauses plus synchronous post-approval saved-search alert dispatch). |
 | `backend/app/embedding_tasks.py` | The parse-completion task (`parse_resume_task`: persist, embedding, recommendations) plus embedding/index helpers used by scripts and backfills. |
 | `backend/app/utils.py` | Text sanitising and small shared helpers. |
 
@@ -70,14 +72,14 @@ static routes are registered on `app` directly rather than in a router: `/`, `/h
 
 | Module | Prefix | Notes |
 |---|---|---|
-| `routers/auth/` | `/api/auth` | `session`, `oauth`, `password_reset`, `verification` — one router each, aggregated in `__init__.py`. |
-| `routers/profile.py` | `/api/student` | Student profile, applications board, resume preview and scorecard. |
-| `routers/resume.py` | `/api`, `/upload`, `/parse` | Upload and parse. Legacy `/upload` and `/parse/{applicant_id}` aliases are kept. |
-| `routers/jobs.py` | `/api` | Public job listing and detail. |
-| `routers/applications.py` | `/api` | Apply to a job. |
+| `routers/auth/` | `/api/auth` | `session` (including account export and scheduled deletion/cancellation), `oauth`, `password_reset`, `verification` — one router each, aggregated in `__init__.py`. |
+| `routers/profile.py` | `/api/student` | Student profile, applications board (internal + external create/edit/delete tracking), resume preview/download, resume generation and scorecard. |
+| `routers/resume.py` | `/api`, `/upload`, `/parse` | Upload/parse, ATS PDF generation and LinkedIn PDF import. Legacy `/upload` and `/parse/{applicant_id}` aliases are kept. |
+| `routers/jobs.py` | `/api` | Public job listing/detail, saved searches, in-app job alert notifications. |
+| `routers/applications.py` | `/api` | Apply to a job and create external tracked applications. |
 | `routers/recommendations.py` | `/api` | Cooldown, bypass spend, orchestration. |
 | `routers/credits.py` | `/api/credits` | Balance, transactions, premium toggle. |
-| `routers/admin.py` | `/api/admin` | Users, jobs moderation, credits, audit log, config, overview. |
+| `routers/admin.py` | `/api/admin` | Users (including scheduled-deletion purge), jobs moderation (synchronous alert dispatch), credits, audit log, config, overview. |
 | `routers/media.py` | `/api/media` | Avatar proxy with its own `Cache-Control`. |
 | `routers/misc.py` | `/static` | Static file serving for stored assets. |
 | `live_interview/sessions.py` | `/api/live-interview` | Lifecycle endpoints (problems, create/start, events, execute, poll-driven debrief). |

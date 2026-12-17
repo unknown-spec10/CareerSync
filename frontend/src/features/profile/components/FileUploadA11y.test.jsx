@@ -18,7 +18,7 @@ const headerProps = {
   onSaveProfile: vi.fn(),
   uploadingResume: false,
   parsingResume: false,
-  onResumeUpload: vi.fn(),
+  onOpenUploadModal: vi.fn(),
   statusMessage: '',
   statusType: 'info',
   completion: 0,
@@ -73,18 +73,17 @@ describe('profile upload controls are keyboard reachable', () => {
     expect(avatarClick).toHaveBeenCalledTimes(3)
 
     const resume = screen.getByRole('button', { name: 'Upload Resume' })
-    const resumeInput = document.querySelector(
-      'input[type=file][accept=".pdf,.docx,.txt"]'
-    )
-    const resumeClick = vi.spyOn(resumeInput, 'click').mockImplementation(() => {})
+    expect(
+      document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')
+    ).toBeNull()
     expect(resume.tagName).toBe('BUTTON')
     await user.click(resume)
-    expect(resumeClick).toHaveBeenCalledTimes(1)
+    expect(headerProps.onOpenUploadModal).toHaveBeenCalledTimes(1)
     resume.focus()
     await user.keyboard('{Enter}')
-    expect(resumeClick).toHaveBeenCalledTimes(2)
+    expect(headerProps.onOpenUploadModal).toHaveBeenCalledTimes(2)
     await user.keyboard(' ')
-    expect(resumeClick).toHaveBeenCalledTimes(3)
+    expect(headerProps.onOpenUploadModal).toHaveBeenCalledTimes(3)
   })
 
   it('gives the Resume section upload button the same native keyboard affordance', async () => {

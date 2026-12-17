@@ -14,6 +14,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  repo-hygiene:
+    name: Repo hygiene and Cloud Run shell checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.11
+        id: setup-python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.11"
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Install pre-commit
+        run: python -m pip install --no-cache-dir pre-commit==4.7.0
+
+      - name: Run pre-commit hygiene hooks
+        run: |
+          set -euo pipefail
+          for hook in check-yaml check-json check-merge-conflict detect-private-key; do
+            pre-commit run "$hook" --all-files
+          done
+
+      - name: Validate Cloud Run shell scripts
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(deploy/cloudrun/*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "ERROR: No scripts matched deploy/cloudrun/*.sh" >&2
+            exit 1
+          fi
+          for script in "${scripts[@]}"; do
+            bash -n "$script"
+          done
+          shellcheck "${scripts[@]}"
+
   backend-tests:
     name: Backend pytest (Python ${{ matrix.python-version }})
     strategy:
@@ -24,19 +69,20 @@ jobs:
     with:
       python-version: ${{ matrix.python-version }}
       check-lockfile-drift: ${{ matrix.python-version == '3.11' }}
+      check-shell-scripts: false
 
   backend-container:
     name: Backend Docker build and health check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
       - name: Build backend container image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
         with:
           context: backend
           file: backend/Dockerfile
@@ -85,13 +131,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
       - name: Build frontend container image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
         with:
           context: frontend
           file: frontend/Dockerfile
@@ -131,179 +177,6 @@ jobs:
             exit 1
           fi
 
-  frontend-checks:
-    name: Frontend checks
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    env:
-      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Run tests
-        run: npm test
-
-      - name: Run static UI feedback audit gate
-        run: |
-          set -euo pipefail
-          npm run audit:feedback
-          npm run audit:feedback -- --json > /tmp/audit-feedback.json
-          node -e '
-            const fs = require("node:fs");
-            const raw = fs.readFileSync("/tmp/audit-feedback.json", "utf8");
-            const start = raw.indexOf("{");
-            const report = JSON.parse(raw.slice(start));
-            const blocking = ["double-report", "duplicate-toast", "dead-error-state"];
-            const failures = blocking.filter((r) => (report.rules?.[r]?.length || 0) > 0);
-            if (failures.length) {
-              console.error("Blocking UI feedback audit findings:", failures.map((r) => `${r}=${report.rules[r].length}`).join(", "));
-              process.exit(1);
-            }
-          '
-
-      - name: Build production bundle
-        run: npm run build
-
-  frontend-browser-checks:
-    name: Frontend browser checks
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Resolve Playwright version
-        id: playwright-version
-        run: |
-          version="$(node -p 'require("./package-lock.json").packages["node_modules/playwright"].version')"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright Chromium
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium
-
-      - name: Install Playwright Chromium OS dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium
-
-      - name: Run browser failure-mode audit gate
-        run: |
-          set -euo pipefail
-          npm run audit:failures | tee /tmp/audit-failures.txt
-          node -e '
-            const fs = require("node:fs");
-            const out = fs.readFileSync("/tmp/audit-failures.txt", "utf8");
-            const summaryMatch = out.match(/### Summary \((\d+) route-scenario runs/);
-            if (!summaryMatch || Number(summaryMatch[1]) === 0) {
-              console.error("Failure-mode audit did not execute any route-scenario runs");
-              process.exit(1);
-            }
-            const checks = [
-              "duplicated message (occurrences > 1)",
-              "empty state while failing (scenario A)",
-              "blank or crashed (#root <= 200 chars)",
-              "page load failed (harness/infrastructure, not a UX finding)",
-              "unhandled page errors",
-              "401 did not redirect to /login",
-            ];
-            const failed = [];
-            for (const label of checks) {
-              const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const match = out.match(new RegExp(`- ${escaped}: (\\d+)`));
-              if (!match || Number(match[1]) !== 0) {
-                failed.push(`${label}=${match ? match[1] : "missing"}`);
-              }
-            }
-            if (failed.length) {
-              console.error("Blocking failure-mode audit findings:", failed.join(", "));
-              process.exit(1);
-            }
-          '
-
-      - name: Build production bundle
-        run: npm run build
-
-      - name: Run Playwright E2E smoke tests
-        run: |
-          set -euo pipefail
-          rm -f /tmp/e2e-results.json /tmp/vite-preview.log
-          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/vite-preview.log 2>&1 &
-          PREVIEW_PID=$!
-          cleanup() {
-            kill -TERM -- -"$PREVIEW_PID" 2>/dev/null || true
-            wait "$PREVIEW_PID" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-
-          ready=false
-          for attempt in $(seq 1 30); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4173 || true)"
-            if [ "$status" = "200" ]; then
-              echo "Vite preview responded HTTP 200 on attempt $attempt"
-              ready=true
-              break
-            fi
-            if ! kill -0 "$PREVIEW_PID" 2>/dev/null; then
-              echo "Vite preview exited prematurely" >&2
-              cat /tmp/vite-preview.log >&2 || true
-              exit 1
-            fi
-            sleep 1
-          done
-
-          if [ "$ready" != "true" ]; then
-            echo "Vite preview did not respond HTTP 200 in time (last status: ${status:-none})" >&2
-            cat /tmp/vite-preview.log >&2 || true
-            exit 1
-          fi
-
-          E2E_BASE_URL=http://127.0.0.1:4173 PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/e2e-results.json \
-            npm run test:e2e -- --reporter=list,json
-
-          node -e '
-            const fs = require("node:fs");
-            const report = JSON.parse(fs.readFileSync("/tmp/e2e-results.json", "utf8"));
-            const stats = report.stats || {};
-            const expected = Number(stats.expected || 0);
-            const skipped = Number(stats.skipped || 0);
-            const unexpected = Number(stats.unexpected || 0);
-            if (unexpected > 0 || skipped > 0 || expected === 0) {
-              console.error(`E2E gate failed: expected=${expected}, skipped=${skipped}, unexpected=${unexpected}`);
-              process.exit(1);
-            }
-          '
+  verify-frontend:
+    name: Verify frontend
+    uses: ./.github/workflows/_verify-frontend.yml

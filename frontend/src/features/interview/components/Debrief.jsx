@@ -9,12 +9,14 @@ import {
   rubricLabelFor,
 } from '../utils/debriefExport'
 import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
+import { hasWhiteboardElements } from '../utils/whiteboardScene'
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
 // in a single header row. No page-local typefaces or button shapes — the
 // report reads as part of the product, not a standalone artifact.
 const DebriefCodeViewer = lazy(() => import('./DebriefCodeViewer'))
+const DebriefWhiteboardViewer = lazy(() => import('./DebriefWhiteboardViewer'))
 
 function ScoreBar({ percent, weakest, label }) {
   return (
@@ -61,6 +63,14 @@ export default function Debrief({
     [debrief.copilot_log]
   )
   const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
+  const whiteboardScene =
+    isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
+      ? debrief.whiteboard.scene_json
+      : ''
+  const hasWhiteboard = useMemo(
+    () => isDiscussion && hasWhiteboardElements(whiteboardScene),
+    [isDiscussion, whiteboardScene]
+  )
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
@@ -248,7 +258,7 @@ export default function Debrief({
                               {rubricLabelFor(key)}
                             </span>
                             {isWeakest && (
-                              <span className="rounded-pill bg-error/10 px-2.5 py-0.5 text-caption text-error">
+                              <span className="rounded-pill bg-error/10 px-2.5 py-0.5 text-caption text-error-ink">
                                 Weakest area
                               </span>
                             )}
@@ -263,7 +273,7 @@ export default function Debrief({
                           />
                           <span
                             className={`text-body font-semibold tabular-nums whitespace-nowrap ${
-                              isWeakest ? 'text-error' : 'text-ink'
+                              isWeakest ? 'text-error-ink' : 'text-ink'
                             }`}
                           >
                             {item.score.toFixed(1)}
@@ -496,16 +506,45 @@ export default function Debrief({
               )}
             </div>
 
-            {!finalCode.trim() ? (
+            {isDiscussion ? (
+              <div className="flex flex-col gap-6">
+                {hasWhiteboard && (
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                      Architecture diagram
+                    </h3>
+                    <Suspense
+                      fallback={
+                        <div className="flex h-[440px] items-center justify-center rounded-card border border-hairline bg-surface-sunken font-mono text-caption text-ink-muted">
+                          Loading architecture diagram…
+                        </div>
+                      }
+                    >
+                      <DebriefWhiteboardViewer sceneJson={whiteboardScene} />
+                    </Suspense>
+                  </div>
+                )}
+                {finalCode.trim() ? (
+                  <div className="flex flex-col gap-3">
+                    {hasWhiteboard && (
+                      <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                        Scratchpad notes
+                      </h3>
+                    )}
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-card border border-hairline bg-surface-sunken p-4 font-mono text-body leading-relaxed text-ink">
+                      {finalCode}
+                    </pre>
+                  </div>
+                ) : (
+                  <p className="text-body text-ink-muted">
+                    No design notes were saved for this session.
+                  </p>
+                )}
+              </div>
+            ) : !finalCode.trim() ? (
               <p className="text-body text-ink-muted">
-                {isDiscussion
-                  ? 'No design notes were saved for this session.'
-                  : 'No submitted code was saved for this session.'}
+                No submitted code was saved for this session.
               </p>
-            ) : isDiscussion ? (
-              <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-card border border-hairline bg-surface-sunken p-4 font-mono text-body leading-relaxed text-ink">
-                {finalCode}
-              </pre>
             ) : (
               <Suspense
                 fallback={

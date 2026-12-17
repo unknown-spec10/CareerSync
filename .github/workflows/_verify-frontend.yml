@@ -1,0 +1,186 @@
+name: Verify frontend
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-checks:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
+
+      - name: Run static UI feedback audit gate
+        run: |
+          set -euo pipefail
+          npm run audit:feedback
+          npm run audit:feedback -- --json > /tmp/audit-feedback.json
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("/tmp/audit-feedback.json", "utf8");
+            const start = raw.indexOf("{");
+            const report = JSON.parse(raw.slice(start));
+            const blocking = ["double-report", "duplicate-toast", "dead-error-state"];
+            const failures = blocking.filter((r) => (report.rules?.[r]?.length || 0) > 0);
+            if (failures.length) {
+              console.error("Blocking UI feedback audit findings:", failures.map((r) => `${r}=${report.rules[r].length}`).join(", "));
+              process.exit(1);
+            }
+          '
+
+      - name: Build production bundle
+        run: npm run build
+
+  frontend-browser-checks:
+    name: Frontend browser checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve Playwright version
+        id: playwright-version
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package-lock.json").packages["node_modules/playwright"].version')"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Run browser failure-mode audit gate
+        run: |
+          set -euo pipefail
+          npm run audit:failures | tee /tmp/audit-failures.txt
+          node -e '
+            const fs = require("node:fs");
+            const out = fs.readFileSync("/tmp/audit-failures.txt", "utf8");
+            const summaryMatch = out.match(/### Summary \((\d+) route-scenario runs/);
+            if (!summaryMatch || Number(summaryMatch[1]) === 0) {
+              console.error("Failure-mode audit did not execute any route-scenario runs");
+              process.exit(1);
+            }
+            const checks = [
+              "duplicated message (occurrences > 1)",
+              "empty state while failing (scenario A)",
+              "blank or crashed (#root <= 200 chars)",
+              "page load failed (harness/infrastructure, not a UX finding)",
+              "unhandled page errors",
+              "401 did not redirect to /login",
+            ];
+            const failed = [];
+            for (const label of checks) {
+              const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+              const match = out.match(new RegExp(`- ${escaped}: (\\d+)`));
+              if (!match || Number(match[1]) !== 0) {
+                failed.push(`${label}=${match ? match[1] : "missing"}`);
+              }
+            }
+            if (failed.length) {
+              console.error("Blocking failure-mode audit findings:", failed.join(", "));
+              process.exit(1);
+            }
+          '
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run Playwright E2E smoke tests
+        run: |
+          set -euo pipefail
+          rm -f /tmp/e2e-results.json /tmp/vite-preview.log
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/vite-preview.log 2>&1 &
+          PREVIEW_PID=$!
+          cleanup() {
+            kill -TERM -- -"$PREVIEW_PID" 2>/dev/null || true
+            wait "$PREVIEW_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4173 || true)"
+            if [ "$status" = "200" ]; then
+              echo "Vite preview responded HTTP 200 on attempt $attempt"
+              ready=true
+              break
+            fi
+            if ! kill -0 "$PREVIEW_PID" 2>/dev/null; then
+              echo "Vite preview exited prematurely" >&2
+              cat /tmp/vite-preview.log >&2 || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != "true" ]; then
+            echo "Vite preview did not respond HTTP 200 in time (last status: ${status:-none})" >&2
+            cat /tmp/vite-preview.log >&2 || true
+            exit 1
+          fi
+
+          E2E_BASE_URL=http://127.0.0.1:4173 PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/e2e-results.json \
+            npm run test:e2e -- --reporter=list,json
+
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync("/tmp/e2e-results.json", "utf8"));
+            const stats = report.stats || {};
+            const expected = Number(stats.expected || 0);
+            const skipped = Number(stats.skipped || 0);
+            const unexpected = Number(stats.unexpected || 0);
+            if (unexpected > 0 || skipped > 0 || expected === 0) {
+              console.error(`E2E gate failed: expected=${expected}, skipped=${skipped}, unexpected=${unexpected}`);
+              process.exit(1);
+            }
+          '
