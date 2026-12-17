@@ -11,6 +11,7 @@ import { LIVE_BASE } from '../utils/interviewConfig'
 
 const IDLE_MS = 90_000
 const SNAPSHOT_DEBOUNCE_MS = 2_000
+const DRAFT_DEBOUNCE_MS = 300
 const IDLE_DISABLED_PHASES = ['INTRO', 'WRAP_UP']
 const DRAFT_PREFIX = 'careersync:live-draft:'
 
@@ -74,7 +75,6 @@ export default function useLiveInterview() {
   const [presence, setPresence] = useState('listening')
   const [transcript, setTranscript] = useState([])
   const [copilot, setCopilot] = useState([])
-  const [codeByLang, setCodeByLang] = useState({ python: '', javascript: '', cpp: '' })
   const [language, setLanguage] = useState('python')
   const [runResult, setRunResult] = useState(null)
   const [running, setRunning] = useState(false)
@@ -96,8 +96,6 @@ export default function useLiveInterview() {
   const [listening, setListening] = useState(false)
   const [interim, setInterim] = useState('')
   const [sttSupported] = useState(() => BrowserSTT.isSupported())
-  const [draft, setDraft] = useState('')
-  const [copilotDraft, setCopilotDraft] = useState('')
   const [problems, setProblems] = useState([])
   const [ranked, setRanked] = useState([])
   const [roles, setRoles] = useState([])
@@ -132,6 +130,15 @@ export default function useLiveInterview() {
   const phaseRef = useRef('INTRO')
   const languageRef = useRef('python')
   const codeRef = useRef('')
+  const codeByLangRef = useRef({ python: '', javascript: '', cpp: '' })
+  const codeListenersRef = useRef(new Set())
+  const draftRef = useRef('')
+  const draftListenersRef = useRef(new Set())
+  const copilotDraftRef = useRef('')
+  const copilotDraftListenersRef = useRef(new Set())
+  const saveStatusRef = useRef('idle')
+  const draftWriteTimerRef = useRef(null)
+  const pendingDraftRef = useRef(null)
   const modeRef = useRef('coding')
   const streamingRef = useRef(false)
   const copilotBusyRef = useRef(false)
@@ -173,6 +180,109 @@ export default function useLiveInterview() {
     for (const listener of clockListenersRef.current) listener()
   }, [])
 
+  const notifyCode = useCallback(() => {
+    for (const listener of codeListenersRef.current) listener()
+  }, [])
+
+  const subscribeCode = useCallback((listener) => {
+    codeListenersRef.current.add(listener)
+    return () => {
+      codeListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getCode = useCallback((lang) => {
+    const key = lang ?? languageRef.current
+    return codeByLangRef.current[key] ?? ''
+  }, [])
+
+  const notifyDraft = useCallback(() => {
+    for (const listener of draftListenersRef.current) listener()
+  }, [])
+
+  const subscribeDraft = useCallback((listener) => {
+    draftListenersRef.current.add(listener)
+    return () => {
+      draftListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getDraft = useCallback(() => draftRef.current, [])
+
+  const setDraft = useCallback(
+    (nextOrUpdater) => {
+      const next =
+        typeof nextOrUpdater === 'function' ? nextOrUpdater(draftRef.current) : nextOrUpdater
+      if (Object.is(next, draftRef.current)) return
+      draftRef.current = next
+      notifyDraft()
+    },
+    [notifyDraft]
+  )
+
+  const notifyCopilotDraft = useCallback(() => {
+    for (const listener of copilotDraftListenersRef.current) listener()
+  }, [])
+
+  const subscribeCopilotDraft = useCallback((listener) => {
+    copilotDraftListenersRef.current.add(listener)
+    return () => {
+      copilotDraftListenersRef.current.delete(listener)
+    }
+  }, [])
+
+  const getCopilotDraft = useCallback(() => copilotDraftRef.current, [])
+
+  const setCopilotDraft = useCallback(
+    (nextOrUpdater) => {
+      const next =
+        typeof nextOrUpdater === 'function'
+          ? nextOrUpdater(copilotDraftRef.current)
+          : nextOrUpdater
+      if (Object.is(next, copilotDraftRef.current)) return
+      copilotDraftRef.current = next
+      notifyCopilotDraft()
+    },
+    [notifyCopilotDraft]
+  )
+
+  const updateSaveStatus = useCallback((next) => {
+    if (saveStatusRef.current === next) return
+    saveStatusRef.current = next
+    setSaveStatus(next)
+  }, [])
+
+  const clearDraftWriteTimer = useCallback(() => {
+    if (draftWriteTimerRef.current != null) {
+      clearTimeout(draftWriteTimerRef.current)
+      draftWriteTimerRef.current = null
+    }
+  }, [])
+
+  const flushLocalDraft = useCallback(() => {
+    clearDraftWriteTimer()
+    const pending = pendingDraftRef.current
+    if (!pending) return
+    pendingDraftRef.current = null
+    writeLiveSessionDraft(pending.sessionId, pending.payload)
+  }, [clearDraftWriteTimer])
+
+  const scheduleLocalDraft = useCallback(
+    (sessionId, payload) => {
+      if (!sessionId) return
+      pendingDraftRef.current = { sessionId, payload }
+      clearDraftWriteTimer()
+      draftWriteTimerRef.current = setTimeout(() => {
+        draftWriteTimerRef.current = null
+        const pending = pendingDraftRef.current
+        if (!pending) return
+        pendingDraftRef.current = null
+        writeLiveSessionDraft(pending.sessionId, pending.payload)
+      }, DRAFT_DEBOUNCE_MS)
+    },
+    [clearDraftWriteTimer]
+  )
+
   const setClockRemaining = useCallback(
     (sec, anchorDeadline = true) => {
       const next = Math.max(0, Math.round(sec))
@@ -205,7 +315,7 @@ export default function useLiveInterview() {
     const code = codeRef.current
     const lang = languageRef.current
     const summary = diffSummary(lastSnapshotRef.current, code)
-    setSaveStatus('saving')
+    updateSaveStatus('saving')
     try {
       await api.post(`${LIVE_BASE}/${sid}/events`, {
         events: [{ type: 'CODE_SNAPSHOT', code, language: lang, diff_summary: summary }],
@@ -213,13 +323,15 @@ export default function useLiveInterview() {
       lastSnapshotRef.current = code
       if (codeRef.current === code && languageRef.current === lang) {
         dirtyRef.current = false
+        clearDraftWriteTimer()
+        pendingDraftRef.current = null
         clearLiveSessionDraft(sid)
-        setSaveStatus('saved')
+        updateSaveStatus('saved')
         setLastSavedAt(Date.now())
       }
       return true
     } catch {
-      setSaveStatus('error')
+      updateSaveStatus('error')
       if (!endedRef.current && !pausedRef.current && snapshotTimerRef.current == null) {
         snapshotTimerRef.current = setTimeout(() => {
           snapshotTimerRef.current = null
@@ -228,7 +340,7 @@ export default function useLiveInterview() {
       }
       return false
     }
-  }, [clearSnapshotTimer])
+  }, [clearDraftWriteTimer, clearSnapshotTimer, updateSaveStatus])
   flushSnapshotRef.current = flushSnapshot
 
   const scheduleSnapshot = useCallback(() => {
@@ -420,7 +532,7 @@ export default function useLiveInterview() {
         }
       }
     },
-    [bargeIn, clock, ensureTTS, enterWrapUp, isSpeaking, notify, setClockRemaining]
+    [bargeIn, clock, ensureTTS, enterWrapUp, isSpeaking, notify, setClockRemaining, setDraft]
   )
 
   const runTurnRef = useRef(runTurn)
@@ -572,10 +684,12 @@ export default function useLiveInterview() {
         (localDraft.language === resolvedLang || sessionMode === 'discussion') &&
         localDraft.code !== serverCode
       const resumedCode = hasLocalDraft ? localDraft.code : serverCode
+      clearDraftWriteTimer()
+      pendingDraftRef.current = null
       codeRef.current = resumedCode
       lastSnapshotRef.current = serverCode
       dirtyRef.current = hasLocalDraft
-      setSaveStatus(hasLocalDraft ? 'idle' : 'saved')
+      updateSaveStatus(hasLocalDraft ? 'idle' : 'saved')
       setLastSavedAt(hasLocalDraft ? null : Date.now())
       phaseRef.current = state.phase
       lastActivityRef.current = Date.now()
@@ -591,11 +705,11 @@ export default function useLiveInterview() {
       })
       setExecutionEnabled(!!state.execution_enabled && sessionMode !== 'discussion')
       setLanguage(resolvedLang)
-      setCodeByLang(
+      codeByLangRef.current =
         sessionMode === 'discussion'
           ? { notes: resumedCode }
           : { ...(state.initial_code || {}), [state.language]: resumedCode }
-      )
+      notifyCode()
       setPhase(state.phase)
       setPresence('listening')
       setNotice('')
@@ -631,7 +745,7 @@ export default function useLiveInterview() {
         scheduleSnapshot()
       }
     },
-    [enterWrapUp, scheduleSnapshot, setClockRemaining]
+    [clearDraftWriteTimer, enterWrapUp, notifyCode, scheduleSnapshot, setClockRemaining, updateSaveStatus]
   )
 
   const pauseSession = useCallback(async () => {
@@ -641,6 +755,7 @@ export default function useLiveInterview() {
     setPauseBusy(true)
     setPauseError('')
     try {
+      flushLocalDraft()
       if (dirtyRef.current) {
         await flushSnapshotRef.current?.()
       }
@@ -671,7 +786,7 @@ export default function useLiveInterview() {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [clearSnapshotTimer, ensureTTS, notify, setClockRemaining, stopVoiceCapture])
+  }, [clearSnapshotTimer, ensureTTS, flushLocalDraft, notify, setClockRemaining, stopVoiceCapture])
 
   const resumeSession = useCallback(async () => {
     const sid = sessionRef.current
@@ -977,7 +1092,7 @@ export default function useLiveInterview() {
       setCopilotBusy(false)
       lastActivityRef.current = Date.now()
     }
-  }, [notifyCopilot])
+  }, [notifyCopilot, setCopilotDraft])
 
   const copySnippet = useCallback(
     async (prompt, text) => {
@@ -1009,39 +1124,41 @@ export default function useLiveInterview() {
   const onCodeChange = useCallback(
     (code) => {
       if (pausedRef.current || endedRef.current || wrapUpRef.current) return
+      const lang = languageRef.current
       codeRef.current = code
-      setCodeByLang((m) => ({ ...m, [languageRef.current]: code }))
+      codeByLangRef.current = { ...codeByLangRef.current, [lang]: code }
+      notifyCode()
       dirtyRef.current = true
-      setSaveStatus('idle')
-      writeLiveSessionDraft(sessionRef.current, {
+      updateSaveStatus('idle')
+      scheduleLocalDraft(sessionRef.current, {
         code,
-        language: languageRef.current,
+        language: lang,
         updatedAt: Date.now(),
       })
       scheduleSnapshot()
       activity()
     },
-    [activity, scheduleSnapshot]
+    [activity, notifyCode, scheduleLocalDraft, scheduleSnapshot, updateSaveStatus]
   )
 
   const selectLanguage = useCallback(
     (lang) => {
       if (pausedRef.current || endedRef.current || wrapUpRef.current) return
+      flushLocalDraft()
       languageRef.current = lang
       setLanguage(lang)
-      setCodeByLang((m) => {
-        codeRef.current = m[lang] || ''
-        return m
-      })
+      codeRef.current = codeByLangRef.current[lang] || ''
+      notifyCode()
       activity()
     },
-    [activity]
+    [activity, flushLocalDraft, notifyCode]
   )
 
   const endInterview = useCallback(async () => {
     if (endedRef.current) return
     endedRef.current = true
     setEnded(true)
+    flushLocalDraft()
     clearSnapshotTimer()
     turnAbortRef.current?.abort()
     copilotAbortRef.current?.abort()
@@ -1056,6 +1173,8 @@ export default function useLiveInterview() {
     if (sid) {
       try {
         await api.post(`${LIVE_BASE}/${sid}/end`, { final_code: codeRef.current })
+        clearDraftWriteTimer()
+        pendingDraftRef.current = null
         clearLiveSessionDraft(sid)
         pausedRef.current = false
         setPaused(false)
@@ -1066,9 +1185,11 @@ export default function useLiveInterview() {
       }
     }
     return sid
-  }, [clearSnapshotTimer, ensureTTS, stopVoiceCapture])
+  }, [clearDraftWriteTimer, clearSnapshotTimer, ensureTTS, flushLocalDraft, stopVoiceCapture])
 
   const reset = useCallback(() => {
+    clearDraftWriteTimer()
+    pendingDraftRef.current = null
     clearSnapshotTimer()
     sessionRef.current = null
     endedRef.current = false
@@ -1078,6 +1199,9 @@ export default function useLiveInterview() {
     greetedRef.current = false
     dirtyRef.current = false
     lastSnapshotRef.current = ''
+    codeRef.current = ''
+    codeByLangRef.current = { python: '', javascript: '', cpp: '' }
+    notifyCode()
     phaseRef.current = 'INTRO'
     modeRef.current = 'coding'
     stopVoiceCapture()
@@ -1091,13 +1215,14 @@ export default function useLiveInterview() {
     setPauseError('')
     setWrapUp(false)
     setWrapUpReason(null)
-    setSaveStatus('idle')
+    updateSaveStatus('idle')
     setLastSavedAt(null)
     setTranscript([])
     setCopilot([])
     setRunResult(null)
     setNotice('')
     setCopilotNotice('')
+    setDraft('')
     setCopilotDraft('')
     setPhase('INTRO')
     setPresence('listening')
@@ -1105,7 +1230,17 @@ export default function useLiveInterview() {
     setClockRemaining(2700, false)
     queuedRef.current = []
     setQueuedCount(0)
-  }, [clearSnapshotTimer, ensureTTS, setClockRemaining, stopVoiceCapture])
+  }, [
+    clearDraftWriteTimer,
+    clearSnapshotTimer,
+    ensureTTS,
+    notifyCode,
+    setClockRemaining,
+    setCopilotDraft,
+    setDraft,
+    stopVoiceCapture,
+    updateSaveStatus,
+  ])
 
   // Clock tick + 90s IDLE_TRIGGER (paused while any stream is active, while
   // paused or wrapped up, in INTRO/WRAP_UP, or while hidden) + unload guards
@@ -1175,6 +1310,7 @@ export default function useLiveInterview() {
     }
 
     const onPageHide = () => {
+      flushLocalDraft()
       const sid = sessionRef.current
       if (!sid || endedRef.current || pausedRef.current || !dirtyRef.current) return
       const code = codeRef.current
@@ -1199,12 +1335,13 @@ export default function useLiveInterview() {
     window.addEventListener('pagehide', onPageHide)
     return () => {
       stopVisibleTimers()
+      flushLocalDraft()
       clearSnapshotTimer()
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('beforeunload', onBeforeUnload)
       window.removeEventListener('pagehide', onPageHide)
     }
-  }, [session, reconcileClock, clearSnapshotTimer])
+  }, [session, reconcileClock, clearSnapshotTimer, flushLocalDraft])
 
   return {
     session,
@@ -1216,7 +1353,11 @@ export default function useLiveInterview() {
     transcript,
     copilot,
     copilotBusy,
-    codeByLang,
+    get codeByLang() {
+      return codeByLangRef.current
+    },
+    subscribeCode,
+    getCode,
     language,
     runResult,
     running,
@@ -1239,9 +1380,17 @@ export default function useLiveInterview() {
     voiceStatus,
     interim,
     sttSupported,
-    draft,
+    get draft() {
+      return draftRef.current
+    },
+    subscribeDraft,
+    getDraft,
     setDraft,
-    copilotDraft,
+    get copilotDraft() {
+      return copilotDraftRef.current
+    },
+    subscribeCopilotDraft,
+    getCopilotDraft,
     setCopilotDraft,
     executionEnabled,
     problems,

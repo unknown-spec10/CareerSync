@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { Activity, Hand, Loader2, Mic, Send } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -6,6 +6,56 @@ import Markdown from './Markdown'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 
 const STATUS_LABEL = { listening: 'Listening...', thinking: 'Thinking...', speaking: 'Speaking...' }
+const noopSubscribe = () => () => {}
+
+const InterviewerComposer = memo(function InterviewerComposer({
+  subscribeDraft,
+  getDraft,
+  fallbackDraft = '',
+  setDraft,
+  send,
+  activity,
+  streaming,
+}) {
+  const subscribe = subscribeDraft || noopSubscribe
+  const getSnapshot = useCallback(
+    () => (subscribeDraft && getDraft ? getDraft() : fallbackDraft),
+    [subscribeDraft, getDraft, fallbackDraft]
+  )
+  const draft = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  return (
+    <form
+      className="flex items-center gap-xs"
+      onSubmit={(e) => {
+        e.preventDefault()
+        send(draft)
+        setDraft('')
+      }}
+    >
+      <FormField
+        label="Interview response"
+        srOnlyLabel
+        wrapperClassName="flex-1"
+        type="text"
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          activity()
+        }}
+        placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
+        className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
+      />
+      <button
+        type="submit"
+        aria-label="Send message"
+        className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
+      >
+        <Send size={16} aria-hidden="true" />
+      </button>
+    </form>
+  )
+})
 
 const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
   if (turn.role === 'interviewer') {
@@ -35,7 +85,7 @@ const TranscriptTurn = memo(function TranscriptTurn({ turn }) {
   )
 })
 
-export default function InterviewerPanel({ iv }) {
+const InterviewerPanel = memo(function InterviewerPanel({ iv }) {
   const feedRef = useRef(null)
   const streaming = iv.presence === 'thinking'
 
@@ -157,36 +207,18 @@ export default function InterviewerPanel({ iv }) {
           <MicIcon size={18} className={micButton.spin ? 'animate-spin shrink-0' : 'shrink-0'} aria-hidden="true" />
           <span>{micButton.label}</span>
         </button>
-        <form
-          className="flex items-center gap-xs"
-          onSubmit={(e) => {
-            e.preventDefault();
-            iv.send(iv.draft);
-            iv.setDraft('');
-          }}
-        >
-          <FormField
-            label="Interview response"
-            srOnlyLabel
-            wrapperClassName="flex-1"
-            type="text"
-            value={iv.draft}
-            onChange={(e) => {
-              iv.setDraft(e.target.value);
-              iv.activity();
-            }}
-            placeholder={streaming ? 'Type to queue a reply…' : 'Type your response...'}
-            className="flex-1 rounded bg-canvas border border-control-border px-md py-xs font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-primary"
-          />
-          <button
-            type="submit"
-            aria-label="Send message"
-            className="inline-flex items-center justify-center w-8 h-8 rounded bg-surface-raised border border-hairline text-ink hover:bg-surface-overlay transition-colors"
-          >
-            <Send size={16} aria-hidden="true" />
-          </button>
-        </form>
+        <InterviewerComposer
+          subscribeDraft={iv.subscribeDraft}
+          getDraft={iv.getDraft}
+          fallbackDraft={iv.draft ?? ''}
+          setDraft={iv.setDraft}
+          send={iv.send}
+          activity={iv.activity}
+          streaming={streaming}
+        />
       </div>
     </div>
   )
-}
+})
+
+export default InterviewerPanel

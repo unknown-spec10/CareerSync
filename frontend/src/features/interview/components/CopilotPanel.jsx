@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { AlertTriangle, Eye, Send, X } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -28,8 +28,64 @@ const CopilotMessage = memo(function CopilotMessage({ msg, copySnippet }) {
   )
 })
 
-export default function CopilotPanel({ iv }) {
-  const prompt = iv.copilotDraft ?? ''
+const noopSubscribe = () => () => {}
+
+const CopilotComposer = memo(function CopilotComposer({
+  inputRef,
+  subscribeCopilotDraft,
+  getCopilotDraft,
+  fallbackDraft = '',
+  setCopilotDraft,
+  askCopilot,
+  activity,
+  copilotBusy,
+}) {
+  const subscribe = subscribeCopilotDraft || noopSubscribe
+  const getSnapshot = useCallback(
+    () => (subscribeCopilotDraft && getCopilotDraft ? getCopilotDraft() : fallbackDraft),
+    [subscribeCopilotDraft, getCopilotDraft, fallbackDraft]
+  )
+  const prompt = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+
+  return (
+    <div className="shrink-0 border-t border-hairline bg-surface-raised p-md">
+      <form
+        className="flex items-center gap-xs"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void askCopilot(prompt)
+          setCopilotDraft?.('')
+        }}
+      >
+        <FormField
+          ref={inputRef}
+          label="Prompt for AI Assistant"
+          srOnlyLabel
+          wrapperClassName="flex-1"
+          type="text"
+          value={prompt}
+          onChange={(e) => {
+            setCopilotDraft?.(e.target.value)
+            activity()
+          }}
+          disabled={copilotBusy}
+          placeholder="Ask AI Assistant about syntax or edge cases..."
+          className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60"
+        />
+        <button
+          type="submit"
+          disabled={copilotBusy}
+          aria-label="Send prompt to AI Assistant"
+          className="inline-flex items-center justify-center w-9 h-9 rounded bg-interactive-purple text-white hover:opacity-90 transition-opacity disabled:opacity-60"
+        >
+          <Send size={16} aria-hidden="true" />
+        </button>
+      </form>
+    </div>
+  )
+})
+
+const CopilotPanel = memo(function CopilotPanel({ iv }) {
   const panelRef = useRef(null)
   const promptInputRef = useRef(null)
   const threadRef = useRef(null)
@@ -117,40 +173,18 @@ export default function CopilotPanel({ iv }) {
         </StatusBanner>
       )}
 
-      <div className="shrink-0 border-t border-hairline bg-surface-raised p-md">
-        <form
-          className="flex items-center gap-xs"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void iv.askCopilot(prompt);
-            iv.setCopilotDraft?.('');
-          }}
-        >
-          <FormField
-            ref={promptInputRef}
-            label="Prompt for AI Assistant"
-            srOnlyLabel
-            wrapperClassName="flex-1"
-            type="text"
-            value={prompt}
-            onChange={(e) => {
-              iv.setCopilotDraft?.(e.target.value);
-              iv.activity();
-            }}
-            disabled={iv.copilotBusy}
-            placeholder="Ask AI Assistant about syntax or edge cases..."
-            className="flex-1 rounded bg-canvas border border-control-border px-md py-sm font-body text-body text-ink placeholder:text-ink-subtle/60 hover:border-control-border-hover focus-visible:border-interactive-purple disabled:opacity-60"
-          />
-          <button
-            type="submit"
-            disabled={iv.copilotBusy}
-            aria-label="Send prompt to AI Assistant"
-            className="inline-flex items-center justify-center w-9 h-9 rounded bg-interactive-purple text-white hover:opacity-90 transition-opacity disabled:opacity-60"
-          >
-            <Send size={16} aria-hidden="true" />
-          </button>
-        </form>
-      </div>
+      <CopilotComposer
+        inputRef={promptInputRef}
+        subscribeCopilotDraft={iv.subscribeCopilotDraft}
+        getCopilotDraft={iv.getCopilotDraft}
+        fallbackDraft={iv.copilotDraft ?? ''}
+        setCopilotDraft={iv.setCopilotDraft}
+        askCopilot={iv.askCopilot}
+        activity={iv.activity}
+        copilotBusy={iv.copilotBusy}
+      />
     </div>
   )
-}
+})
+
+export default CopilotPanel
