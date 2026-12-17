@@ -5,6 +5,7 @@ import asyncio
 import io
 import logging
 import zipfile
+import zlib
 from pathlib import Path
 
 from fastapi import (
@@ -39,6 +40,10 @@ from ..config import (
 )
 from ..db import (
     LLMParsedRecord,
+)
+from ..resume.ingest import (
+    DocxTooLargeError,
+    validate_docx_archive_bounded,
 )
 from ..resume.uploads import (
     ApplicantStorageMissing,
@@ -77,21 +82,12 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
             return "not a DOCX (missing ZIP header)"
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                try:
-                    document = archive.getinfo("word/document.xml")
-                except KeyError:
-                    return "DOCX has no word/document.xml"
-                if document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES:
-                    return (
-                        f"DOCX document.xml expands to {document.file_size} bytes "
-                        f"(limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
-                    )
-                total = sum(info.file_size for info in archive.infolist())
-                if total > MAX_DOCX_UNCOMPRESSED_BYTES:
-                    return (
-                        f"DOCX parts expand to {total} bytes (limit {MAX_DOCX_UNCOMPRESSED_BYTES})"
-                    )
-        except (zipfile.BadZipFile, OSError, RuntimeError):
+                validate_docx_archive_bounded(archive, max_bytes=MAX_DOCX_UNCOMPRESSED_BYTES)
+        except KeyError:
+            return "DOCX has no word/document.xml"
+        except DocxTooLargeError as exc:
+            return str(exc)
+        except (zipfile.BadZipFile, zlib.error, OSError, RuntimeError):
             return "invalid DOCX archive"
         return None
 
