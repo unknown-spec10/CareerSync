@@ -12,6 +12,8 @@ import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
 import { getApiError } from '../../../shared/utils/apiError'
+import { establishSession } from '../../../shared/utils/session'
+import { consumePostLoginRedirect, getDashboardPath } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
 
 export default function RegisterPage() {
@@ -76,14 +78,25 @@ export default function RegisterPage() {
     setVerifyLoading(true)
 
     try {
-      await api.post('/api/auth/verify-code', {
+      const resp = await api.post('/api/auth/verify-code', {
         email: formData.email,
         code: verificationCode
       })
+      const { access_token: accessToken, user } = resp.data || {}
+      if (accessToken && user) {
+        establishSession(accessToken, user)
+        const destination =
+          consumePostLoginRedirect(user.role) || getDashboardPath(user.role, '/no-portal')
+        navigate(destination, { replace: true })
+        return
+      }
 
-      // Redirect to login with success message
+      // Redirect to login with success message and email prefill when no session token is returned
       navigate('/login', {
-        state: { message: 'Email verified successfully! Please login.' }
+        state: {
+          message: resp.data?.message || 'Email verified successfully! Please login.',
+          email: formData.email,
+        }
       })
     } catch (err) {
       setError(getApiError(err, 'Verification failed'))

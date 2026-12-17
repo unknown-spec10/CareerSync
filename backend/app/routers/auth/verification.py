@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
+from ...auth import create_access_token
 from ...config import settings
 from ...core.time import utcnow
 from ...schemas import VerifyCodeRequest
@@ -102,7 +103,26 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
     db.commit()
 
     logger.info(f"Email verified via code for user: {user.email}")
-    return {"status": "success", "message": "Email verified successfully"}
+    response: dict = {
+        "status": "success",
+        "message": "Email verified successfully",
+    }
+    if getattr(user, "is_active", True):
+        access_token = create_access_token(data={"sub": str(user.id), "role": user.role})
+        response.update(
+            {
+                "access_token": access_token,
+                "token_type": "bearer",
+                "user": {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": user.name,
+                    "role": user.role,
+                    "is_verified": user.is_verified,
+                },
+            }
+        )
+    return response
 
 
 @router.post("/api/auth/resend-verification")
