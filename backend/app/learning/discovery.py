@@ -250,31 +250,6 @@ def _normalise_tag(tag: Any) -> str:
     return " ".join(str(tag).lower().replace("-", " ").split())
 
 
-def _tag_hit_score(tags: list[str], token: str) -> int:
-    """2 for an exact tag, 1 for a whole-word tag mention, 0 for no tag match."""
-    best = 0
-    for tag in tags:
-        if tag == token:
-            best = max(best, 2)
-        elif re.search(rf"\b{re.escape(token)}\b", tag):
-            best = max(best, 1)
-    return best
-
-
-def _text_hit(text: str, token: str) -> bool:
-    """Whole-word match for single words, phrase match for multi-word tokens.
-
-    Without the word boundary "redis" matches "redistribute" and "async" matches a
-    title like "asynchronous" for the wrong reason; the tag mapping is the real
-    signal for those skills.
-    """
-    if not token:
-        return False
-    if " " in token:
-        return token in text
-    return re.search(rf"\b{re.escape(token)}\b", text) is not None
-
-
 def _compile_token_matcher(token: str) -> _TokenMatcher:
     """Build a reusable matcher for one normalised token.
 
@@ -390,65 +365,6 @@ def _score_entry(entry: _CatalogEntry, matchers: Sequence[_TokenMatcher]) -> int
                 elif any(token in tag and pattern.search(tag) is not None for tag in entry.tags):
                     score += _TAG_MATCH_BONUS
     return score
-
-
-def _skill_match_score(problem: dict[str, Any], tokens: list[str]) -> int:
-    """How strongly one problem matches one weak skill (0 = no match).
-
-    Topic tags outrank title and slug matching: with thousands of free problems the
-    tag is the only signal that reliably identifies e.g. a concurrency or database
-    problem whose title says nothing about the skill.
-    """
-    matchers = _compile_token_matchers(tokens)
-    if not matchers:
-        return 0
-    return _score_entry(_build_catalog_entry(problem), matchers)
-
-
-def _ranked_for_skill(
-    catalog: list[dict[str, Any]],
-    skill: str,
-) -> list[tuple[int, dict[str, Any]]]:
-    """Band-filtered catalog ordered by match strength, stable on catalog order.
-
-    The old implementation used ``random.sample``, so the same weak skills produced a
-    different paid payload each run and no test could pin it. Ties break on catalog
-    order, which is also the refresh script's order.
-    """
-    tokens = _skill_tokens(skill)
-    matchers = _compile_token_matchers(tokens)
-    if not matchers:
-        return []
-    scored = [
-        (_score_entry(_build_catalog_entry(problem), matchers), problem) for problem in catalog
-    ]
-    scored = [item for item in scored if item[0] > 0]
-    scored.sort(key=lambda item: -item[0])
-    return scored
-
-
-def _padding_candidates(
-    catalog: list[dict[str, Any]],
-    tokens: list[str],
-) -> list[tuple[int, int, dict[str, Any]]]:
-    """Order the band by relevance to *any* weak skill, then breadth of tags.
-
-    Padding is unavoidable when a skill has no matching problem, but taking the
-    first N rows of a 4,000-problem catalog is not: prefer problems that still touch
-    a weak-skill token, then the most broadly tagged ones, and break ties on slug so
-    the result stays deterministic.
-    """
-    matchers = _compile_token_matchers(tokens)
-    ranked = [
-        (
-            _score_entry(_build_catalog_entry(problem), matchers) if matchers else 0,
-            len(problem.get("tags") or []),
-            problem,
-        )
-        for problem in catalog
-    ]
-    ranked.sort(key=lambda item: (-item[0], -item[1], str(item[2].get("slug") or "")))
-    return ranked
 
 
 def _normalise_slug(value: Any) -> str:
