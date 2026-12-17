@@ -992,7 +992,7 @@ def rank_candidate_videos(
             pub_date = datetime.datetime.fromisoformat(
                 str(v.get("published_at") or "").replace("Z", "+00:00")
             )
-            age_days = (datetime.datetime.now(datetime.timezone.utc) - pub_date).days
+            age_days = (datetime.datetime.now(datetime.UTC) - pub_date).days
             if age_days < 730:
                 score += 0.5
         except Exception:

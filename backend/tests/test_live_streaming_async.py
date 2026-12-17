@@ -345,7 +345,7 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         "method": "POST",
         "scheme": "http",
         "path": f"/api/live-interview/{sid}/turn",
-        "raw_path": f"/api/live-interview/{sid}/turn".encode("utf-8"),
+        "raw_path": f"/api/live-interview/{sid}/turn".encode(),
         "query_string": b"",
         "headers": [
             (b"content-type", b"application/json"),

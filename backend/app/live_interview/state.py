@@ -55,7 +55,7 @@ def notepad_handle(sid: str) -> _LockHandle:
 
 
 @contextmanager
-def edit_notepad(db: DBSession, sid: str) -> Iterator[tuple[LiveSession, "Notepad"]]:
+def edit_notepad(db: DBSession, sid: str) -> Iterator[tuple[LiveSession, Notepad]]:
     """The single doorway for mutating a session's Notepad.
 
     Takes the notepad lock, loads a *fresh* row (refresh defeats the

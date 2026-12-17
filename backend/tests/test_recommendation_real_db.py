@@ -132,7 +132,7 @@ def _seed(db):
 
 def _fake_embed(self, text, instruction=None):
     """Deterministic 384-dim vector from the text, so ONNX is never loaded."""
-    digest = hashlib.sha256(f"{instruction or ''}:{text}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"{instruction or ''}:{text}".encode()).digest()
     return [digest[i % len(digest)] / 255.0 - 0.5 for i in range(LOCAL_EMBEDDING_DIM)]
 
 
