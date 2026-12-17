@@ -7,8 +7,10 @@ eligibility check -> persist -> charge_for_success, delete-on-charge-failure.
 Grading runs inline inside GET /debrief polls — no post-response tasks.
 """
 
+import inspect
 import logging
 import re
+from collections.abc import Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
@@ -31,9 +33,11 @@ from ..db import (
 from ..routers.deps import rate_limit
 from . import runner_client
 from .ai_guru import (
+    ScoredSessionSummary,
     answer_ai_guru_question,
     build_practice_links,
     build_session_links,
+    fetch_scored_session_summaries,
     generate_live_ai_guru_profile,
 )
 from .common import (
@@ -1143,22 +1147,30 @@ def retry_evaluation(
         return {"session_id": session.id, "status": session.status}
 
 
-def _scored_sessions(db: DBSession, applicant_id: int) -> list[LiveSession]:
-    """Chronological list (oldest first) of READY scored live sessions."""
-    return list(
-        db.scalars(
-            select(LiveSession)
-            .where(
-                LiveSession.applicant_id == applicant_id,
-                LiveSession.status == "ready",
-                LiveSession.overall_score.isnot(None),
-            )
-            .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
-        ).all()
-    )
+def _call_generate_live_ai_guru_profile(
+    applicant_id: int,
+    db: DBSession,
+    *,
+    latest_session_id: str,
+    scored_sessions: list[ScoredSessionSummary],
+) -> dict | None:
+    """Invoke generate_live_ai_guru_profile, passing pre-fetched summaries when supported."""
+    params = inspect.signature(generate_live_ai_guru_profile).parameters
+    if "scored_sessions" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        return generate_live_ai_guru_profile(
+            applicant_id,
+            db,
+            latest_session_id=latest_session_id,
+            scored_sessions=scored_sessions,
+        )
+    return generate_live_ai_guru_profile(applicant_id, db, latest_session_id=latest_session_id)
 
 
-def _enrich_ai_guru_profile(profile: dict, scored_sessions: list[LiveSession]) -> dict:
+def _enrich_ai_guru_profile(
+    profile: dict, scored_sessions: Sequence[ScoredSessionSummary | LiveSession]
+) -> dict:
     """Attach deterministic practice_links and session_links without mutating
     the stored profile JSON or reshaping minimal test fixtures."""
     out = dict(profile)
@@ -1171,7 +1183,7 @@ def _enrich_ai_guru_profile(profile: dict, scored_sessions: list[LiveSession]) -
 
 def _ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
-    scored_sessions = _scored_sessions(db, applicant.id)
+    scored_sessions = fetch_scored_session_summaries(db, applicant.id)
     latest = scored_sessions[-1] if scored_sessions else None
     profile = applicant.candidate_profile or {}
 
@@ -1191,7 +1203,12 @@ def _ai_guru_profile(db: DBSession, current_user):
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
 
-    regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
+    regenerated = _call_generate_live_ai_guru_profile(
+        applicant.id,
+        db,
+        latest_session_id=latest.id,
+        scored_sessions=scored_sessions,
+    )
     if regenerated:
         return _enrich_ai_guru_profile(regenerated, scored_sessions)
     # Generation is best-effort: never hide an existing profile behind an error.
@@ -1206,7 +1223,7 @@ def _ai_guru_profile(db: DBSession, current_user):
 
 def _refresh_ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
-    scored_sessions = _scored_sessions(db, applicant.id)
+    scored_sessions = fetch_scored_session_summaries(db, applicant.id)
     latest = scored_sessions[-1] if scored_sessions else None
     if latest is None:
         return {
@@ -1214,7 +1231,12 @@ def _refresh_ai_guru_profile(db: DBSession, current_user):
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
     check_ai_guru_refresh_limits(applicant.id)
-    regenerated = generate_live_ai_guru_profile(applicant.id, db, latest_session_id=latest.id)
+    regenerated = _call_generate_live_ai_guru_profile(
+        applicant.id,
+        db,
+        latest_session_id=latest.id,
+        scored_sessions=scored_sessions,
+    )
     if not regenerated:
         raise HTTPException(
             status_code=503,
@@ -1228,12 +1250,24 @@ def _ai_guru_coach(body: AiGuruCoachRequest, db: DBSession, current_user):
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Please enter a question for AI Guru.")
-    scored_sessions = _scored_sessions(db, applicant.id)
-    if not applicant.candidate_profile and not scored_sessions:
-        raise HTTPException(
-            status_code=400,
-            detail="Complete at least one live interview session before asking AI Guru.",
+    if not applicant.candidate_profile:
+        has_scored_session = (
+            db.scalars(
+                select(LiveSession.id)
+                .where(
+                    LiveSession.applicant_id == applicant.id,
+                    LiveSession.status == "ready",
+                    LiveSession.overall_score.isnot(None),
+                )
+                .limit(1)
+            ).first()
+            is not None
         )
+        if not has_scored_session:
+            raise HTTPException(
+                status_code=400,
+                detail="Complete at least one live interview session before asking AI Guru.",
+            )
     check_ai_guru_coach_limits(applicant.id)
     history = [{"role": t.role, "text": t.text} for t in body.history]
     answer = answer_ai_guru_question(applicant.id, db, question, history=history)
