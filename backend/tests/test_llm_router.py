@@ -53,6 +53,8 @@ def run_around_tests():
         limiter.trial_in_progress = False
         limiter.trial_start_time = 0.0
         limiter._last_call_time = 0.0
+    # Reset cached pooled HTTP clients so mocks and sessions never leak between tests
+    llm_router.close()
     # Save original settings
     orig_opencode_key = settings.OPENCODE_API_KEY
     orig_opencode_chat = settings.OPENCODE_CHAT_MODEL
@@ -70,6 +72,7 @@ def run_around_tests():
 
     yield
 
+    llm_router.close()
     # Restore original settings
     settings.OPENCODE_API_KEY = orig_opencode_key
     settings.OPENCODE_CHAT_MODEL = orig_opencode_chat
@@ -88,7 +91,7 @@ def test_json_cleaning():
     assert cleaned == text_no_fences
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_groq_chat_removed_raises_without_http(mock_post):
     # Groq is STT-only after the demock: naming it for chat raises a clear
     # configuration error with no HTTP and no silent mock.
@@ -100,7 +103,7 @@ def test_groq_chat_removed_raises_without_http(mock_post):
     assert mock_post.call_count == 0
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_groq_stream_removed_raises_without_http(mock_post):
     with pytest.raises(ValueError, match="Unknown provider"):
         list(
@@ -121,7 +124,7 @@ def test_model_for_groq_raises():
 def test_missing_keys_raise_clear_error():
     # No credentials: a clear configuration error at call time, no HTTP.
     settings.OPENCODE_API_KEY = ""
-    with patch("app.core.llm_router.requests.post") as mock_post:
+    with patch("app.core.llm_router.requests.Session.post") as mock_post:
         with pytest.raises(ValueError, match="OpenCode API key is not configured"):
             llm_router.generate_chat_completion(
                 [{"role": "user", "content": "hello"}], provider=None, capability="chat"
@@ -137,7 +140,7 @@ def test_explicit_mock_helper_serves_without_http():
     with patch.object(
         llm_router.get_adapter("opencode"), "chat", return_value=stubbed
     ) as mock_chat:
-        with patch("app.core.llm_router.requests.post") as mock_post:
+        with patch("app.core.llm_router.requests.Session.post") as mock_post:
             res = llm_router.generate_chat_completion(
                 [{"role": "user", "content": "gap analysis please"}],
                 provider=None,
@@ -187,7 +190,7 @@ def _sse_chunk(content):
     return "data: " + _json.dumps({"choices": [{"delta": {"content": content}}]})
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_completion_success(mock_post):
     mock_post.return_value = _opencode_ok()
 
@@ -205,7 +208,7 @@ def test_opencode_completion_success(mock_post):
     assert mock_post.call_args.kwargs["json"]["model"] == settings.OPENCODE_CHAT_MODEL
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 @patch("app.core.llm_router.Groq")
 def test_capability_uses_single_configured_provider(mock_groq, mock_post):
     # Default: opencode primary serves; exactly one adapter attempt fires.
@@ -221,7 +224,7 @@ def test_capability_uses_single_configured_provider(mock_groq, mock_post):
     mock_groq.assert_not_called()
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 @patch("app.core.llm_router.Groq")
 def test_primary_failure_raises(mock_groq, mock_post):
     # Single provider: a primary failure raises; no second adapter fires.
@@ -235,7 +238,7 @@ def test_primary_failure_raises(mock_groq, mock_post):
     mock_groq.assert_not_called()
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 @patch("app.core.llm_router.Groq")
 def test_no_second_adapter_on_primary_failure(mock_groq, mock_post):
     # Even with a credentialed second adapter available, the router makes
@@ -252,7 +255,7 @@ def test_no_second_adapter_on_primary_failure(mock_groq, mock_post):
     mock_client.chat.completions.create.assert_not_called()
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_failure_raises_no_further_fallback(mock_post):
     # Single provider: failure must raise, never silently succeed.
     mock_post.return_value = MockOpenAIResponse(status_code=500, text="OpenCode down")
@@ -264,7 +267,7 @@ def test_opencode_failure_raises_no_further_fallback(mock_post):
     assert mock_post.call_count == 1
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_client_error_raises_without_breaker_trip(mock_post):
     # 4xx surfaces as AdapterClientError; success afterwards proves no trip.
     from app.core.llm_router import AdapterClientError
@@ -285,7 +288,7 @@ def test_opencode_missing_key_raises():
         )
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_stream_success(mock_post):
     mock_post.return_value = MockOpenAIResponse(
         status_code=200,
@@ -346,7 +349,7 @@ def test_opencode_headers_include_go_gateway_fields():
     _uuid.UUID(_SESSION_ID[len("careerguidance-") :])
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_headers_sent_on_chat_and_stream(mock_post):
     from app.core.llm_router import _SESSION_ID
 
@@ -379,7 +382,7 @@ def test_opencode_headers_sent_on_chat_and_stream(mock_post):
 # ---------------------------------------------------------------------------
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_disable_reasoning_flag_true_on_chat_and_stream(mock_post):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -415,7 +418,7 @@ def test_opencode_disable_reasoning_flag_true_on_chat_and_stream(mock_post):
     assert sent_stream["reasoning_effort"] == "none"
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_opencode_disable_reasoning_flag_false_omits_field(mock_post):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -463,7 +466,7 @@ def test_opencode_disable_reasoning_defaults_to_true():
     assert Settings(OPENCODE_DISABLE_REASONING="0").OPENCODE_DISABLE_REASONING is False
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_router_passes_a_scalar_timeout_to_the_adapter(mock_post):
     """The adapter owns the (connect, read) tuple; the router must not wrap it twice.
 
@@ -495,7 +498,7 @@ def test_router_passes_a_scalar_timeout_to_the_adapter(mock_post):
 # ---------------------------------------------------------------------------
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_empty_non_streaming_body_truncated_by_reasoning_raises_explicitly(mock_post, caplog):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -529,7 +532,7 @@ def test_empty_non_streaming_body_truncated_by_reasoning_raises_explicitly(mock_
     assert "reasoning_tokens=600" in caplog.text
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_empty_non_streaming_body_without_length_still_uses_generic_error(mock_post):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -548,7 +551,7 @@ def test_empty_non_streaming_body_without_length_still_uses_generic_error(mock_p
         )
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_stream_with_no_deltas_and_length_finish_reason_raises(mock_post, caplog):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -576,7 +579,7 @@ def test_stream_with_no_deltas_and_length_finish_reason_raises(mock_post, caplog
     assert "finish_reason=length" in caplog.text
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_stream_with_deltas_and_length_finish_reason_is_allowed(mock_post):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -619,7 +622,7 @@ def test_extra_headers_override_sticky_session_but_keep_defaults():
     assert adapter._headers()["x-opencode-session"] == adapter._headers(None)["x-opencode-session"]
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_extra_headers_sent_on_chat_and_stream(mock_post):
     mock_post.return_value = _opencode_ok("ok")
     llm_router.generate_chat_completion(
@@ -647,7 +650,7 @@ def test_extra_headers_sent_on_chat_and_stream(mock_post):
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
     from app.core.llm_router import OpenCodeAdapter
 
@@ -691,7 +694,7 @@ def test_explicit_reasoning_effort_overrides_global_disable(mock_post):
     assert mock_post.call_args.kwargs["json"]["reasoning_effort"] == "low"
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_no_per_call_overrides_keeps_historical_body_and_header(mock_post):
     # The autouse fixture pins OPENCODE_DISABLE_REASONING=False: with no
     # per-call arguments the request must be byte-identical to before
@@ -705,7 +708,7 @@ def test_no_per_call_overrides_keeps_historical_body_and_header(mock_post):
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == _SESSION_ID
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_stream_response_format_passthrough(mock_post):
     # adapter.stream() previously hardcoded response_format=None; the router
     # param must reach the body now.
@@ -726,7 +729,7 @@ def test_stream_response_format_passthrough(mock_post):
     assert mock_post.call_args.kwargs["json"]["response_format"] == {"type": "json_object"}
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_debrief_shaped_call_combines_all_three_overrides(mock_post):
     # The Phase 3 debrief shape (confirmed A1): json_object + explicit
     # reasoning_effort="low" overriding the global disable + sticky
@@ -752,3 +755,243 @@ def test_debrief_shaped_call_combines_all_three_overrides(mock_post):
     assert sent["max_tokens"] == 4000
     assert mock_post.call_args.kwargs["timeout"] == (5, 120)
     assert mock_post.call_args.kwargs["headers"]["x-opencode-session"] == "live-sess-123"
+
+
+# ---------------------------------------------------------------------------
+# Pooled HTTP client reuse, per-call header isolation, and shutdown cleanup
+# ---------------------------------------------------------------------------
+
+
+def test_opencode_sync_reuses_single_session_never_bare_requests_post_and_closes_errors(
+    monkeypatch,
+):
+    import requests
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import AdapterClientError, OpenCodeAdapter
+
+    def fail_bare_post(*_args, **_kwargs):
+        raise AssertionError("bare requests.post must not be called")
+
+    monkeypatch.setattr(router_module.requests, "post", fail_bare_post)
+
+    seen_sessions: list[requests.Session] = []
+    seen_headers: list[dict[str, str]] = []
+    responses: list[MagicMock] = []
+
+    class _TrackedResponse(MockOpenAIResponse):
+        def __init__(self, status_code, json_data=None, text="", sse_lines=None):
+            super().__init__(status_code, json_data, text, sse_lines)
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def fake_session_post(self_session, _url, **kwargs):
+        seen_sessions.append(self_session)
+        seen_headers.append(dict(kwargs["headers"]))
+        return responses.pop(0)
+
+    monkeypatch.setattr(requests.Session, "post", fake_session_post)
+
+    adapter = OpenCodeAdapter()
+    r1 = _TrackedResponse(200, json_data={"choices": [{"message": {"content": "first"}}]})
+    r2 = _TrackedResponse(200, sse_lines=[_sse_chunk("streamed"), "data: [DONE]"])
+    r3 = _TrackedResponse(401, text="bad key")
+    r4 = _TrackedResponse(500, text="server error")
+    responses.extend([r1, r2, r3, r4])
+
+    assert (
+        adapter.chat(
+            [{"role": "user", "content": "one"}],
+            "m",
+            0.1,
+            32,
+            None,
+            10,
+            extra_headers={"x-opencode-session": "sess-A"},
+        )
+        == "first"
+    )
+    assert (
+        "".join(
+            adapter.stream(
+                [{"role": "user", "content": "two"}],
+                "m",
+                0.1,
+                32,
+                10,
+                extra_headers={"x-opencode-session": "sess-B"},
+            )
+        )
+        == "streamed"
+    )
+    with pytest.raises(AdapterClientError, match="status 401"):
+        adapter.chat([{"role": "user", "content": "three"}], "m", 0.1, 32, None, 10)
+    with pytest.raises(RuntimeError, match="status 500"):
+        adapter.chat([{"role": "user", "content": "four"}], "m", 0.1, 32, None, 10)
+
+    # All four calls reused the exact same requests.Session instance.
+    assert len(seen_sessions) == 4
+    first_session = seen_sessions[0]
+    assert all(s is first_session for s in seen_sessions)
+    # Shared session headers were never mutated by per-call overrides.
+    assert "x-opencode-session" not in first_session.headers
+    assert seen_headers[0]["x-opencode-session"] == "sess-A"
+    assert seen_headers[1]["x-opencode-session"] == "sess-B"
+    # Every response (including 401 and 500 errors) was closed back to the pool.
+    assert r1.closed and r2.closed and r3.closed and r4.closed
+
+    # close() closes and resets the session; next call lazily creates a new one.
+    close_spy = MagicMock(wraps=first_session.close)
+    monkeypatch.setattr(first_session, "close", close_spy)
+    adapter.close()
+    assert close_spy.call_count == 1
+    assert adapter._session is None
+
+
+def test_opencode_astream_reuses_async_client_and_recreates_on_loop_change_or_aclose(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    created_clients: list[dict] = []
+
+    class _FakeResp:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_lines(self):
+            yield _sse_chunk("tok")
+            yield "data: [DONE]"
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.is_closed = False
+            self.stream_calls: list[dict] = []
+            self.aclose_calls = 0
+            created_clients.append({"client": self, "kwargs": kwargs})
+
+        def stream(self, method, url, **kwargs):
+            self.stream_calls.append({"method": method, "url": url, "kwargs": kwargs})
+            return _FakeResp()
+
+        async def aclose(self):
+            self.aclose_calls += 1
+            self.is_closed = True
+
+    monkeypatch.setattr(router_module.httpx, "AsyncClient", _FakeAsyncClient)
+
+    adapter = OpenCodeAdapter()
+
+    async def run_two_calls_and_close():
+        out1 = "".join(
+            [c async for c in adapter.astream([{"role": "user", "content": "a"}], "m", 0.1, 32, 15)]
+        )
+        out2 = "".join(
+            [c async for c in adapter.astream([{"role": "user", "content": "b"}], "m", 0.1, 32, 25)]
+        )
+        assert out1 == "tok" and out2 == "tok"
+        assert len(created_clients) == 1
+        c1 = created_clients[0]["client"]
+        assert isinstance(created_clients[0]["kwargs"]["limits"], httpx.Limits)
+        assert len(c1.stream_calls) == 2
+        assert c1.stream_calls[0]["kwargs"]["timeout"] == httpx.Timeout(
+            connect=5.0, read=15.0, write=15.0, pool=5.0
+        )
+        assert c1.stream_calls[1]["kwargs"]["timeout"] == httpx.Timeout(
+            connect=5.0, read=25.0, write=25.0, pool=5.0
+        )
+
+        # aclose() closes and resets the client; next call in the same loop creates a fresh one.
+        await adapter.aclose()
+        assert c1.aclose_calls == 1
+        assert c1.is_closed is True
+        assert adapter._async_client is None
+
+        out3 = "".join(
+            [c async for c in adapter.astream([{"role": "user", "content": "c"}], "m", 0.1, 32, 10)]
+        )
+        assert out3 == "tok"
+        assert len(created_clients) == 2
+        return created_clients[1]["client"]
+
+    second_client = asyncio.run(run_two_calls_and_close())
+
+    # Starting a brand-new event loop must recreate the async client rather than
+    # reusing one bound to the previous (now closed) loop.
+    async def run_in_new_loop():
+        out4 = "".join(
+            [c async for c in adapter.astream([{"role": "user", "content": "d"}], "m", 0.1, 32, 10)]
+        )
+        assert out4 == "tok"
+        assert len(created_clients) == 3
+        assert created_clients[2]["client"] is not second_client
+        await adapter.aclose()
+        assert created_clients[2]["client"].aclose_calls == 1
+
+    asyncio.run(run_in_new_loop())
+
+
+def test_groq_adapter_reuses_client_rebuilds_on_key_change_and_closes(monkeypatch):
+    from app.core import llm_router as router_module
+    from app.core.llm_router import GroqAdapter
+
+    created_clients: list[MagicMock] = []
+
+    def fake_groq(api_key):
+        client = MagicMock()
+        client.api_key = api_key
+        client.audio.transcriptions.create.return_value = MagicMock(text=f"ok:{api_key}")
+        created_clients.append(client)
+        return client
+
+    monkeypatch.setattr(router_module, "Groq", fake_groq)
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_key_1")
+
+    adapter = GroqAdapter()
+    assert adapter.transcribe(b"a", "a.webm", "whisper") == "ok:gsk_key_1"
+    assert adapter.transcribe(b"b", "b.webm", "whisper") == "ok:gsk_key_1"
+    assert len(created_clients) == 1
+    assert created_clients[0].audio.transcriptions.create.call_count == 2
+    assert created_clients[0].close.call_count == 0
+
+    # Changing GROQ_API_KEY rebuilds the client and closes the replaced one.
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_key_2")
+    assert adapter.transcribe(b"c", "c.webm", "whisper") == "ok:gsk_key_2"
+    assert len(created_clients) == 2
+    assert created_clients[0].close.call_count == 1
+    assert created_clients[1].close.call_count == 0
+
+    adapter.close()
+    assert created_clients[1].close.call_count == 1
+    assert adapter._client is None
+
+
+def test_lifespan_shutdown_calls_llm_router_aclose(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    closed = {"count": 0}
+
+    async def spy_aclose():
+        closed["count"] += 1
+
+    monkeypatch.setattr(settings, "DB_BACKEND", "sqlite")
+    monkeypatch.setattr(llm_router, "aclose", spy_aclose)
+
+    with TestClient(app) as client:
+        resp = client.get("/health")
+        assert resp.status_code == 200
+
+    assert closed["count"] == 1

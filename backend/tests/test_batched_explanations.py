@@ -367,11 +367,12 @@ def test_regression_no_multi_call_workflows_and_reasoning_disabled_respected(mon
     )
     replies = iter([batch_json, combined_json])
 
-    def _fake_post(url, headers=None, json=None, timeout=None):
+    def _fake_post(self_session, url, headers=None, json=None, timeout=None):
         captured_bodies.append(json)
         return _FakeResponse(next(replies))
 
-    monkeypatch.setattr(router_module.requests, "post", _fake_post)
+    router_module.llm_router.close()
+    monkeypatch.setattr(router_module.requests.Session, "post", _fake_post)
 
     # 1. Recommendation refresh path (5 uncached jobs)
     mock_db = MagicMock()
