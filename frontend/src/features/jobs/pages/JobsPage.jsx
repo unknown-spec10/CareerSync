@@ -661,14 +661,14 @@ export default function JobsPage() {
                     type="button"
                     onClick={() => runRecommendations(false)}
                     disabled={recalcLoading}
-                    className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
                     <span>Refresh Matches ({bypassCost} credits)</span>
                     <CooldownTimer
                       expiresAt={cooldownExpiresAt}
                       onCooldownEnd={handleCooldownEnd}
-                      className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
+                      className="ml-1 rounded-pill border border-hairline bg-surface-sunken px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-ink-muted"
                     />
                   </button>
                 ) : (

@@ -2,6 +2,7 @@
 // JobsPage.jsx and JobDetailsPage.jsx — previously copy-pasted in both).
 
 export const normalizeMatchScore = (rawScore) => {
+  if (rawScore === null || rawScore === undefined || rawScore === '') return null
   const numericScore = Number(rawScore)
   if (!Number.isFinite(numericScore)) return null
   if (numericScore <= 1) return numericScore * 100
