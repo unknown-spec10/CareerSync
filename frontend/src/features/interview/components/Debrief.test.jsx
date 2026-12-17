@@ -8,8 +8,16 @@ const codeViewerSpy = vi.fn(({ language, code }) => (
   </div>
 ))
 
+const whiteboardViewerSpy = vi.fn(({ sceneJson }) => (
+  <div data-testid="mock-whiteboard-viewer">{sceneJson}</div>
+))
+
 vi.mock('./DebriefCodeViewer', () => ({
   default: (props) => codeViewerSpy(props),
+}))
+
+vi.mock('./DebriefWhiteboardViewer', () => ({
+  default: (props) => whiteboardViewerSpy(props),
 }))
 
 import Debrief from './Debrief'
@@ -227,5 +235,62 @@ describe('Debrief', () => {
     expect(md).toContain('How should I evict old timestamps in O(1)?')
     expect(md).toContain('#### AI Assistant')
     expect(md).toContain('collections.deque')
+  })
+
+  it('renders lazy read-only whiteboard alongside Design notes when elements exist and skips it for legacy sessions', async () => {
+    const user = userEvent.setup()
+    const savedScene = JSON.stringify({
+      version: 1,
+      elements: [
+        { id: 'box1', type: 'rectangle', x: 0, y: 0 },
+        { id: 't1', type: 'text', containerId: 'box1', text: 'Ingest API' },
+      ],
+    })
+    const discussionDebrief = {
+      ...debrief,
+      language: 'notes',
+      final_code: 'Requirements:\n- At-least-once delivery',
+      whiteboard: {
+        scene_json: savedScene,
+        summary: 'Components: Ingest API',
+        element_count: 2,
+      },
+    }
+
+    const { unmount } = render(
+      <Debrief title="Webhook System" mode="discussion" debrief={discussionDebrief} onNewMock={vi.fn()} />
+    )
+
+    // Whiteboard viewer is not loaded on initial Overview tab.
+    expect(whiteboardViewerSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    expect(await screen.findByTestId('mock-whiteboard-viewer')).toHaveTextContent(savedScene)
+    expect(screen.getByText(/At-least-once delivery/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+
+    const md = buildDebriefMarkdown({
+      title: 'Webhook System',
+      debrief: discussionDebrief,
+      mode: 'discussion',
+    })
+    expect(md).toContain('## Architecture Whiteboard Summary')
+    expect(md).toContain('Components: Ingest API')
+
+    unmount()
+    vi.clearAllMocks()
+
+    // Legacy discussion debrief without whiteboard field never loads DebriefWhiteboardViewer.
+    render(
+      <Debrief
+        title="Legacy Design"
+        mode="discussion"
+        debrief={{ ...debrief, language: 'notes', final_code: 'Legacy text only' }}
+        onNewMock={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    expect(screen.getByText('Legacy text only')).toBeInTheDocument()
+    expect(whiteboardViewerSpy).not.toHaveBeenCalled()
   })
 })

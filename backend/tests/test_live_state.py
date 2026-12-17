@@ -187,3 +187,27 @@ def test_copilot_messages_includes_bounded_tail_of_six_exchanges():
     assert messages[-3] == {"role": "user", "content": "Question 7"}
     assert messages[-2] == {"role": "assistant", "content": "Answer 7"}
     assert messages[-1] == {"role": "user", "content": "Latest question"}
+
+
+def test_whiteboard_state_persists_and_defaults_for_legacy_notepads():
+    # Legacy notepad dict without whiteboard_state deserializes cleanly.
+    legacy = Notepad.model_validate({"code_state": {"language": "notes", "current_code": "hi"}})
+    assert legacy.whiteboard_state.scene_json == ""
+    assert legacy.whiteboard_state.summary == ""
+    assert legacy.whiteboard_state.element_count == 0
+
+    engine, db, sid = _db_with_session()
+    try:
+        scene = '{"version":1,"elements":[{"id":"r1","type":"rectangle"}]}'
+        with edit_notepad(db, sid) as (_session, notepad):
+            notepad.whiteboard_state.scene_json = scene
+            notepad.whiteboard_state.summary = "Components: API Gateway"
+            notepad.whiteboard_state.element_count = 1
+
+        stored = Notepad(**db.get(LiveSession, sid).notepad)
+        assert stored.whiteboard_state.scene_json == scene
+        assert stored.whiteboard_state.summary == "Components: API Gateway"
+        assert stored.whiteboard_state.element_count == 1
+    finally:
+        db.close()
+        engine.dispose()

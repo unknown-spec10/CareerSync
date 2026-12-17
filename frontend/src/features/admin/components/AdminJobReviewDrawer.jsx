@@ -283,7 +283,7 @@ export default function AdminJobReviewDrawer({
                   </h3>
                   {job.rejection_reason && (
                     <div className="rounded-lg border border-error/25 bg-error/10 p-3 text-caption text-error-ink">
-                      <span className="block text-[11px] font-semibold uppercase tracking-wide opacity-80">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide">
                         Rejection reason
                       </span>
                       <p className="mt-1 whitespace-pre-line">{job.rejection_reason}</p>

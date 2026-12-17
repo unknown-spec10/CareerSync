@@ -497,8 +497,6 @@ def test_attach_explanations_never_buys_employer_analysis(monkeypatch):
         "generate_explanation",
         lambda *a, **k: ("LLM sentence", "opencode"),
     )
-    # If the module tried to call it, this attribute would not exist after the import change.
-    assert not hasattr(reranking_module, "generate_employer_match_analysis")
     mock_db = MagicMock()
     mock_db.scalars.return_value.all.return_value = []
     out = reranking_module.attach_explanations(

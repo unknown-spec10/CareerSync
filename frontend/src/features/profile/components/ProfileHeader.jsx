@@ -39,10 +39,10 @@ export default function ProfileHeader({
   savingProfile,
   onToggleEdit,
   onSaveProfile,
-  uploadingResume,
-  parsingResume,
+  uploadingResume = false,
+  parsingResume = false,
   parseStatus = null,
-  onResumeUpload,
+  onOpenUploadModal,
   statusMessage = '',
   statusType = 'info',
   hasActiveUploadStatus = false,
@@ -214,16 +214,15 @@ export default function ProfileHeader({
               <Edit2 className="h-4 w-4 shrink-0" />
               {editing ? 'Cancel' : 'Edit Profile'}
             </button>
-            <FileUploadButton
-              accept=".pdf,.docx,.txt"
-              onChange={onResumeUpload}
+            <button
+              type="button"
+              onClick={onOpenUploadModal}
               disabled={uploadBusy}
-              aria-label="Upload Resume"
-              className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
+              className="app-btn-secondary inline-flex items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
               <span>Upload Resume</span>
-            </FileUploadButton>
+            </button>
             {editing && (
               <button
                 type="button"

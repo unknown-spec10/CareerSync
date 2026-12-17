@@ -56,6 +56,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/schemas.py` | Request/response models for the live surface |
 | `backend/app/db/live_interview.py` | ORM models: problems, sessions, turns, events, debriefs |
 | `frontend/src/features/interview/hooks/useLiveInterview.js` | Session state machine client: turns, idle/snapshot triggers, barge-in, resume |
+| `frontend/src/features/interview/pages/InterviewSessionPage.jsx` | Hydrates the exact route session by ID (`GET /api/live-interview/{session_id}`), renders loading/retry/error/unavailable states, redirects terminal sessions to results, and offers another active session |
 | `frontend/src/features/interview/components/Interview.jsx` | Workspace (statement/editor/drawer/sidebar, end dialog) |
 | `frontend/src/features/interview/components/ScratchpadPane.jsx` | Discussion-mode notes pane: same 20 s `CODE_SNAPSHOT` plumbing with `language: "notes"`, no Monaco |
 | `frontend/src/features/interview/components/EditorPane.jsx` | Self-hosted Monaco pane (lazy chunk; bundled instance + worker, no CDN) |
@@ -187,7 +188,12 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
     (transcript, phase, remaining clock, mode, role, active-language code or
     scratchpad, copilot log); `/sessions` reuses paused sessions and the lobby
     only calls `/start` for a newly CREATED one so Start never 409s on a paused
-    session. The workspace auto-starts a CREATED session on resume; only the
+    session. `GET /{session_id}` hydrates the exact owned session with the same
+    payload as `/active` (404 unknown id before 403 ownership); the workspace
+    uses it to restore the route's session, routes evaluating/ready sessions to
+    the results page, shows retry on transient failures and an honest unavailable
+    state for missing/abandoned IDs (with a Resume action when the caller has
+    another active session). The workspace auto-starts a CREATED session on resume; only the
     active language's last snapshot survives, discussion resumes on `notes`,
     and a fast debounced snapshot plus localStorage draft/unload keepalive
     recovers unsaved code after a reload or connection drop.

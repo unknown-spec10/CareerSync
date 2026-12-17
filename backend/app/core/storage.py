@@ -14,6 +14,10 @@ logger = logging.getLogger(__name__)
 _CACHE_INIT_LOCK = threading.Lock()
 
 
+class StorageObjectTooLarge(Exception):
+    """Raised by ``read_bytes_limited`` when an object exceeds the byte budget."""
+
+
 class LocalFileStorage(FileStorage):
     """Local filesystem implementation of FileStorage."""
 
@@ -76,6 +80,15 @@ class LocalFileStorage(FileStorage):
         path = self._get_absolute_path(remote_path)
         if not path.exists() or not path.is_file():
             return None
+        return path.read_bytes()
+
+    def read_bytes_limited(self, remote_path: str, max_bytes: int):
+        """Read an object only when its size is within ``max_bytes``."""
+        path = self._get_absolute_path(remote_path)
+        if not path.exists() or not path.is_file():
+            return None
+        if path.stat().st_size > max_bytes:
+            raise StorageObjectTooLarge(remote_path)
         return path.read_bytes()
 
     def healthcheck(self):
@@ -324,6 +337,31 @@ class GCSFileStorage(FileStorage):
             return None
         except Exception as exc:  # noqa: BLE001
             logger.error("GCS read_bytes failed for %s: %s", remote_path, exc)
+            return None
+
+    def read_bytes_limited(self, remote_path: str, max_bytes: int):
+        """Read an object without downloading more than ``max_bytes`` into memory."""
+        from google.cloud.exceptions import NotFound
+
+        try:
+            blob = self.bucket.blob(remote_path)
+            blob.reload()
+            if blob.size is not None and blob.size > max_bytes:
+                raise StorageObjectTooLarge(remote_path)
+            if blob.size is None:
+                # Unknown size: request one extra byte so an oversized object is detected.
+                data = blob.download_as_bytes(start=0, end=max_bytes)
+            else:
+                data = blob.download_as_bytes()
+            if len(data) > max_bytes:
+                raise StorageObjectTooLarge(remote_path)
+            return data
+        except NotFound:
+            return None
+        except StorageObjectTooLarge:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("GCS read_bytes_limited failed for %s: %s", remote_path, exc)
             return None
 
     def healthcheck(self):

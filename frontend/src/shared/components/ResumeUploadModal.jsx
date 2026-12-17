@@ -20,9 +20,12 @@ export default function ResumeUploadModal({
   hasProfile = false,
   refreshResume,
   refreshRecommendations,
+  onLibraryUpdated = null,
+  onUploadComplete = null,
   currentParseUpdatedAt = null,
   fileInputId = 'resume-file',
-  includeJeeRank = false,
+  showLocationField = true,
+  title = 'Upload Resume',
   noValidate = false,
 }) {
   const [selectedResume, setSelectedResume] = useState(null)
@@ -36,6 +39,7 @@ export default function ResumeUploadModal({
     refreshResume,
     refreshRecommendations,
     currentParseUpdatedAt,
+    onLibraryUpdated,
   })
   const { statusMessage, statusType } = resumeUpload.data
   const uploadBusy = resumeUpload.uploading || resumeUpload.parsing
@@ -67,6 +71,20 @@ export default function ResumeUploadModal({
     onClose?.()
   }, [resetState, onClose])
 
+  const handleParsed = useCallback(
+    (result) => {
+      const libraryOnly = result?.profile_synced === false
+      resetState()
+      onClose?.()
+      onUploadComplete?.({
+        libraryOnly,
+        profileSynced: !libraryOnly,
+        data: result,
+      })
+    },
+    [resetState, onClose, onUploadComplete]
+  )
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError(null)
@@ -84,11 +102,9 @@ export default function ResumeUploadModal({
     const fields = {}
     const trimmedLabel = label.trim()
     if (trimmedLabel) fields.label = trimmedLabel
-    const location = form.querySelector('input[name="location"]')?.value
-    if (location) fields.location = location
-    if (includeJeeRank) {
-      const jeeRank = form.querySelector('input[name="jee_rank"]')?.value
-      if (jeeRank) fields.jee_rank = jeeRank
+    if (showLocationField) {
+      const location = form.querySelector('input[name="location"]')?.value
+      if (location) fields.location = location
     }
     if (hasProfile) {
       fields.sync_profile = syncProfile ? 'true' : 'false'
@@ -98,7 +114,7 @@ export default function ResumeUploadModal({
     // settled; closing on the parse POST would claim success for a queued job.
     await resumeUpload.upload(selectedResume, {
       fields,
-      onParsed: handleClose,
+      onParsed: handleParsed,
     })
   }
 
@@ -117,7 +133,7 @@ export default function ResumeUploadModal({
       isOpen={isOpen}
       onClose={handleClose}
       size="md"
-      title="Upload Resume"
+      title={title}
     >
       <form onSubmit={handleSubmit} noValidate={noValidate} className="space-y-4">
         {error && (
@@ -143,6 +159,7 @@ export default function ResumeUploadModal({
             name="resume"
             required
             accept=".pdf,.docx,.txt"
+            disabled={uploadBusy}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? `${fileInputId}-error` : undefined}
             className={`w-full bg-surface-sunken border border-dashed rounded-panel p-6 text-center focus:ring-2 cursor-pointer text-caption font-medium text-ink-muted transition-colors ${
@@ -177,27 +194,12 @@ export default function ResumeUploadModal({
           disabled={uploadBusy}
           className="app-input"
         />
-        {includeJeeRank ? (
-          <div className="grid grid-cols-2 gap-4">
-            <FormField
-              label="Preferred Location"
-              name="location"
-              placeholder="Preferred Location"
-              className="app-input"
-            />
-            <FormField
-              label="JEE Rank (Optional)"
-              name="jee_rank"
-              type="number"
-              placeholder="JEE Rank (Optional)"
-              className="app-input"
-            />
-          </div>
-        ) : (
+        {showLocationField && (
           <FormField
             label="Preferred Location"
             name="location"
             placeholder="Preferred Location"
+            disabled={uploadBusy}
             className="app-input"
           />
         )}

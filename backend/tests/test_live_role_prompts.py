@@ -159,3 +159,33 @@ def test_discussion_debrief_reads_notes_instead_of_code():
     assert "TEST RUNS" not in prompt
     assert "AI ASSISTANT LOG" not in prompt
     assert "spoken system-design" in prompt
+
+
+def test_discussion_prompts_inject_bounded_whiteboard_summary():
+    long_summary = "Components: " + ("ServiceA -> ServiceB; " * 120)
+    notepad = Notepad.model_validate(
+        {
+            "code_state": {"language": "notes", "current_code": "SLO: p99 < 200ms"},
+            "whiteboard_state": {
+                "scene_json": '{"version":1,"elements":[]}',
+                "summary": long_summary,
+                "element_count": 4,
+            },
+        }
+    )
+
+    live_summary = notepad_summary(notepad, 1200, mode="discussion")
+    assert "CANDIDATE WHITEBOARD DIAGRAM:" in live_summary
+    wb_part = live_summary.split("CANDIDATE WHITEBOARD DIAGRAM:\n", 1)[1]
+    assert len(wb_part) == 1_500
+
+    debrief_prompt = debrief_messages(
+        _problem("discussion"), [], notepad, execution_enabled=False, mode="discussion"
+    )[-1]["content"]
+    assert "CANDIDATE WHITEBOARD DIAGRAM (final):" in debrief_prompt
+    assert "ServiceA -> ServiceB" in debrief_prompt
+    assert long_summary not in debrief_prompt
+
+    # Coding mode ignores whiteboard summary.
+    coding_summary = notepad_summary(notepad, 1200, mode="coding")
+    assert "CANDIDATE WHITEBOARD DIAGRAM" not in coding_summary

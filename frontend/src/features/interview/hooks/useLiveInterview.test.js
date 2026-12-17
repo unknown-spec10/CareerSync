@@ -886,7 +886,7 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     window.localStorage.clear()
   })
 
-  it('persists code with 2s debounced CODE_SNAPSHOT and recovers unsaved localStorage draft immediately on reload', async () => {
+  it('persists code with 300ms debounced localStorage draft and 2s debounced CODE_SNAPSHOT and recovers unsaved draft on reload', async () => {
     vi.useFakeTimers()
     try {
       api.post.mockResolvedValue({ data: { ok: true } })
@@ -900,7 +900,15 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
         result.current.onCodeChange('def is_allowed(u): return True')
       })
 
-      // Draft is immediately stored under session-scoped localStorage key before 2s debounce fires.
+      // Local draft write is debounced by 300ms to avoid per-keystroke localStorage writes.
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      expect(api.post).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+
+      // Draft is persisted under session-scoped localStorage key before 2s CODE_SNAPSHOT fires.
       expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('def is_allowed')
       expect(api.post).not.toHaveBeenCalled()
 
@@ -930,6 +938,70 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
       expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
       expect(reloaded.current.saveStatus).toBe('saved')
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes pending localStorage draft immediately on pagehide, selectLanguage, pauseSession, and failed endInterview', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    try {
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      // 1) pagehide flushes pending draft before 300ms debounce window
+      act(() => {
+        result.current.onCodeChange('pagehide_code = 1')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      window.dispatchEvent(new Event('pagehide'))
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('pagehide_code = 1')
+
+      // 2) selectLanguage flushes pending draft for the previous language
+      window.localStorage.clear()
+      act(() => {
+        result.current.onCodeChange('py_before_switch = 2')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      act(() => {
+        result.current.selectLanguage('javascript')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('py_before_switch = 2')
+
+      // 3) pauseSession flushes pending local draft even if snapshot fails
+      window.localStorage.clear()
+      api.post
+        .mockRejectedValueOnce(new Error('snapshot failed'))
+        .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'paused', remaining_sec: 1500 } })
+        .mockResolvedValueOnce({ data: { session_id: 'sess-9', status: 'active', remaining_sec: 1500 } })
+      act(() => {
+        result.current.onCodeChange('const beforePause = 3')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      await act(async () => {
+        await result.current.pauseSession()
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('const beforePause = 3')
+
+      await act(async () => {
+        await result.current.resumeSession()
+      })
+
+      // 4) endInterview flushes pending local draft before /end so network failures preserve it
+      window.localStorage.clear()
+      api.post.mockRejectedValueOnce(new Error('end failed'))
+      act(() => {
+        result.current.onCodeChange('const beforeEnd = 4')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+      await act(async () => {
+        await expect(result.current.endInterview()).rejects.toThrow('end failed')
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain('const beforeEnd = 4')
+    } finally {
+      fetchSpy.mockRestore()
       vi.useRealTimers()
     }
   })
@@ -1038,5 +1110,428 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     })
     expect(expiredHook.current.wrapUp).toBe(true)
     expect(expiredHook.current.wrapUpReason).toBe('time_expired')
+    expect(expiredHook.current.interactionLocked).toBe(true)
+    expect(expiredHook.current.lockReason).toBe('wrap_up')
+  })
+
+  it('exposes centralized interactionLocked and lockReason and returns booleans from send and askCopilot', async () => {
+    api.post.mockResolvedValue({ data: { session_id: 'sess-9', status: 'paused', remaining_sec: 1694 } })
+    const { result } = renderHook(() => useLiveInterview())
+
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+    expect(result.current.interactionLocked).toBe(false)
+    expect(result.current.lockReason).toBeNull()
+
+    // Active state accepts sends and copilot prompts.
+    let sendAccepted
+    await act(async () => {
+      sendAccepted = result.current.send('Here is my approach')
+      await Promise.resolve()
+    })
+    expect(sendAccepted).toBe(true)
+
+    let copilotAccepted
+    await act(async () => {
+      copilotAccepted = await result.current.askCopilot('What is the time complexity?')
+    })
+    expect(copilotAccepted).toBe(true)
+
+    // Paused state locks interaction and rejects sends/copilot prompts with false.
+    await act(async () => {
+      await result.current.pauseSession()
+    })
+    expect(result.current.interactionLocked).toBe(true)
+    expect(result.current.lockReason).toBe('paused')
+    expect(result.current.send('Should be blocked')).toBe(false)
+    await expect(result.current.askCopilot('Should be blocked')).resolves.toBe(false)
+  })
+
+  it('awaits POST /pause before aborting active streams and routes failure to pauseError instead of notice', async () => {
+    let capturedTurnSignal
+    let resolveTurnStream
+    streamNamedSse.mockImplementationOnce(
+      (_name, _params, _body, { signal }) =>
+        new Promise((resolve) => {
+          capturedTurnSignal = signal
+          resolveTurnStream = resolve
+        })
+    )
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('active'))
+    })
+
+    // Start an in-flight interviewer turn stream.
+    act(() => {
+      result.current.send('Streaming answer')
+    })
+    expect(result.current.presence).toBe('thinking')
+    expect(capturedTurnSignal.aborted).toBe(false)
+
+    // Fail POST /pause: stream must NOT be aborted, session stays active, and pauseError is populated.
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Pause endpoint temporarily unavailable.' } },
+    })
+    let pauseOk
+    await act(async () => {
+      pauseOk = await result.current.pauseSession()
+    })
+    expect(pauseOk).toBe(false)
+    expect(capturedTurnSignal.aborted).toBe(false)
+    expect(result.current.paused).toBe(false)
+    expect(result.current.pauseError).toBe('Pause endpoint temporarily unavailable.')
+    expect(result.current.notice).toBe('')
+
+    // Succeed POST /pause: stream is aborted only after server confirmation.
+    api.post.mockResolvedValueOnce({
+      data: { session_id: 'sess-9', status: 'paused', remaining_sec: 2600 },
+    })
+    await act(async () => {
+      pauseOk = await result.current.pauseSession()
+    })
+    expect(pauseOk).toBe(true)
+    expect(capturedTurnSignal.aborted).toBe(true)
+    expect(result.current.paused).toBe(true)
+    expect(result.current.pauseError).toBe('')
+
+    await act(async () => {
+      resolveTurnStream?.()
+      await Promise.resolve()
+    })
+  })
+
+  it('persists selectLanguage to local draft and CODE_SNAPSHOT and restores language on reload before snapshot lands', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+      const { result, unmount } = renderHook(() => useLiveInterview())
+
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+      expect(result.current.language).toBe('python')
+
+      // Switch to JavaScript without editing code.
+      act(() => {
+        result.current.selectLanguage('javascript')
+      })
+      expect(result.current.language).toBe('javascript')
+      expect(result.current.saveStatus).toBe('idle')
+      const storedDraft = JSON.parse(window.localStorage.getItem('careersync:live-draft:sess-9'))
+      expect(storedDraft).toMatchObject({ language: 'javascript', code: 'js' })
+      expect(api.post).not.toHaveBeenCalled()
+
+      // Simulate immediate page reload before the 2s debounce snapshot fires.
+      unmount()
+      const { result: reloaded } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await reloaded.current.resumeFrom(activeState('active'))
+      })
+      expect(reloaded.current.language).toBe('javascript')
+      expect(reloaded.current.codeByLang.javascript).toBe('js')
+
+      // Advance 2 seconds: debounced CODE_SNAPSHOT persists the new language to the server.
+      await act(async () => {
+        vi.advanceTimersByTime(2000)
+        await Promise.resolve()
+      })
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          expect.objectContaining({
+            type: 'CODE_SNAPSHOT',
+            language: 'javascript',
+            code: 'js',
+          }),
+        ],
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fetchSession requests the specific session by ID', async () => {
+    api.get.mockResolvedValueOnce({ data: activeState('active') })
+    const { result } = renderHook(() => useLiveInterview())
+
+    let data
+    await act(async () => {
+      data = await result.current.fetchSession('sess-9')
+    })
+
+    expect(api.get).toHaveBeenCalledWith('/api/live-interview/sess-9')
+    expect(data.session_id).toBe('sess-9')
+  })
+
+  it('resumeSession triggers sendGreeting once when resuming a paused session with an empty transcript', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { session_id: 'sess-9', status: 'active', remaining_sec: 2500 },
+    })
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('token', { delta: 'Welcome to your interview!' })
+      onEvent('turn_complete', { turn_id: '1' })
+    })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('paused'))
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+
+    await act(async () => {
+      const ok = await result.current.resumeSession()
+      expect(ok).toBe(true)
+    })
+
+    await waitFor(() => {
+      expect(result.current.transcript).toHaveLength(1)
+    })
+    expect(streamNamedSse).toHaveBeenCalledTimes(1)
+    expect(streamNamedSse.mock.calls[0][0]).toBe('liveTurn')
+    expect(streamNamedSse.mock.calls[0][2]).toMatchObject({ trigger: 'USER_MESSAGE', text: '' })
+    expect(result.current.transcript[0].text).toBe('Welcome to your interview!')
+  })
+
+  it('resumeSession does not sendGreeting when transcript already has turns or remaining time is zero', async () => {
+    api.post
+      .mockResolvedValueOnce({
+        data: { session_id: 'sess-9', status: 'active', remaining_sec: 2500 },
+      })
+      .mockResolvedValueOnce({
+        data: { session_id: 'sess-9', status: 'active', remaining_sec: 0 },
+      })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('paused'),
+        transcript: [{ role: 'interviewer', text: 'Already greeted.', ts: '00:01' }],
+      })
+    })
+    await act(async () => {
+      await result.current.resumeSession()
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+
+    const { result: expiredHook } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await expiredHook.current.resumeFrom(activeState('paused'))
+    })
+    await act(async () => {
+      await expiredHook.current.resumeSession()
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+    expect(expiredHook.current.wrapUp).toBe(true)
   })
 })
+
+describe('useLiveInterview frame-batched streaming stores', () => {
+  it('batches multiple interviewer tokens per animation frame and commits transcript once on completion', async () => {
+    const rafCallbacks = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      let emitEvent
+      let resolveStream
+      streamNamedSse.mockImplementationOnce(
+        (_name, _params, _body, { onEvent }) =>
+          new Promise((resolve) => {
+            emitEvent = onEvent
+            resolveStream = resolve
+          })
+      )
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      const listener = vi.fn()
+      const unsubscribe = result.current.subscribeTurnStream(listener)
+
+      act(() => {
+        result.current.send('Hello interviewer')
+      })
+
+      // Candidate turn is added, interviewer turn is NOT in transcript yet
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Emit 5 tokens in the same frame — only 1 rAF should be scheduled
+      act(() => {
+        emitEvent('token', { delta: 'Great ' })
+        emitEvent('token', { delta: 'question! ' })
+        emitEvent('token', { delta: 'Let us ' })
+        emitEvent('token', { delta: 'walk ' })
+        emitEvent('token', { delta: 'through it.' })
+      })
+      expect(rafCallbacks).toHaveLength(1)
+      expect(listener).toHaveBeenCalledTimes(0)
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Flush the single animation frame -> listener notified once with accumulated text
+      act(() => {
+        rafCallbacks.shift()(16)
+      })
+      expect(listener).toHaveBeenCalledTimes(1)
+      expect(result.current.getTurnStreamSnapshot()).toMatchObject({
+        text: 'Great question! Let us walk through it.',
+      })
+      expect(result.current.transcript).toHaveLength(1)
+
+      // Complete stream -> clears stream snapshot and commits finalized turn once
+      await act(async () => {
+        emitEvent('turn_complete', { turn_id: '7', phase_ended: false })
+        resolveStream()
+        await Promise.resolve()
+      })
+
+      expect(result.current.getTurnStreamSnapshot()).toBeNull()
+      expect(result.current.transcript).toHaveLength(2)
+      expect(result.current.transcript[1]).toMatchObject({
+        role: 'interviewer',
+        text: 'Great question! Let us walk through it.',
+      })
+
+      unsubscribe()
+    } finally {
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
+  })
+
+  it('commits partial interviewer turn on abort and clears pending stream on reset', async () => {
+    const rafCallbacks = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    try {
+      let emitEvent
+      let rejectStream
+      streamNamedSse.mockImplementationOnce(
+        (_name, _params, _body, { onEvent }) =>
+          new Promise((_resolve, reject) => {
+            emitEvent = onEvent
+            rejectStream = reject
+          })
+      )
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom(activeState('active'))
+      })
+
+      act(() => {
+        result.current.send('Start explanation')
+      })
+      act(() => {
+        emitEvent('token', { delta: 'Partial reply before interrupt' })
+        rafCallbacks.shift()(16)
+      })
+      expect(result.current.getTurnStreamSnapshot()?.text).toBe('Partial reply before interrupt')
+
+      const abortErr = new Error('Aborted')
+      abortErr.name = 'AbortError'
+      await act(async () => {
+        rejectStream(abortErr)
+        await Promise.resolve()
+      })
+
+      expect(result.current.getTurnStreamSnapshot()).toBeNull()
+      expect(result.current.transcript).toHaveLength(2)
+      expect(result.current.transcript[1]).toMatchObject({
+        role: 'interviewer',
+        text: 'Partial reply before interrupt',
+      })
+    } finally {
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    }
+  })
+
+  it('persists debounced WHITEBOARD_SNAPSHOT events, recovers local drafts, and sends final_whiteboard on end', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+      const sceneV1 = JSON.stringify({
+        version: 1,
+        elements: [{ id: 'r1', type: 'rectangle', x: 10, y: 10 }],
+      })
+      const sceneV2 = JSON.stringify({
+        version: 1,
+        elements: [
+          { id: 'r1', type: 'rectangle', x: 10, y: 10 },
+          { id: 'r2', type: 'rectangle', x: 200, y: 10 },
+        ],
+      })
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          mode: 'discussion',
+          language: 'notes',
+          initial_code: {},
+          code: 'initial notes',
+          whiteboard: {
+            scene_json: sceneV1,
+            summary: 'Components: Gateway',
+            element_count: 1,
+          },
+        })
+      })
+
+      expect(result.current.whiteboardScene).toBe(sceneV1)
+
+      // Mutate whiteboard -> saves local draft and debounces WHITEBOARD_SNAPSHOT.
+      act(() => {
+        result.current.onWhiteboardChange(sceneV2, 'Components: Gateway, Queue', 2)
+      })
+      expect(result.current.whiteboardScene).toBe(sceneV2)
+      const draftRaw = window.localStorage.getItem('careersync:live-draft:sess-9')
+      expect(draftRaw).toContain('Components: Gateway, Queue')
+
+      await act(async () => {
+        vi.advanceTimersByTime(2_100)
+        await Promise.resolve()
+      })
+
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          {
+            type: 'WHITEBOARD_SNAPSHOT',
+            scene_json: sceneV2,
+            summary: 'Components: Gateway, Queue',
+            element_count: 2,
+          },
+        ],
+      })
+
+      // Ending a discussion session posts final_whiteboard alongside final_code.
+      await act(async () => {
+        await result.current.endInterview()
+      })
+      expect(api.post).toHaveBeenLastCalledWith('/api/live-interview/sess-9/end', {
+        final_code: 'initial notes',
+        final_whiteboard: {
+          scene_json: sceneV2,
+          summary: 'Components: Gateway, Queue',
+          element_count: 2,
+        },
+      })
+    } finally {
+      window.localStorage.removeItem('careersync:live-draft:sess-9')
+      vi.useRealTimers()
+    }
+  })
+})
+

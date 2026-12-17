@@ -1846,3 +1846,220 @@ def test_abandon_accepts_paused_session_and_clears_paused_at(env):
     abandoned_row = db.get(LiveSession, sid)
     assert abandoned_row is not None and abandoned_row.paused_at is None
     assert client.post(f"/api/live-interview/{sid}/resume").status_code == 409
+
+
+def test_get_session_by_id_hydrates_owned_session_and_enforces_ownership(env):
+    client = env["client"]
+    db = env["db"]
+    applicant = env["applicant"]
+    holder = env["holder"]
+
+    sid = _started_session(env, "rate-limiter", "python")
+    credits_after_create = _credits(db, applicant.id)
+
+    # Full hydration payload by ID, with zero additional credit charges.
+    res = client.get(f"/api/live-interview/{sid}")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["session_id"] == sid
+    assert body["status"] == "active"
+    assert body["problem"]["id"] == "rate-limiter"
+    assert body["language"] == "python"
+    assert isinstance(body["transcript"], list)
+    assert isinstance(body["copilot_log"], list)
+    assert "remaining_sec" in body and "duration_sec" in body
+    assert _credits(db, applicant.id) == credits_after_create
+
+    # Static GET routes must not be shadowed by /{session_id}.
+    active_res = client.get("/api/live-interview/active")
+    assert active_res.status_code == 200
+    assert active_res.json()["session_id"] == sid
+    assert client.get("/api/live-interview/history").status_code == 200
+    assert client.get("/api/live-interview/problems").status_code == 200
+
+    # Paused and terminal statuses are returned faithfully by ID.
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+    paused_res = client.get(f"/api/live-interview/{sid}")
+    assert paused_res.status_code == 200
+    assert paused_res.json()["status"] == "paused"
+
+    assert client.post(f"/api/live-interview/{sid}/end", json={"final_code": ""}).status_code == 200
+    eval_res = client.get(f"/api/live-interview/{sid}")
+    assert eval_res.status_code == 200
+    assert eval_res.json()["status"] == "evaluating"
+
+    # Missing session ID returns 404.
+    assert client.get("/api/live-interview/does-not-exist-999").status_code == 404
+
+    # Another student cannot read this applicant's session (403).
+    holder["user"] = db.get(User, OTHER_ID)
+    assert client.get(f"/api/live-interview/{sid}").status_code == 403
+
+
+def test_get_session_by_id_returns_abandoned_status(env):
+    client = env["client"]
+    sid = _started_session(env, "lru-cache", "python")
+    assert client.post(f"/api/live-interview/{sid}/abandon").status_code == 200
+    abandoned_res = client.get(f"/api/live-interview/{sid}")
+    assert abandoned_res.status_code == 200
+    assert abandoned_res.json()["status"] == "abandoned"
+
+
+def test_discussion_whiteboard_lifecycle_and_guardrails(env, monkeypatch):
+    client = env["client"]
+
+    created = client.post(
+        "/api/live-interview/sessions",
+        json={"problem_slug": "notification-webhook-system", "role_title": "Backend Engineer"},
+    )
+    assert created.status_code == 200, created.text
+    sid = created.json()["session_id"]
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+
+    # Reject binary image files and oversized scenes with 422.
+    bad_image = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "WHITEBOARD_SNAPSHOT",
+                    "scene_json": json.dumps(
+                        {
+                            "version": 1,
+                            "elements": [{"id": "img1", "type": "image"}],
+                        }
+                    ),
+                    "summary": "",
+                    "element_count": 1,
+                }
+            ]
+        },
+    )
+    assert bad_image.status_code == 422
+
+    bad_files = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "WHITEBOARD_SNAPSHOT",
+                    "scene_json": json.dumps(
+                        {
+                            "version": 1,
+                            "elements": [],
+                            "files": {"f1": {"dataURL": "data:image/png;base64,AAAA"}},
+                        }
+                    ),
+                    "summary": "",
+                    "element_count": 0,
+                }
+            ]
+        },
+    )
+    assert bad_files.status_code == 422
+
+    oversized = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "WHITEBOARD_SNAPSHOT",
+                    "scene_json": json.dumps({"version": 1, "elements": [{"id": "x" * 100_005}]}),
+                    "summary": "",
+                    "element_count": 1,
+                }
+            ]
+        },
+    )
+    assert oversized.status_code == 422
+
+    # Valid WHITEBOARD_SNAPSHOT persists and restores on GET /active.
+    scene_v1 = json.dumps(
+        {
+            "version": 1,
+            "elements": [
+                {"id": "box1", "type": "rectangle", "x": 10, "y": 10},
+                {"id": "t1", "type": "text", "containerId": "box1", "text": "Webhook API"},
+            ],
+        }
+    )
+    summary_v1 = "Components: Webhook API"
+    ok = client.post(
+        f"/api/live-interview/{sid}/events",
+        json={
+            "events": [
+                {
+                    "type": "WHITEBOARD_SNAPSHOT",
+                    "scene_json": scene_v1,
+                    "summary": summary_v1,
+                    "element_count": 2,
+                }
+            ]
+        },
+    )
+    assert ok.status_code == 200, ok.text
+
+    active = client.get("/api/live-interview/active")
+    assert active.status_code == 200
+    assert active.json()["whiteboard"] == {
+        "scene_json": scene_v1,
+        "summary": summary_v1,
+        "element_count": 2,
+    }
+
+    # Final whiteboard on POST /end overwrites saved scene and reaches debrief prompt + response.
+    scene_final = json.dumps(
+        {
+            "version": 1,
+            "elements": [
+                {"id": "box1", "type": "rectangle", "x": 10, "y": 10},
+                {"id": "t1", "type": "text", "containerId": "box1", "text": "Webhook API"},
+                {"id": "box2", "type": "rectangle", "x": 220, "y": 10},
+                {"id": "t2", "type": "text", "containerId": "box2", "text": "Retry Queue"},
+            ],
+        }
+    )
+    summary_final = (
+        "Components: Webhook API, Retry Queue\nConnections:\n- Webhook API -> Retry Queue"
+    )
+    ended = client.post(
+        f"/api/live-interview/{sid}/end",
+        json={
+            "final_code": "At-least-once delivery with exponential backoff.",
+            "final_whiteboard": {
+                "scene_json": scene_final,
+                "summary": summary_final,
+                "element_count": 4,
+            },
+        },
+    )
+    assert ended.status_code == 200, ended.text
+
+    seen_prompts: list[str] = []
+    discussion_payload = {
+        "executive_summary": "Strong webhook architecture with retry queue.",
+        "rubric": {
+            "problem_framing": {"score": 4, "max": 5, "summary": "Clear requirements."},
+            "architecture_depth": {"score": 4.5, "max": 5, "summary": "Good retry queue flow."},
+            "tradeoffs_edge_cases": {"score": 4, "max": 5, "summary": "Handled idempotency."},
+            "communication": {"score": 4.5, "max": 5, "summary": "Well structured."},
+        },
+        "key_moments": [],
+        "study_plan": [{"title": "DLQ replay", "detail": "Practice dead-letter queue replay."}],
+    }
+
+    def fake_debrief(**kwargs):
+        seen_prompts.append(kwargs["messages"][-1]["content"])
+        return {"content": json.dumps(discussion_payload)}
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fake_debrief)
+    debrief_resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert debrief_resp.status_code == 200, debrief_resp.text
+    body = debrief_resp.json()
+    assert body["status"] == "READY"
+    assert body["whiteboard"] == {
+        "scene_json": scene_final,
+        "summary": summary_final,
+        "element_count": 4,
+    }
+    assert seen_prompts and "Webhook API -> Retry Queue" in seen_prompts[0]

@@ -294,7 +294,7 @@ export default function ResetPasswordPage() {
             ) : (
               <div role="status" className="text-center py-8">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="w-8 h-8 text-success" aria-hidden="true" />
+                  <CheckCircle className="w-8 h-8 text-success-ink" aria-hidden="true" />
                 </div>
                 <h3 className="font-display text-title font-bold text-ink mb-2">
                   Password Reset Successful!

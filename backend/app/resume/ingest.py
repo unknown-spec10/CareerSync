@@ -23,6 +23,8 @@ Public API:
 import logging
 import re
 import subprocess
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -217,6 +219,117 @@ def _is_encrypted_error(exc: Exception) -> bool:
 
 
 _UNSAFE_XML_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_DOCX_READ_CHUNK_BYTES = 64 * 1024
+
+
+class DocxTooLargeError(ValueError):
+    """A DOCX archive exceeds the uncompressed byte budget."""
+
+    def __init__(self, actual_bytes: int, limit_bytes: int, member: str | None = None) -> None:
+        self.actual_bytes = actual_bytes
+        self.limit_bytes = limit_bytes
+        self.member = member
+        if member:
+            message = f"DOCX {member} expands to {actual_bytes} bytes (limit {limit_bytes})"
+        else:
+            message = f"DOCX parts expand to {actual_bytes} bytes (limit {limit_bytes})"
+        super().__init__(message)
+
+
+def _stream_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    remaining_bytes: int,
+    *,
+    chunk_size: int,
+    retain: bool,
+    limit_bytes: int,
+    member_label: str | None = None,
+    total_before: int = 0,
+) -> tuple[bytes, int]:
+    """Stream one ZIP member in fixed chunks, stopping as soon as the budget is exceeded."""
+    chunks: list[bytes] = []
+    bytes_read = 0
+    with zf.open(info) as stream:
+        while True:
+            budget_left = remaining_bytes - bytes_read
+            to_read = min(chunk_size, budget_left + 1)
+            chunk = stream.read(to_read)
+            if not chunk:
+                break
+            bytes_read += len(chunk)
+            if bytes_read > remaining_bytes:
+                raise DocxTooLargeError(total_before + bytes_read, limit_bytes, member_label)
+            if retain:
+                chunks.append(chunk)
+    return (b"".join(chunks) if retain else b""), bytes_read
+
+
+def read_docx_document_xml_bounded(
+    zf: zipfile.ZipFile,
+    *,
+    max_bytes: int | None = None,
+    chunk_size: int = _DOCX_READ_CHUNK_BYTES,
+    retain_document_xml: bool = True,
+) -> bytes:
+    """Validate and read ``word/document.xml`` using bounded chunked streaming.
+
+    Checks central-directory ``ZipInfo.file_size`` values as a fast pre-check,
+    then streams ``word/document.xml`` and all other archive members in small
+    chunks against a shared uncompressed byte budget. This prevents crafted ZIP
+    headers with forged ``file_size`` values from triggering an unbounded
+    ``zlib`` decompression in ``ZipExtFile.read()``.
+    """
+    limit = MAX_DOCX_UNCOMPRESSED_BYTES if max_bytes is None else max_bytes
+    document = zf.getinfo("word/document.xml")
+    if document.file_size > limit:
+        raise DocxTooLargeError(document.file_size, limit, "document.xml")
+
+    infos = zf.infolist()
+    declared_total = sum(info.file_size for info in infos)
+    if declared_total > limit:
+        raise DocxTooLargeError(declared_total, limit)
+
+    xml_bytes, total_read = _stream_zip_member_bounded(
+        zf,
+        document,
+        limit,
+        chunk_size=chunk_size,
+        retain=retain_document_xml,
+        limit_bytes=limit,
+        member_label="document.xml",
+    )
+
+    for info in infos:
+        if info is document:
+            continue
+        _, member_bytes = _stream_zip_member_bounded(
+            zf,
+            info,
+            limit - total_read,
+            chunk_size=chunk_size,
+            retain=False,
+            limit_bytes=limit,
+            total_before=total_read,
+        )
+        total_read += member_bytes
+
+    return xml_bytes
+
+
+def validate_docx_archive_bounded(
+    zf: zipfile.ZipFile,
+    *,
+    max_bytes: int | None = None,
+    chunk_size: int = _DOCX_READ_CHUNK_BYTES,
+) -> None:
+    """Stream-validate a DOCX archive without retaining decompressed XML in memory."""
+    read_docx_document_xml_bounded(
+        zf,
+        max_bytes=max_bytes,
+        chunk_size=chunk_size,
+        retain_document_xml=False,
+    )
 
 
 def reject_unsafe_docx_xml(xml_bytes: bytes) -> None:
@@ -336,36 +449,27 @@ def _ingest_pdf(path: Path) -> IngestResult:
 def _ingest_docx(path: Path) -> IngestResult:
     """Minimal stdlib .docx reader (same visible-text approach as the router)."""
     import xml.etree.ElementTree as ET
-    import zipfile
 
     try:
         with zipfile.ZipFile(path) as zf:
-            # The central directory carries the declared uncompressed sizes, so a
-            # bomb is rejected before ``read`` expands it. The route checks the
-            # same limit; this keeps direct/offline callers safe too.
-            document = zf.getinfo("word/document.xml")
-            declared = sum(info.file_size for info in zf.infolist())
-            if (
-                document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES
-                or declared > MAX_DOCX_UNCOMPRESSED_BYTES
-            ):
-                logger.warning(
-                    "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
-                    path.name,
-                    max(document.file_size, declared),
-                    MAX_DOCX_UNCOMPRESSED_BYTES,
-                )
-                return IngestResult(
-                    raw_text="",
-                    resume_type=ResumeType.TEXT,
-                    flags=["docx_too_large"],
-                )
-            xml_bytes = zf.read("word/document.xml")
+            xml_bytes = read_docx_document_xml_bounded(zf, max_bytes=MAX_DOCX_UNCOMPRESSED_BYTES)
             reject_unsafe_docx_xml(xml_bytes)
         root = ET.fromstring(xml_bytes)
         texts = [n.text for n in root.iter() if n.tag.endswith("}t") and n.text]
         raw = "\n".join(texts)
-    except Exception as e:
+    except DocxTooLargeError as exc:
+        logger.warning(
+            "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
+            path.name,
+            exc.actual_bytes,
+            exc.limit_bytes,
+        )
+        return IngestResult(
+            raw_text="",
+            resume_type=ResumeType.TEXT,
+            flags=["docx_too_large"],
+        )
+    except (zipfile.BadZipFile, zlib.error, Exception) as e:
         logger.warning(f"ingest: DOCX read failed for {path.name}: {e}")
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=[f"docx_error:{e!s}"])
     return IngestResult(

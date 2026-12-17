@@ -42,12 +42,14 @@ def run_around_tests(monkeypatch):
         limiter.trial_in_progress = False
         limiter.trial_start_time = 0.0
         limiter._last_call_time = 0.0
+    llm_router.close()
     monkeypatch.setattr(settings, "OPENCODE_API_KEY", "oc_test_key")
     # Pin chat slots to the defaults; each test then swaps via
     # monkeypatch (env-level selection only).
     monkeypatch.setattr(settings, "MODEL_CHAT_PRIMARY_PROVIDER", "opencode")
     monkeypatch.setattr(settings, "MODEL_CHAT_PRIMARY_NAME", "")
     yield
+    llm_router.close()
 
 
 def _opencode_ok(content="swapped opencode response"):
@@ -57,7 +59,7 @@ def _opencode_ok(content="swapped opencode response"):
     )
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_swap_primary_changes_provider(mock_post, monkeypatch):
     """Default: opencode serves. Swapping the primary slot to groq raises:
     groq is STT-only, so no chat provider resolves (no HTTP, clear error)."""
@@ -76,7 +78,7 @@ def test_swap_primary_changes_provider(mock_post, monkeypatch):
     assert mock_post.call_count == 1  # only the first (opencode) call
 
 
-@patch("app.core.llm_router.requests.post")
+@patch("app.core.llm_router.requests.Session.post")
 def test_model_name_override_without_code_change(mock_post, monkeypatch):
     """Setting MODEL_CHAT_PRIMARY_NAME changes the model the adapter is called with."""
     monkeypatch.setattr(settings, "MODEL_CHAT_PRIMARY_PROVIDER", "opencode")

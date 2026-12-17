@@ -12,6 +12,8 @@ import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
 import { getApiError } from '../../../shared/utils/apiError'
+import { establishSession } from '../../../shared/utils/session'
+import { consumePostLoginRedirect, getDashboardPath } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
 
 export default function RegisterPage() {
@@ -76,14 +78,25 @@ export default function RegisterPage() {
     setVerifyLoading(true)
 
     try {
-      await api.post('/api/auth/verify-code', {
+      const resp = await api.post('/api/auth/verify-code', {
         email: formData.email,
         code: verificationCode
       })
+      const { access_token: accessToken, user } = resp.data || {}
+      if (accessToken && user) {
+        establishSession(accessToken, user)
+        const destination =
+          consumePostLoginRedirect(user.role) || getDashboardPath(user.role, '/no-portal')
+        navigate(destination, { replace: true })
+        return
+      }
 
-      // Redirect to login with success message
+      // Redirect to login with success message and email prefill when no session token is returned
       navigate('/login', {
-        state: { message: 'Email verified successfully! Please login.' }
+        state: {
+          message: resp.data?.message || 'Email verified successfully! Please login.',
+          email: formData.email,
+        }
       })
     } catch (err) {
       setError(getApiError(err, 'Verification failed'))
@@ -173,7 +186,7 @@ export default function RegisterPage() {
         {/* Footer */}
         <div className="z-10 flex items-center justify-between border-t border-white/10 pt-6">
           <div className="flex items-center gap-2 text-white/70 text-caption">
-            <Sparkles className="w-4 h-4 text-primary-400" />
+            <Sparkles className="w-4 h-4 text-primary-300" />
             <span>Resume parsing, job matching and mock interviews</span>
           </div>
           <span className="text-[10px] text-white/50 tracking-[0.14em] font-semibold uppercase">Demo build</span>
@@ -231,7 +244,7 @@ export default function RegisterPage() {
               {verificationEmailSent ? (
                 <div className="text-center" role="status">
                   <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                    <CheckCircle className="w-8 h-8 text-success" />
+                    <CheckCircle className="w-8 h-8 text-success-ink" />
                   </div>
                   <h2 className="font-display text-title-lg font-bold tracking-[-0.02em] text-ink mb-2">Check Your Email</h2>
                   <p className="text-body text-ink-muted">

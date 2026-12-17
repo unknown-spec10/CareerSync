@@ -14,7 +14,7 @@ import weakref
 
 # Weak values keep the map from pinning one lock per applicant forever: a lock
 # stays alive while its holder/waiters reference it and is collected afterwards.
-_LOCKS: "weakref.WeakValueDictionary[int, ApplicantLock]" = weakref.WeakValueDictionary()
+_LOCKS: weakref.WeakValueDictionary[int, ApplicantLock] = weakref.WeakValueDictionary()
 _LOCKS_GUARD = threading.Lock()
 
 
@@ -28,14 +28,14 @@ class ApplicantLock:
     def locked(self) -> bool:
         return self._lock.locked()
 
-    def __enter__(self) -> "ApplicantLock":
+    def __enter__(self) -> ApplicantLock:
         self._lock.acquire()
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self._lock.release()
 
-    async def __aenter__(self) -> "ApplicantLock":
+    async def __aenter__(self) -> ApplicantLock:
         if self._lock.acquire(blocking=False):
             return self
         token = object()

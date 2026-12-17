@@ -763,3 +763,177 @@ describe('DashboardLayout — Help & Support modal and nested ErrorBoundary', ()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
+
+describe('DashboardLayout — mobile navigation wallet parity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('shows the AI Credits wallet as Unavailable on mobile during balance errors and opens CreditsDrawer with Retry', async () => {
+    mockServer({
+      credits: { current_credits: 42, weekly_limit: 60 },
+      creditsFailures: 1,
+    })
+    renderLayout()
+
+    const openMenuButton = await screen.findByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileWallet = within(mobileDrawer).getByRole('button', { name: /ai credits/i })
+    await waitFor(() => expect(mobileWallet).toHaveTextContent('Unavailable'))
+
+    await act(async () => mobileWallet.click())
+
+    expect(screen.queryByRole('dialog', { name: /navigation menu/i })).not.toBeInTheDocument()
+    const creditsDialog = await screen.findByRole('dialog', { name: /ai credits/i })
+    expect(creditsDialog).toHaveTextContent('Wallet service offline')
+
+    const retry = within(creditsDialog).getByRole('button', { name: /^retry$/i })
+    await act(async () => retry.click())
+
+    await waitFor(() => expect(creditsDialog).toHaveTextContent('42'))
+    expect(creditsDialog).not.toHaveTextContent('Wallet service offline')
+  })
+
+  it('shows Loading… in the mobile wallet while balance is in flight and opens CreditsDrawer', async () => {
+    let resolveBalance
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return new Promise((resolve) => {
+          resolveBalance = resolve
+        })
+      }
+      if (url === '/api/credits/transactions') return Promise.resolve({ data: [] })
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      return Promise.resolve({ data: {} })
+    })
+    renderLayout()
+
+    const openMenuButton = await screen.findByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileWallet = within(mobileDrawer).getByRole('button', { name: /ai credits/i })
+    expect(mobileWallet).toHaveTextContent('Loading…')
+
+    await act(async () => mobileWallet.click())
+    expect(screen.queryByRole('dialog', { name: /navigation menu/i })).not.toBeInTheDocument()
+    const creditsDialog = await screen.findByRole('dialog', { name: /ai credits/i })
+    expect(creditsDialog.querySelector('.animate-pulse')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveBalance({ data: { current_credits: 55, weekly_limit: 60 } })
+    })
+    await waitFor(() => expect(creditsDialog).toHaveTextContent('55'))
+  })
+
+  it('shows No credits yet on mobile for 404 onboarding and opens CreditsDrawer with Go to profile link', async () => {
+    mockStudentServer({ creditsStatus: 404, applications: [] })
+    renderLayout()
+
+    const openMenuButton = await screen.findByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileWallet = within(mobileDrawer).getByRole('button', { name: /ai credits/i })
+    await waitFor(() => expect(mobileWallet).toHaveTextContent('No credits yet'))
+
+    await act(async () => mobileWallet.click())
+
+    expect(screen.queryByRole('dialog', { name: /navigation menu/i })).not.toBeInTheDocument()
+    const creditsDialog = await screen.findByRole('dialog', { name: /ai credits/i })
+    expect(creditsDialog).toHaveTextContent('No credits yet')
+    const profileLink = within(creditsDialog).getByRole('link', { name: /go to profile/i })
+    expect(profileLink).toHaveAttribute('href', '/student/profile')
+  })
+})
+
+describe('DashboardLayout — server-backed job alert notifications', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    api.post.mockResolvedValue({ data: { updated: 1 } })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('merges unread job alerts into the bell popover, marks read on open, and navigates to /job/:id on click', async () => {
+    const alerts = [
+      {
+        id: 41,
+        job_id: 99,
+        saved_search_id: 7,
+        title: 'New match: Frontend Engineer',
+        body: 'Acme Robotics · remote — matches "Remote React"',
+        is_read: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/notifications') {
+        return Promise.resolve({ data: { notifications: alerts, unread_count: 1 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    // 1 derived Quota Available + 1 unread job alert = 2 unread
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    await act(async () => bell.click())
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/student/notifications/read-all')
+    )
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+
+    const panel = document.getElementById('notifications-panel')
+    const alertRow = within(panel).getByRole('button', { name: /new match: frontend engineer/i })
+    expect(alertRow).toHaveTextContent('Acme Robotics')
+    expect(within(panel).getByRole('button', { name: /quota available/i })).toBeInTheDocument()
+
+    await act(async () => alertRow.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/job/99')
+  })
+
+  it('does not fetch student notifications for an admin session', async () => {
+    const adminUser = { id: 9, email: 'admin@example.com', role: 'admin', name: 'Admin' }
+    seedSession(adminUser)
+    mockStudentServer({ me: adminUser })
+
+    renderLayoutWithPath('/admin/dashboard')
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+    const notifCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/notifications')
+    expect(notifCalls).toHaveLength(0)
+  })
+})

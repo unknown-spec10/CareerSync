@@ -70,6 +70,14 @@ class User(Base):
     # rejected (see auth.get_current_user) so stolen tokens die with the
     # compromised credential.
     password_changed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    # 7-day deletion grace period: the account is deactivated immediately, a
+    # cancellation link is emailed, and the row is only purged once the
+    # deadline passes (see account_lifecycle.purge_due_scheduled_deletions).
+    deletion_requested_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    deletion_scheduled_for: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime, nullable=True, index=True
+    )
+    deletion_cancel_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
