@@ -110,13 +110,13 @@ def forgot_password(
     # One normalised spelling per address for both the lookup and the counter.
     email = email.strip().lower()
 
-    # Per-email throttle: max 3 reset codes per hour.
+    # Per-email throttle: max 3 reset codes per hour. Return the same uniform
+    # 200 response when capped so callers cannot distinguish registered from
+    # unknown addresses by probing the 4th request (CWE-204).
     email_key = f"forgot:{email}"
     if _email_throttle_count(db, email_key) >= 3:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many requests. Try again later.",
-        )
+        logger.warning("Password reset email throttled for %s (hourly cap reached)", email)
+        return generic_response
 
     try:
         user = db.scalars(select(User).where(User.email == email)).first()
