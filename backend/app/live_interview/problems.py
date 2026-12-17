@@ -477,14 +477,6 @@ def _stems(text: str) -> set[str]:
     return stems
 
 
-def _family_tokens(families: Sequence[str]) -> set[str]:
-    """The alias tokens a set of family names would be inferred from."""
-    tokens: set[str] = set()
-    for family in families or ():
-        tokens.update(FAMILY_ALIASES.get(family, ()))
-    return tokens
-
-
 def infer_families(role_title: str, skills: Sequence[str] = ()) -> list[str]:
     """Best-effort families from a free-text role and its skill tags.
 

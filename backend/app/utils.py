@@ -2,16 +2,11 @@ import html
 import logging
 import os
 import re
-from pathlib import Path
 from typing import Any
 
 from .config import AI_INPUT_CONFIG
 
 logger = logging.getLogger(__name__)
-
-
-def ensure_dir(path: str):
-    Path(path).mkdir(parents=True, exist_ok=True)
 
 
 def sanitize_text(text: str, max_length: int = 10000) -> str:

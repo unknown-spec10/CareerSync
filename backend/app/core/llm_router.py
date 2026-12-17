@@ -136,52 +136,6 @@ def _empty_content_guard(
     raise RuntimeError(message)
 
 
-def _mock_completion(messages: list[dict[str, str]]) -> str:
-    """Generate a basic mock response for development/test mode."""
-    prompt_text = "".join([m.get("content", "") for m in messages]).lower()
-    if "question" in prompt_text and "mcq" in prompt_text:
-        return json.dumps(
-            {
-                "questions": [
-                    {
-                        "question_type": "mcq",
-                        "question_text": "What is the time complexity of binary search?",
-                        "difficulty": "medium",
-                        "category": "DSA",
-                        "options": ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-                        "correct_answer": "O(log n)",
-                        "skills_tested": ["Algorithms"],
-                        "max_score": 10.0,
-                    }
-                ]
-            }
-        )
-    if "evaluate" in prompt_text:
-        return json.dumps(
-            {
-                "score": 10.0,
-                "is_correct": True,
-                "strengths": ["Clear answer"],
-                "weaknesses": [],
-                "improvement_suggestions": "None",
-                "points_covered": ["Everything"],
-                "points_missed": [],
-            }
-        )
-    if "gap" in prompt_text:
-        return json.dumps(
-            {
-                "skill_gaps": {"Python": "strong"},
-                "overall_assessment": "Good performance",
-                "priority_skills": ["Algorithms"],
-                "recommended_courses": [],
-                "recommended_projects": [],
-                "practice_problems": [],
-            }
-        )
-    return "Mock response from LLMRouter (Mock Mode active)."
-
-
 # ---------------------------------------------------------------------------
 # Provider adapters — one per live provider, same chat()/stream() interface.
 # Callers ask for a capability ("chat", "explanation"); the router uses the
