@@ -5,8 +5,10 @@
 > `frontend/vitest.config.mjs`, `frontend/src/test/setup.js`.
 
 GitHub Actions CI (`.github/workflows/ci.yml`) runs the commands in [What runs](#what-runs)
-on every pull request targeting `master` and every push to `master`: back-end Ruff checks and the
-pytest suite on Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
+on every pull request targeting `master` and every push to `master`: `repo-hygiene` (pre-commit
+`check-yaml`, `check-json`, `check-merge-conflict`, `detect-private-key`, plus `bash -n` and
+`shellcheck` across `deploy/cloudrun/*.sh`), back-end Ruff checks and the pytest suite on
+Python 3.11 and 3.12, both container builds with `/health` probes, and frontend
 lint/Vitest/build. Run them locally before pushing to catch regressions early.
 
 ## Prerequisites
@@ -56,6 +58,13 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
     ruff format --check . &&
     pytest tests/ -q --ignore=tests/test_api.py
   "
+
+# Repo hygiene hooks and Cloud Run shell validation (matches the CI repo-hygiene job)
+for hook in check-yaml check-json check-merge-conflict detect-private-key; do
+  pre-commit run "$hook" --all-files
+done
+for script in deploy/cloudrun/*.sh; do bash -n "$script"; done
+shellcheck deploy/cloudrun/*.sh
 
 # Container image builds (matches the CI Buildx jobs)
 docker build -t careersync-backend backend/
@@ -414,6 +423,8 @@ state and on the mocked calls.
 - **Documentation is part of the run.** `test_docs.py` fails when a page under `docs/` is not
   linked from `docs/README.md`, when a backticked path does not exist, or when
   `docs/reference/api.md` no longer matches the routers.
-- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs pytest,
-  ESLint, Vitest, the Vite build, and both container health checks on pull requests and pushes
-  to `master`, but there are no local git hooks - run the commands locally before pushing.
+- **Run the gate locally too.** GitHub Actions (`.github/workflows/ci.yml`) runs `repo-hygiene`,
+  pytest, ESLint, Vitest, the Vite build, and both container health checks on pull requests and
+  pushes to `master`. Local hooks in `.pre-commit-config.yaml` are opt-in per clone
+  (`pre-commit install`, or run on demand with `pre-commit run --all-files`) — run the commands
+  locally before pushing.

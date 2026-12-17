@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      check-shell-scripts:
+        description: "Validate deploy/cloudrun/*.sh scripts with bash -n and shellcheck"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -97,10 +102,20 @@ jobs:
           ruff check .
           ruff format --check .
 
-      - name: Validate Cloud Run deploy script
+      - name: Validate Cloud Run shell scripts
+        if: ${{ inputs.check-shell-scripts }}
         run: |
-          bash -n deploy/cloudrun/deploy.sh
-          shellcheck deploy/cloudrun/deploy.sh
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(deploy/cloudrun/*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "ERROR: No scripts matched deploy/cloudrun/*.sh" >&2
+            exit 1
+          fi
+          for script in "${scripts[@]}"; do
+            bash -n "$script"
+          done
+          shellcheck "${scripts[@]}"
 
       - name: Run backend test suite
         working-directory: backend
