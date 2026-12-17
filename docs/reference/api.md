@@ -113,6 +113,7 @@ silently drift.
 | `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
 | `GET` | `/api/student/resumes` | `list_student_resumes` | user |
+| `POST` | `/api/student/resumes/generate` | `generate_student_resume` | user |
 | `DELETE` | `/api/student/resumes/{upload_id}` | `delete_student_resume` | user |
 | `PATCH` | `/api/student/resumes/{upload_id}` | `update_student_resume` | user |
 
@@ -130,6 +131,7 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/applicant/{applicant_id}` | `get_applicant_details` | user |
+| `POST` | `/api/student/resumes/import-linkedin` | `import_linkedin_pdf` | user |
 | `POST` | `/api/upload/resume` | `upload_resume` | user |
 | `POST` | `/parse/{applicant_id}` | `parse_applicant` | user |
 | `POST` | `/upload` | `upload_resume` | user |
@@ -173,4 +175,4 @@ silently drift.
 
 ---
 
-**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**95 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

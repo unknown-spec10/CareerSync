@@ -37,10 +37,12 @@ from ..db import (
 from ..db.helpers import active_job_criteria, latest_applicant_for_user
 from ..recommendation.locking import get_applicant_lock
 from ..resume import profile_view
+from ..resume.pdf_generator import generate_resume_pdf
 from ..resume.pointer import METADATA_FILE_NAME
-from ..resume.uploads import default_resume_label
+from ..resume.uploads import UploadError, default_resume_label, store_generated_resume
 from ..schemas import (
     ResumeDeleteResponse,
+    ResumeGenerateRequest,
     ResumeItemResponse,
     ResumeListResponse,
     ResumeUpdateRequest,
@@ -48,7 +50,7 @@ from ..schemas import (
     StudentProfileUpdateRequest,
 )
 from .auth.session import clean_profile_text
-from .deps import authorize_applicant_access, rate_limit
+from .deps import DATA_ROOT, authorize_applicant_access, rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -575,6 +577,95 @@ def list_student_resumes(
         total=len(items),
         max_resumes=MAX_RESUMES_PER_APPLICANT,
     )
+
+
+_TEMPLATE_LABELS = {
+    "classic": "Classic ATS",
+    "technical": "Technical",
+    "clean_modern": "Clean Modern",
+}
+
+
+@router.post("/api/student/resumes/generate", response_model=ResumeItemResponse)
+def generate_student_resume(
+    request: Request,
+    payload: ResumeGenerateRequest,
+    current_user: User = Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Render an ATS-friendly PDF resume from the student's profile and store it in the library."""
+    rate_limit(request, max_requests=10, window=300, key=f"user:{current_user.id}")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Applicant profile not found. Save your profile details before generating a PDF.",
+        )
+
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    parsed = applicant.parsed_record
+    has_structured_profile = parsed is not None and bool(parsed.normalized)
+    if not has_structured_profile and payload.overrides is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Add profile details before generating a PDF resume.",
+        )
+
+    auth_location = ", ".join(
+        part
+        for part in (
+            (getattr(applicant, "location_city", None) or "").strip(),
+            (getattr(applicant, "location_state", None) or "").strip(),
+        )
+        if part
+    )
+    fallback_personal = {
+        "name": (getattr(current_user, "name", None) or "").strip()
+        or (applicant.display_name or "").strip(),
+        "email": (getattr(current_user, "email", None) or "").strip(),
+        "phone": (getattr(current_user, "phone", None) or "").strip(),
+        "location": auth_location,
+    }
+
+    try:
+        pdf_bytes = generate_resume_pdf(
+            parsed or {},
+            template=payload.template,
+            fallback_personal=fallback_personal,
+            overrides=payload.overrides,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    template_title = _TEMPLATE_LABELS.get(payload.template, "ATS")
+    resolved_label = payload.label or f"{template_title} Resume"
+    slug_base = (payload.file_name or resolved_label or "careersync_resume").strip()
+    slug_clean = "_".join(slug_base.split())
+    if not slug_clean.lower().endswith(".pdf"):
+        slug_clean = f"{slug_clean}.pdf"
+
+    try:
+        upload = store_generated_resume(
+            db=db,
+            applicant=applicant,
+            pdf_bytes=pdf_bytes,
+            file_name=slug_clean,
+            data_root=DATA_ROOT,
+            label=resolved_label,
+            set_as_primary=payload.set_as_primary,
+        )
+    except UploadError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    app_count = (
+        db.scalar(
+            select(func.count(JobApplication.id)).where(JobApplication.upload_id == upload.id)
+        )
+        or 0
+    )
+    return _serialize_resume_item(upload, int(app_count))
 
 
 @router.patch("/api/student/resumes/{upload_id}", response_model=ResumeItemResponse)

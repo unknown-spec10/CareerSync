@@ -402,6 +402,95 @@ async def store_upload(
     )
 
 
+def store_generated_resume(
+    *,
+    db: Session,
+    applicant: Applicant,
+    pdf_bytes: bytes,
+    file_name: str,
+    data_root: Path,
+    label: str | None = None,
+    set_as_primary: bool | None = None,
+) -> Upload:
+    """Persist a server-generated PDF into the student's resume library.
+
+    Reuses the same storage layout, filename disambiguation, object snapshot/restore,
+    per-user lock, and 10-resume active cap as uploaded resumes without touching
+    ``LLMParsedRecord`` or dispatching a background parse.
+    """
+    if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+        raise UploadError(500, "Generated resume is not a valid PDF document")
+
+    storage_client = storage.get_storage_client()
+    safe_name = sanitize_filename(file_name or "generated_resume.pdf")
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{Path(safe_name).stem or 'generated_resume'}.pdf"
+
+    resume_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+    existing_paths = {
+        path: file_hash or ""
+        for path, file_hash in db.execute(
+            select(Upload.storage_path, Upload.file_hash).where(
+                Upload.applicant_id == applicant.id, Upload.file_type == "resume"
+            )
+        ).all()
+        if path
+    }
+    stored_name, storage_path = _disambiguate_file_name(
+        safe_name, resume_hash, applicant.applicant_id, data_root, existing_paths
+    )
+    prior_objects = _snapshot_objects(storage_client, [storage_path])
+
+    try:
+        storage_client.upload_fileobj(
+            io.BytesIO(pdf_bytes),
+            f"resumes/{applicant.applicant_id}/{stored_name}",
+        )
+    except Exception as exc:
+        logger.error("Failed to save generated resume PDF: %s", exc)
+        raise UploadError(500, "Failed to save generated resume PDF") from exc
+
+    files = _StoredFiles(
+        file_name=safe_name,
+        storage_path=storage_path,
+        resume_hash=resume_hash,
+        prior_objects=prior_objects,
+    )
+
+    try:
+        with _user_upload_lock(applicant.user_id):
+            upload, superseded = _upsert_upload_row(
+                db=db,
+                applicant=applicant,
+                files=files,
+                label=label,
+                set_as_primary=set_as_primary,
+            )
+            CreditService(db).get_or_create_account(applicant.id)
+            db.commit()
+            db.refresh(upload)
+    except UploadError:
+        db.rollback()
+        _restore_objects(storage_client, prior_objects, fallback_paths=[storage_path])
+        raise
+    except Exception as exc:
+        db.rollback()
+        _restore_objects(storage_client, prior_objects, fallback_paths=[storage_path])
+        logger.error(
+            "Failed to persist generated resume for %s: %s",
+            applicant.applicant_id,
+            exc,
+            exc_info=True,
+        )
+        raise UploadError(500, "Could not save generated resume. Please try again.") from exc
+
+    if superseded:
+        _delete_objects(storage_client, superseded, keep=storage_path)
+
+    return upload
+
+
 def _hash_and_store(content: bytes, remote_path: str, storage_client: FileStorage) -> str:
     """Hash the resume bytes and write them to storage — the file half of an upload.
 

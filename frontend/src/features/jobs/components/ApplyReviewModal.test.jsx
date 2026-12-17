@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import ApplyReviewModal from './ApplyReviewModal'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -146,5 +146,52 @@ describe('ApplyReviewModal', () => {
     await waitFor(() => {
       expect(within(dialog).getByText('Aarav_Sharma_Resume_2026.pdf')).toBeInTheDocument()
     })
+  })
+
+  it('allows manual-only students to generate and attach a PDF resume directly inside the modal', async () => {
+    const manualProfile = {
+      applicant_id: 'app_manual_99',
+      display_name: 'Meera Iyer',
+      resume_filename: null,
+      personal_info: { name: 'Meera Iyer', email: 'meera@college.edu' },
+      skills: [{ name: 'Python' }, { name: 'SQL' }],
+      education: [{ institution: 'NIT Trichy', degree: 'B.Tech' }],
+      experience: [],
+    }
+    const createdResume = {
+      id: 42,
+      label: 'Software Engineer Intern Resume',
+      file_name: 'Software_Engineer_Intern_Resume.pdf',
+      is_primary: true,
+      created_at: '2026-12-17T10:00:00Z',
+      application_count: 0,
+    }
+    api.post.mockResolvedValueOnce({ data: createdResume })
+
+    const onUploadIdChange = vi.fn()
+    const onResumeGenerated = vi.fn()
+
+    renderModal({
+      initialProfile: manualProfile,
+      resumes: [],
+      onUploadIdChange,
+      onResumeGenerated,
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/no resume uploaded yet/i)).toBeInTheDocument()
+
+    const generateBtn = within(dialog).getByRole('button', { name: /generate pdf from profile/i })
+    await userEvent.click(generateBtn)
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/resumes/generate',
+        expect.objectContaining({ template: 'classic', set_as_primary: true })
+      )
+    })
+    expect(onUploadIdChange).toHaveBeenCalledWith('42')
+    expect(onResumeGenerated).toHaveBeenCalledWith(createdResume)
+    expect(await within(dialog).findByText('Software_Engineer_Intern_Resume.pdf')).toBeInTheDocument()
   })
 })

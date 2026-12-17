@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from ..api_deps import get_db
 from ..auth import (
     get_current_user,
+    require_role,
 )
 from ..config import (
     ALLOWED_EXTENSIONS,
@@ -37,15 +38,25 @@ from ..config import (
     PARSE_STATUS_FAILED,
     settings,
 )
+from ..core.credit_service import CreditService
+from ..core.time import utcnow
 from ..db import (
+    Applicant,
     LLMParsedRecord,
+    User,
 )
+from ..db.helpers import latest_applicant_for_user
+from ..resume import profile_view
+from ..resume.linkedin_import import parse_linkedin_pdf_bytes
+from ..resume.pdf_generator import VALID_TEMPLATES, generate_resume_pdf
 from ..resume.uploads import (
     ApplicantStorageMissing,
     UploadError,
     resolve_applicant_dir,
+    store_generated_resume,
     store_upload,
 )
+from ..schemas import LinkedInImportResponse
 from .deps import (
     DATA_ROOT,
     authorize_applicant_access,
@@ -243,6 +254,196 @@ async def upload_resume(
             "parse_task_id": stored.parse_task_id,
             "profile_synced": stored.profile_synced,
         }
+    )
+
+
+@router.post("/api/student/resumes/import-linkedin", response_model=LinkedInImportResponse)
+async def import_linkedin_pdf(
+    request: Request,
+    file: UploadFile = File(...),
+    generate_pdf: bool = Form(False),
+    template: str = Form("classic"),
+    label: str | None = Form(None),
+    current_user: User = Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Import a LinkedIn 'Save to PDF' export into the student's structured profile.
+
+    Extracts personal details, summary, education, experience, and skills with
+    the existing PDF text pipeline and populates ``LLMParsedRecord.normalized``.
+    When ``generate_pdf=true``, also renders and stores a clean ATS PDF resume
+    in the student's library.
+    """
+    from uuid import uuid4
+
+    from .profile import _build_student_profile_response, _serialize_resume_item, _split_location
+
+    rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
+
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="No filename provided")
+
+    file_ext = Path(file.filename).suffix.lower()
+    if file_ext != ".pdf":
+        raise HTTPException(
+            status_code=400,
+            detail="LinkedIn import only supports PDF files exported from LinkedIn.",
+        )
+
+    await validate_file_size(file, MAX_FILE_SIZE_MB)
+
+    content = await file.read()
+    rejection = _sniff_resume(content, ".pdf")
+    if rejection:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
+        )
+
+    resolved_template = (template or "classic").strip().lower()
+    if resolved_template not in VALID_TEMPLATES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Template must be one of: {', '.join(VALID_TEMPLATES)}",
+        )
+
+    try:
+        imported_normalized = await asyncio.to_thread(parse_linkedin_pdf_bytes, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    user = db.scalars(select(User).where(User.id == current_user.id).limit(1)).first()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
+    if applicant is None:
+        new_applicant_id = f"app_{uuid4().hex}"
+        applicant = Applicant(
+            user_id=current_user.id,
+            applicant_id=new_applicant_id,
+            display_name=(user.name or "").strip() or f"Applicant {new_applicant_id[:8]}",
+        )
+        db.add(applicant)
+        db.flush()
+        CreditService(db).get_or_create_account(applicant.id)
+
+    authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
+
+    parsed_personal = profile_view.personal(imported_normalized)
+    if parsed_personal.get("name"):
+        imported_name = str(parsed_personal["name"]).strip()[:200]
+        if imported_name:
+            applicant.display_name = imported_name
+            if not (user.name or "").strip():
+                user.name = imported_name
+    if parsed_personal.get("location"):
+        city, state = _split_location(str(parsed_personal["location"]))
+        if city:
+            applicant.location_city = city[:100]
+            applicant.location_state = state[:100] if state else None
+    if not parsed_personal.get("email") and user.email:
+        parsed_personal["email"] = user.email
+    if not parsed_personal.get("phone") and user.phone:
+        parsed_personal["phone"] = user.phone
+    imported_normalized["personal"] = parsed_personal
+
+    imported_sections: list[str] = []
+    if any(parsed_personal.get(k) for k in ("name", "email", "phone", "location", "linkedin_url")):
+        imported_sections.append("personal")
+    if imported_normalized.get("summary"):
+        imported_sections.append("summary")
+    if profile_view.education(imported_normalized):
+        imported_sections.append("education")
+    if profile_view.experience(imported_normalized):
+        imported_sections.append("experience")
+    if profile_view.skills(imported_normalized):
+        imported_sections.append("skills")
+    if imported_normalized.get("certifications"):
+        imported_sections.append("certifications")
+
+    now = utcnow()
+    parsed = applicant.parsed_record
+    if parsed is None:
+        parsed = LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"source": "linkedin_pdf_import"},
+            normalized=imported_normalized,
+            parse_status=PARSE_STATUS_ACCEPTED,
+            needs_review=False,
+            llm_provenance={
+                "source": "linkedin_pdf_import",
+                "imported_at": now.isoformat(),
+                "imported_sections": imported_sections,
+            },
+            updated_at=now,
+        )
+        db.add(parsed)
+    else:
+        parsed.normalized = imported_normalized
+        parsed.parse_status = PARSE_STATUS_ACCEPTED
+        parsed.needs_review = False
+        existing_prov = (
+            dict(parsed.llm_provenance) if isinstance(parsed.llm_provenance, dict) else {}
+        )
+        existing_prov.update(
+            {
+                "source": "linkedin_pdf_import",
+                "imported_at": now.isoformat(),
+                "imported_sections": imported_sections,
+            }
+        )
+        parsed.llm_provenance = existing_prov
+        parsed.updated_at = now
+
+    applicant.updated_at = now
+    db.commit()
+    db.refresh(applicant)
+    db.refresh(parsed)
+
+    # Best-effort embedding refresh
+    try:
+        from ..recommendation.precompute import ensure_applicant_embeddings
+
+        ensure_applicant_embeddings(applicant, db)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Embedding refresh after LinkedIn import failed: %s", exc)
+
+    generated_item = None
+    if generate_pdf:
+        fallback_personal = {
+            "name": (user.name or "").strip() or (applicant.display_name or "").strip(),
+            "email": (user.email or "").strip(),
+            "phone": (user.phone or "").strip(),
+        }
+        pdf_bytes = await asyncio.to_thread(
+            generate_resume_pdf,
+            parsed,
+            template=resolved_template,
+            fallback_personal=fallback_personal,
+        )
+        resolved_label = (label or "").strip() or "LinkedIn Imported Resume"
+        try:
+            upload = store_generated_resume(
+                db=db,
+                applicant=applicant,
+                pdf_bytes=pdf_bytes,
+                file_name="linkedin_imported_resume.pdf",
+                data_root=DATA_ROOT,
+                label=resolved_label,
+                set_as_primary=True,
+            )
+            generated_item = _serialize_resume_item(upload, 0)
+        except UploadError as exc:
+            logger.warning("Skipping auto-generated PDF after LinkedIn import: %s", exc.detail)
+
+    profile_payload = _build_student_profile_response(applicant, parsed, user, db)
+    return LinkedInImportResponse(
+        status="ok",
+        profile=profile_payload,
+        imported_sections=imported_sections,
+        generated_resume=generated_item,
     )
 
 
