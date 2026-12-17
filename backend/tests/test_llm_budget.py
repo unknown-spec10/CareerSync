@@ -338,10 +338,11 @@ def test_empty_sse_stream_with_stop_reason_raises(budget_db, monkeypatch):
                 ]
             )
 
-    monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: _Response())
+    monkeypatch.setattr(router_module.requests.Session, "post", lambda self, *a, **kw: _Response())
     with pytest.raises(RuntimeError, match="Empty response candidates"):
         list(
             router_module.llm_router.generate_chat_completion_stream(
                 [{"role": "user", "content": "hi"}], provider="opencode"
             )
         )
+    router_module.llm_router.close()

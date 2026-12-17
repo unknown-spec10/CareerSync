@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -9,6 +10,7 @@ from typing import Any
 
 import httpx
 import requests
+from requests.adapters import HTTPAdapter
 
 try:
     from groq import Groq
@@ -44,6 +46,14 @@ _SESSION_ID = "careerguidance-" + uuid.uuid4().hex
 # Product user agent for the Go gateway (must identify our own app, not a
 # generic SDK/library name).
 _USER_AGENT = "career-guidance-backend/1.0"
+
+# Connection pool limits for the shared async OpenCode client (matching
+# live_interview/runner_client.py).
+_OPENCODE_HTTPX_LIMITS = httpx.Limits(
+    max_connections=20,
+    max_keepalive_connections=10,
+    keepalive_expiry=30.0,
+)
 
 
 class AdapterClientError(Exception):
@@ -150,13 +160,49 @@ class GroqAdapter:
 
     name = "groq"
 
+    def __init__(self) -> None:
+        self._client: Any = None
+        self._client_api_key: str | None = None
+        self._client_lock = threading.Lock()
+
+    def _get_client(self) -> Any:
+        """Return a cached Groq SDK client, rebuilding if GROQ_API_KEY changes."""
+        api_key = settings.GROQ_API_KEY
+        old_client: Any = None
+        with self._client_lock:
+            if self._client is None or self._client_api_key != api_key:
+                new_client = Groq(api_key=api_key)
+                old_client = self._client
+                self._client = new_client
+                self._client_api_key = api_key
+            client = self._client
+        if old_client is not None:
+            close_fn = getattr(old_client, "close", None)
+            if callable(close_fn):
+                close_fn()
+        return client
+
+    def close(self) -> None:
+        """Close and reset the cached Groq SDK client."""
+        with self._client_lock:
+            client = self._client
+            self._client = None
+            self._client_api_key = None
+        if client is not None:
+            close_fn = getattr(client, "close", None)
+            if callable(close_fn):
+                close_fn()
+
+    async def aclose(self) -> None:
+        self.close()
+
     def has_credentials(self) -> bool:
         return Groq is not None and bool(settings.GROQ_API_KEY)
 
     def transcribe(self, audio_bytes: bytes, filename: str, model: str) -> str:
         if not self.has_credentials():
             raise ValueError("Groq API key is not configured.")
-        client = Groq(api_key=settings.GROQ_API_KEY)
+        client = self._get_client()
         transcription = client.audio.transcriptions.create(
             file=(filename, audio_bytes),
             model=model,
@@ -174,6 +220,64 @@ class OpenCodeAdapter:
     """
 
     name = "opencode"
+
+    def __init__(self) -> None:
+        self._session: requests.Session | None = None
+        self._session_lock = threading.Lock()
+        self._async_client: httpx.AsyncClient | None = None
+        self._async_client_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_session(self) -> requests.Session:
+        """Return the shared pooled requests.Session, initializing lazily on first use."""
+        if self._session is None:
+            with self._session_lock:
+                if self._session is None:
+                    session = requests.Session()
+                    adapter = HTTPAdapter(pool_connections=10, pool_maxsize=20)
+                    session.mount("http://", adapter)
+                    session.mount("https://", adapter)
+                    self._session = session
+        return self._session
+
+    def _get_async_client(self) -> httpx.AsyncClient:
+        """Return the shared pooled httpx.AsyncClient for the active event loop."""
+        loop = asyncio.get_running_loop()
+        if (
+            self._async_client is None
+            or getattr(self._async_client, "is_closed", False)
+            or self._async_client_loop is not loop
+        ):
+            self._async_client = httpx.AsyncClient(limits=_OPENCODE_HTTPX_LIMITS)
+            self._async_client_loop = loop
+        return self._async_client
+
+    def close(self) -> None:
+        """Close and reset the sync session and detach any cached async client."""
+        with self._session_lock:
+            session = self._session
+            self._session = None
+        self._async_client = None
+        self._async_client_loop = None
+        if session is not None:
+            session.close()
+
+    async def aclose(self) -> None:
+        """Close and reset both sync and async pooled HTTP clients."""
+        client = self._async_client
+        client_loop = self._async_client_loop
+        self._async_client = None
+        self._async_client_loop = None
+        with self._session_lock:
+            session = self._session
+            self._session = None
+        if session is not None:
+            session.close()
+        if client is not None and not getattr(client, "is_closed", False):
+            aclose_fn = getattr(client, "aclose", None)
+            if callable(aclose_fn) and (
+                client_loop is None or client_loop is asyncio.get_running_loop()
+            ):
+                await aclose_fn()
 
     def _url(self) -> str:
         return f"{(settings.OPENCODE_API_BASE_URL or '').rstrip('/')}/chat/completions"
@@ -238,7 +342,7 @@ class OpenCodeAdapter:
         if not self.has_credentials():
             raise ValueError("OpenCode API key is not configured.")
         try:
-            r = requests.post(
+            raw_response = self._get_session().post(
                 self._url(),
                 headers=self._headers(extra_headers),
                 json=self._body(
@@ -253,17 +357,18 @@ class OpenCodeAdapter:
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
-        if r.status_code in (400, 401, 403):
-            # Client errors - do NOT trip the breaker.
-            raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
-        if r.status_code != 200:
-            raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
-        try:
-            payload = r.json()
-            choice = (payload.get("choices") or [{}])[0]
-            content = (choice.get("message") or {}).get("content")
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
-            raise RuntimeError(f"Empty response candidates returned from OpenCode: {e}")
+        with _closing_response(raw_response) as r:
+            if r.status_code in (400, 401, 403):
+                # Client errors - do NOT trip the breaker.
+                raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
+            if r.status_code != 200:
+                raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
+            try:
+                payload = r.json()
+                choice = (payload.get("choices") or [{}])[0]
+                content = (choice.get("message") or {}).get("content")
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+                raise RuntimeError(f"Empty response candidates returned from OpenCode: {e}")
         if not (content or "").strip():
             _empty_content_guard(
                 model, choice.get("finish_reason"), payload.get("usage"), max_tokens
@@ -294,7 +399,7 @@ class OpenCodeAdapter:
         )
         body["stream"] = True
         try:
-            raw_response = requests.post(
+            raw_response = self._get_session().post(
                 self._url(),
                 headers=self._headers(extra_headers),
                 json=body,
@@ -311,10 +416,14 @@ class OpenCodeAdapter:
             saw_content = False
             finish_reason: str | None = None
             usage: dict[str, Any] | None = None
+            done = False
             for line in r.iter_lines():
+                if done:
+                    continue
                 parsed = _parse_sse_line(line)
                 if parsed is _SSE_DONE:
-                    break
+                    done = True
+                    continue
                 if parsed is None:
                     continue
                 delta, line_finish, line_usage = parsed
@@ -366,33 +475,38 @@ class OpenCodeAdapter:
         finish_reason: str | None = None
         usage: dict[str, Any] | None = None
         try:
-            async with httpx.AsyncClient(timeout=client_timeout) as client:
-                async with client.stream(
-                    "POST",
-                    self._url(),
-                    headers=self._headers(extra_headers),
-                    json=body,
-                ) as r:
-                    if r.status_code in (400, 401, 403):
-                        err_text = (await r.aread()).decode("utf-8", errors="replace")
-                        raise AdapterClientError(f"OpenCode API status {r.status_code}: {err_text}")
-                    if r.status_code != 200:
-                        err_text = (await r.aread()).decode("utf-8", errors="replace")
-                        raise RuntimeError(f"OpenCode API status {r.status_code}: {err_text}")
-                    async for line in r.aiter_lines():
-                        parsed = _parse_sse_line(line)
-                        if parsed is _SSE_DONE:
-                            break
-                        if parsed is None:
-                            continue
-                        delta, line_finish, line_usage = parsed
-                        if line_finish:
-                            finish_reason = line_finish
-                        if line_usage is not None:
-                            usage = line_usage
-                        if delta:
-                            saw_content = True
-                            yield delta
+            client = self._get_async_client()
+            async with client.stream(
+                "POST",
+                self._url(),
+                headers=self._headers(extra_headers),
+                json=body,
+                timeout=client_timeout,
+            ) as r:
+                if r.status_code in (400, 401, 403):
+                    err_text = (await r.aread()).decode("utf-8", errors="replace")
+                    raise AdapterClientError(f"OpenCode API status {r.status_code}: {err_text}")
+                if r.status_code != 200:
+                    err_text = (await r.aread()).decode("utf-8", errors="replace")
+                    raise RuntimeError(f"OpenCode API status {r.status_code}: {err_text}")
+                done = False
+                async for line in r.aiter_lines():
+                    if done:
+                        continue
+                    parsed = _parse_sse_line(line)
+                    if parsed is _SSE_DONE:
+                        done = True
+                        continue
+                    if parsed is None:
+                        continue
+                    delta, line_finish, line_usage = parsed
+                    if line_finish:
+                        finish_reason = line_finish
+                    if line_usage is not None:
+                        usage = line_usage
+                    if delta:
+                        saw_content = True
+                        yield delta
         except (AdapterClientError, RuntimeError, ValueError):
             raise
         except Exception as e:
@@ -420,6 +534,24 @@ class LLMRouter:
             "groq": GroqAdapter(),
             "opencode": OpenCodeAdapter(),
         }
+
+    def close(self) -> None:
+        """Close and reset all cached sync HTTP clients across registered adapters."""
+        for adapter in self._adapters.values():
+            close_fn = getattr(adapter, "close", None)
+            if callable(close_fn):
+                close_fn()
+
+    async def aclose(self) -> None:
+        """Close and reset all cached sync and async HTTP clients across registered adapters."""
+        for adapter in self._adapters.values():
+            aclose_fn = getattr(adapter, "aclose", None)
+            if callable(aclose_fn):
+                await aclose_fn()
+            else:
+                close_fn = getattr(adapter, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
     # -------------------------------------------------------------------------
     # Registry / selection helpers
