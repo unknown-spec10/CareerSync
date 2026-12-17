@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import {
   Briefcase, Clock, CheckCircle, Upload, MapPin,
-  Sparkles, Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
+  Play, ArrowRight, Mic, ChevronRight, AlertTriangle, RefreshCw
 } from 'lucide-react'
 
 import api from '../../../shared/api/api'
@@ -218,6 +218,12 @@ export default function StudentDashboard() {
     const [key, value] = entries.reduce((lowest, entry) => (entry[1] < lowest[1] ? entry : lowest))
     return { label: key.replace(/_/g, ' '), score: Math.round(value) }
   })()
+  const actionableSuggestionCount = Array.isArray(scorecard?.suggestions)
+    ? scorecard.suggestions.filter((sugg) => {
+        const text = typeof sugg === 'string' ? sugg.trim().toLowerCase() : ''
+        return text.length > 0 && !text.includes('excellent') && !text.includes('great job')
+      }).length
+    : 0
 
   // Readiness is derived from the same history read the page already makes —
   // never invented. History is newest first, so the first scored row is the
@@ -477,7 +483,7 @@ export default function StudentDashboard() {
                     </div>
                   )}
                   <h2 className="app-section-title mb-sm">Resume Suitability</h2>
-                  <p className="text-body text-ink-muted mb-md leading-relaxed">
+                  <p className={`text-body text-ink-muted leading-relaxed ${scoreTotal != null && actionableSuggestionCount > 0 ? 'mb-1.5' : 'mb-md'}`}>
                     {scoreTotal == null
                       ? 'Upload a resume to run the rule-based ATS check. This card fills in as soon as a scorecard exists.'
                       : `Your latest resume scores ${scoreTotal}/100 on the rule-based ATS check.${
@@ -486,21 +492,50 @@ export default function StudentDashboard() {
                             : ''
                         }`}
                   </p>
-                  <div className="flex flex-wrap gap-sm justify-center md:justify-start">
-                    <Link
-                      to="/student/profile#resume"
-                      state={{ from: '/student/dashboard' }}
-                      className="app-btn-secondary app-btn-sm"
-                    >
-                      Review Scorecard
-                    </Link>
-                    <Link
-                      to="/student/ai-guru"
-                      className="px-4 py-2 text-ink-muted hover:text-primary-600 dark:hover:text-primary-400 transition-colors font-body text-caption font-semibold flex items-center gap-1"
-                    >
-                      <Sparkles className="w-4 h-4 text-primary-600 dark:text-primary-400" />
-                      Improve with AI
-                    </Link>
+                  {scoreTotal != null && actionableSuggestionCount > 0 && (
+                    <p className="text-caption text-ink-subtle mb-md">
+                      {actionableSuggestionCount === 1
+                        ? '1 actionable item is ready in your ATS checklist.'
+                        : `${actionableSuggestionCount} actionable items are ready in your ATS checklist.`}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-sm justify-center md:justify-start">
+                    {scoreTotal == null ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={openUploadForm}
+                          className="app-btn-primary app-btn-sm inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Upload Resume</span>
+                        </button>
+                        <Link
+                          to="/student/profile?setup=manual"
+                          className="app-btn-secondary app-btn-sm"
+                        >
+                          Build Profile Manually
+                        </Link>
+                      </>
+                    ) : (
+                      <>
+                        <Link
+                          to="/student/profile#resume"
+                          state={{ from: '/student/dashboard' }}
+                          className="app-btn-secondary app-btn-sm"
+                        >
+                          Review Scorecard
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={openUploadForm}
+                          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-card bg-surface-sunken px-3 font-body text-xs font-semibold text-ink transition-colors hover:text-primary-600 dark:hover:text-primary-400"
+                        >
+                          <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Upload Updated Resume</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
