@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../../shared/api/api'
+import { fetchStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const DEFAULT_MAX_RESUMES = 10
@@ -32,12 +33,12 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
       if (!enabled) return []
       if (!silent) setLoading(true)
       try {
-        const response = await api.get('/api/student/resumes')
-        const data = response?.data ?? {}
-        const items = Array.isArray(data.resumes) ? sortResumes(data.resumes) : []
+        const { resumes: fetchedResumes, maxResumes: fetchedMaxResumes } =
+          await fetchStudentResumes()
+        const items = sortResumes(fetchedResumes)
         setResumes(items)
-        if (typeof data.max_resumes === 'number' && data.max_resumes > 0) {
-          setMaxResumes(data.max_resumes)
+        if (fetchedMaxResumes !== null) {
+          setMaxResumes(fetchedMaxResumes)
         }
         setError('')
         return items
