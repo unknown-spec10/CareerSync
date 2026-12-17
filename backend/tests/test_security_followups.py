@@ -305,7 +305,7 @@ def _mock_google(monkeypatch, email="oauth.user@example.com"):
         async def get(self, url, headers=None, timeout=None):
             calls.append("get")
             assert "googleapis.com/oauth2" in url
-            return FakeResponse({"email": email, "name": "OAuth User"})
+            return FakeResponse({"email": email, "email_verified": True, "name": "OAuth User"})
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
     return calls

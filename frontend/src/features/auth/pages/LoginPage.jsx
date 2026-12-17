@@ -33,6 +33,7 @@ const REFUSAL_CODES = new Set([
   'oauth_exchange_failed',
   'oauth_account_unavailable',
   'oauth_no_email',
+  'oauth_email_unverified',
   'oauth_userinfo_failed',
   'oauth_callback_failed',
 ])
