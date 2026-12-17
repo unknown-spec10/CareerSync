@@ -159,6 +159,7 @@ silently drift.
 | `GET` | `/api/live-interview/history` | `get_live_history` | user |
 | `GET` | `/api/live-interview/problems` | `list_problems` | user |
 | `POST` | `/api/live-interview/sessions` | `create_session` | user |
+| `GET` | `/api/live-interview/{session_id}` | `get_session` | user |
 | `POST` | `/api/live-interview/{session_id}/abandon` | `abandon_session` | user |
 | `POST` | `/api/live-interview/{session_id}/copilot` | `copilot` | user |
 | `GET` | `/api/live-interview/{session_id}/debrief` | `get_debrief` | user |
@@ -173,4 +174,4 @@ silently drift.
 
 ---
 
-**93 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**94 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

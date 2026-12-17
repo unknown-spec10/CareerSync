@@ -59,6 +59,7 @@ function liveState(overrides = {}) {
     selectLanguage: vi.fn(),
     endInterview: vi.fn().mockResolvedValue('sess-9'),
     refreshActive: vi.fn().mockResolvedValue(activeState('created')),
+    fetchSession: overrides.fetchSession || overrides.refreshActive || vi.fn().mockResolvedValue(activeState('created')),
     resumeFrom: vi.fn().mockResolvedValue(undefined),
     sendGreeting: vi.fn(),
     ...overrides,
@@ -513,5 +514,231 @@ describe('InterviewSessionPage (live workspace)', () => {
     // Clicking Submit for Evaluation reopens the end dialog.
     await user.click(submitBtn)
     expect(dialog).toHaveAttribute('open')
+  })
+
+  it('shows the workspace loading skeleton while session is null and never flashes the dead-end message', async () => {
+    let resolveFetch
+    const fetchSession = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    const resumeFrom = vi.fn().mockResolvedValue(undefined)
+    const sendGreeting = vi.fn()
+    const state = liveState({
+      session: null,
+      fetchSession,
+      resumeFrom,
+      sendGreeting,
+    })
+    useLiveInterview.mockReturnValue(state)
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Loading interview workspace…')).toBeInTheDocument()
+    expect(screen.queryByText(/No active session/i)).not.toBeInTheDocument()
+    expect(fetchSession).toHaveBeenCalledWith('sess-9')
+
+    // Once hydration resolves and the hook populates session, the live workspace renders cleanly.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+    resolveFetch(activeState('active'))
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(screen.queryByText(/No active session/i)).not.toBeInTheDocument()
+    expect(resumeFrom).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'sess-9', status: 'active' }))
+    expect(sendGreeting).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays on the session route with a recovery card on transient 500 error and recovers on Retry connection', async () => {
+    const user = userEvent.setup()
+    const fetchSession = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 500, data: { detail: 'Internal Server Error' } } })
+      .mockResolvedValueOnce(activeState('active'))
+    const resumeFrom = vi.fn().mockResolvedValue(undefined)
+    const sendGreeting = vi.fn()
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: "Couldn't reconnect to your interview" })
+    ).toBeInTheDocument()
+    expect(screen.queryByText('LOBBY_MARKER')).not.toBeInTheDocument()
+    expect(screen.queryByText(/\b500\b/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to lobby' })).toBeInTheDocument()
+
+    // Prepare hydrated session state for retry success.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        fetchSession,
+        resumeFrom,
+        sendGreeting,
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Retry connection' }))
+    rerender(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(fetchSession).toHaveBeenCalledTimes(2)
+    expect(resumeFrom).toHaveBeenCalledTimes(1)
+  })
+
+  it('redirects ready and evaluating sessions directly to the results debrief route', async () => {
+    for (const terminalStatus of ['ready', 'evaluating']) {
+      useLiveInterview.mockReturnValue(
+        liveState({
+          session: null,
+          fetchSession: vi.fn().mockResolvedValue(activeState(terminalStatus)),
+        })
+      )
+
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+          <Routes>
+            <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+            <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_DEBRIEF</div>} />
+          </Routes>
+        </MemoryRouter>
+      )
+
+      expect(await screen.findByText('RESULTS_DEBRIEF')).toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('renders the unavailable state for 404 and abandoned sessions with Back to lobby and optional active resume', async () => {
+    const user = userEvent.setup()
+
+    // 404 with no other active session -> unavailable card with Back to lobby.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession: vi.fn().mockRejectedValueOnce({ response: { status: 404 } }),
+        refreshActive: vi.fn().mockResolvedValueOnce({ status: 'none' }),
+      })
+    )
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/missing-1']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'Interview session unavailable' })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to lobby' }))
+    expect(await screen.findByText('LOBBY_MARKER')).toBeInTheDocument()
+    unmount()
+
+    // Abandoned session when another active session exists -> offers Resume active interview.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession: vi.fn().mockResolvedValueOnce({
+          ...activeState('abandoned'),
+          session_id: 'old-sess',
+        }),
+        refreshActive: vi.fn().mockResolvedValueOnce({
+          ...activeState('active'),
+          session_id: 'live-sess-2',
+        }),
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/old-sess']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview" element={<div>LOBBY_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'This interview session has ended' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Resume active interview' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to lobby' })).toBeInTheDocument()
+  })
+
+  it('triggers sendGreeting once when resuming a session paused before the opening greeting', async () => {
+    const user = userEvent.setup()
+    const sendGreeting = vi.fn()
+    const resumeSession = vi.fn(async () => {
+      sendGreeting()
+      return true
+    })
+
+    useLiveInterview.mockReturnValue(
+      liveState({
+        paused: true,
+        transcript: [],
+        fetchSession: vi.fn().mockResolvedValue(activeState('paused')),
+        resumeSession,
+        sendGreeting,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Interview paused' })).toBeInTheDocument()
+    expect(sendGreeting).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Resume interview' }))
+    expect(resumeSession).toHaveBeenCalledTimes(1)
+    expect(sendGreeting).toHaveBeenCalledTimes(1)
   })
 })

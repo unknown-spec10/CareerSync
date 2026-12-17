@@ -1180,4 +1180,78 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
       vi.useRealTimers()
     }
   })
+
+  it('fetchSession requests the specific session by ID', async () => {
+    api.get.mockResolvedValueOnce({ data: activeState('active') })
+    const { result } = renderHook(() => useLiveInterview())
+
+    let data
+    await act(async () => {
+      data = await result.current.fetchSession('sess-9')
+    })
+
+    expect(api.get).toHaveBeenCalledWith('/api/live-interview/sess-9')
+    expect(data.session_id).toBe('sess-9')
+  })
+
+  it('resumeSession triggers sendGreeting once when resuming a paused session with an empty transcript', async () => {
+    api.post.mockResolvedValueOnce({
+      data: { session_id: 'sess-9', status: 'active', remaining_sec: 2500 },
+    })
+    streamNamedSse.mockImplementationOnce(async (_name, _params, _body, { onEvent }) => {
+      onEvent('token', { delta: 'Welcome to your interview!' })
+      onEvent('turn_complete', { turn_id: '1' })
+    })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom(activeState('paused'))
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+
+    await act(async () => {
+      const ok = await result.current.resumeSession()
+      expect(ok).toBe(true)
+    })
+
+    await waitFor(() => {
+      expect(result.current.transcript).toHaveLength(1)
+    })
+    expect(streamNamedSse).toHaveBeenCalledTimes(1)
+    expect(streamNamedSse.mock.calls[0][0]).toBe('liveTurn')
+    expect(streamNamedSse.mock.calls[0][2]).toMatchObject({ trigger: 'USER_MESSAGE', text: '' })
+    expect(result.current.transcript[0].text).toBe('Welcome to your interview!')
+  })
+
+  it('resumeSession does not sendGreeting when transcript already has turns or remaining time is zero', async () => {
+    api.post
+      .mockResolvedValueOnce({
+        data: { session_id: 'sess-9', status: 'active', remaining_sec: 2500 },
+      })
+      .mockResolvedValueOnce({
+        data: { session_id: 'sess-9', status: 'active', remaining_sec: 0 },
+      })
+
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('paused'),
+        transcript: [{ role: 'interviewer', text: 'Already greeted.', ts: '00:01' }],
+      })
+    })
+    await act(async () => {
+      await result.current.resumeSession()
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+
+    const { result: expiredHook } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await expiredHook.current.resumeFrom(activeState('paused'))
+    })
+    await act(async () => {
+      await expiredHook.current.resumeSession()
+    })
+    expect(streamNamedSse).not.toHaveBeenCalled()
+    expect(expiredHook.current.wrapUp).toBe(true)
+  })
 })

@@ -1846,3 +1846,60 @@ def test_abandon_accepts_paused_session_and_clears_paused_at(env):
     abandoned_row = db.get(LiveSession, sid)
     assert abandoned_row is not None and abandoned_row.paused_at is None
     assert client.post(f"/api/live-interview/{sid}/resume").status_code == 409
+
+
+def test_get_session_by_id_hydrates_owned_session_and_enforces_ownership(env):
+    client = env["client"]
+    db = env["db"]
+    applicant = env["applicant"]
+    holder = env["holder"]
+
+    sid = _started_session(env, "rate-limiter", "python")
+    credits_after_create = _credits(db, applicant.id)
+
+    # Full hydration payload by ID, with zero additional credit charges.
+    res = client.get(f"/api/live-interview/{sid}")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["session_id"] == sid
+    assert body["status"] == "active"
+    assert body["problem"]["id"] == "rate-limiter"
+    assert body["language"] == "python"
+    assert isinstance(body["transcript"], list)
+    assert isinstance(body["copilot_log"], list)
+    assert "remaining_sec" in body and "duration_sec" in body
+    assert _credits(db, applicant.id) == credits_after_create
+
+    # Static GET routes must not be shadowed by /{session_id}.
+    active_res = client.get("/api/live-interview/active")
+    assert active_res.status_code == 200
+    assert active_res.json()["session_id"] == sid
+    assert client.get("/api/live-interview/history").status_code == 200
+    assert client.get("/api/live-interview/problems").status_code == 200
+
+    # Paused and terminal statuses are returned faithfully by ID.
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+    paused_res = client.get(f"/api/live-interview/{sid}")
+    assert paused_res.status_code == 200
+    assert paused_res.json()["status"] == "paused"
+
+    assert client.post(f"/api/live-interview/{sid}/end", json={"final_code": ""}).status_code == 200
+    eval_res = client.get(f"/api/live-interview/{sid}")
+    assert eval_res.status_code == 200
+    assert eval_res.json()["status"] == "evaluating"
+
+    # Missing session ID returns 404.
+    assert client.get("/api/live-interview/does-not-exist-999").status_code == 404
+
+    # Another student cannot read this applicant's session (403).
+    holder["user"] = db.get(User, OTHER_ID)
+    assert client.get(f"/api/live-interview/{sid}").status_code == 403
+
+
+def test_get_session_by_id_returns_abandoned_status(env):
+    client = env["client"]
+    sid = _started_session(env, "lru-cache", "python")
+    assert client.post(f"/api/live-interview/{sid}/abandon").status_code == 200
+    abandoned_res = client.get(f"/api/live-interview/{sid}")
+    assert abandoned_res.status_code == 200
+    assert abandoned_res.json()["status"] == "abandoned"
