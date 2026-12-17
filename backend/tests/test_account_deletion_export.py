@@ -1,0 +1,701 @@
+"""Tests for self-service account deletion, ZIP data export, and shared storage cleanup.
+
+Covers:
+- Unauthenticated access rejected with 401 on GET /api/auth/export and DELETE /api/auth/account
+- GET /api/auth/me exposes ``has_password`` for password vs OAuth accounts
+- GET /api/auth/export returns a valid ZIP archive with all user-owned JSON tables,
+  uploaded resume files, and avatar file, omits sensitive secrets, and rate-limits per user
+- DELETE /api/auth/account for password accounts (wrong password 400; right password 200,
+  full DB cascade including ApplicantEmbedding & UserFeedback, storage cleanup, JWT invalidation)
+- DELETE /api/auth/account for OAuth accounts (email + DELETE phrase validation, full deletion)
+- DELETE /api/auth/account refuses admin accounts (400) and employers with active jobs (409)
+- DELETE /api/admin/users/{user_id}?force=true reuses the shared storage cleanup helper
+  for both LocalFileStorage and GCSFileStorage and survives storage deletion errors gracefully
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import zipfile
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from app.auth import (  # noqa: E402
+    OAUTH_PASSWORD_SENTINEL,
+    create_access_token,
+    get_password_hash,
+)
+from app.core.storage import LocalFileStorage  # noqa: E402
+from app.core.time import utcnow  # noqa: E402
+from app.db import (  # noqa: E402
+    Applicant,
+    ApplicantEmbedding,
+    AuditLog,
+    Base,
+    CreditAccount,
+    CreditTransaction,
+    CreditUsageStats,
+    Employer,
+    HumanReview,
+    InterviewAnswer,
+    InterviewQuestion,
+    InterviewSession,
+    Job,
+    JobApplication,
+    JobRecommendation,
+    LearningPath,
+    LiveDebrief,
+    LiveProblem,
+    LiveSession,
+    LiveSessionEvent,
+    LiveTurn,
+    LLMParsedRecord,
+    Upload,
+    User,
+    UserFeedback,
+)
+from app.main import app, get_db  # noqa: E402
+from app.routers.deps import rate_limiting_storage  # noqa: E402
+
+engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    Base.metadata.create_all(bind=engine)
+    rate_limiting_storage.clear()
+
+    storage = LocalFileStorage(base_path=str(tmp_path))
+    monkeypatch.setattr("app.account_lifecycle.get_storage_client", lambda: storage)
+    monkeypatch.setattr("app.core.storage.get_storage_client", lambda: storage)
+    monkeypatch.setattr("app.config.settings.STORAGE_BACKEND", "local")
+    monkeypatch.setattr("app.config.settings.FILE_STORAGE_PATH", str(tmp_path))
+
+    db = TestingSessionLocal()
+
+    def override_db():
+        req_db = TestingSessionLocal()
+        try:
+            yield req_db
+        finally:
+            req_db.close()
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    try:
+        yield {"db": db, "client": client, "storage": storage, "tmp_path": tmp_path}
+    finally:
+        app.dependency_overrides.clear()
+        rate_limiting_storage.clear()
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+
+
+def _auth_headers(user: User) -> dict[str, str]:
+    token = create_access_token({"sub": str(user.id), "role": user.role})
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_full_student(
+    db,
+    storage: LocalFileStorage,
+    *,
+    email: str = "student@example.com",
+    password: str | None = "StrongPass123!",
+    login_method: str = "password",
+) -> dict:
+    pw_hash = get_password_hash(password) if password is not None else OAUTH_PASSWORD_SENTINEL
+    user = User(
+        email=email,
+        password_hash=pw_hash,
+        role="student",
+        name="Jane Doe",
+        phone="555-0100",
+        is_active=True,
+        is_verified=True,
+        login_method=login_method,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    # Store avatar in LocalFileStorage
+    avatar_key = f"avatars/{user.id}/avatar.png"
+    avatar_bytes = b"\x89PNG\r\n\x1a\nfake-png-content"
+    storage.upload_fileobj(io.BytesIO(avatar_bytes), avatar_key, is_public=True)
+    user.profile_picture_url = avatar_key
+    db.commit()
+
+    # Employer + job for applications & recommendations
+    emp_user = db.scalars(select(User).where(User.email == "emp-owner@example.com")).first()
+    if emp_user is None:
+        emp_user = User(
+            email="emp-owner@example.com",
+            password_hash=get_password_hash("EmployerPass1!"),
+            role="employer",
+            name="Acme Recruiter",
+            is_active=True,
+            is_verified=True,
+        )
+        db.add(emp_user)
+        db.commit()
+        db.refresh(emp_user)
+        employer = Employer(user_id=emp_user.id, company_name="Acme Corp")
+        db.add(employer)
+        db.commit()
+        db.refresh(employer)
+        job = Job(
+            employer_id=employer.id,
+            title="Software Engineer",
+            description="Build things",
+            status="approved",
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+    else:
+        employer = db.scalars(select(Employer).where(Employer.user_id == emp_user.id)).first()
+        job = db.scalars(select(Job).where(Job.employer_id == employer.id)).first()
+
+    applicant = Applicant(
+        user_id=user.id,
+        applicant_id=f"app_{user.id:032x}",
+        display_name="Jane Doe",
+        location_city="Bengaluru",
+        location_state="KA",
+    )
+    db.add(applicant)
+    db.commit()
+    db.refresh(applicant)
+
+    # Store resume in LocalFileStorage
+    resume_key = f"resumes/{applicant.applicant_id}/resume.pdf"
+    resume_bytes = b"%PDF-1.4 fake resume pdf bytes"
+    storage.upload_fileobj(io.BytesIO(resume_bytes), resume_key)
+
+    upload = Upload(
+        applicant_id=applicant.id,
+        file_name="Jane_Resume.pdf",
+        file_type="resume",
+        storage_path=resume_key,
+        file_hash=f"hash-{user.id}",
+        label="Primary Resume",
+        is_primary=True,
+    )
+    db.add(upload)
+    db.commit()
+    db.refresh(upload)
+
+    problem = db.scalars(select(LiveProblem).where(LiveProblem.id == "two-sum")).first()
+    if problem is None:
+        problem = LiveProblem(id="two-sum", title="Two Sum", statement="Find pair")
+        db.add(problem)
+        db.commit()
+
+    interview = InterviewSession(
+        applicant_id=applicant.id,
+        interview_type="technical",
+        difficulty="medium",
+        total_questions=1,
+        status="completed",
+        overall_score=0.85,
+    )
+    db.add(interview)
+    db.commit()
+    db.refresh(interview)
+
+    question = InterviewQuestion(
+        session_id=interview.id,
+        order_index=0,
+        question_text="Explain hash maps",
+        skill_tag="Data Structures",
+        difficulty_level="medium",
+    )
+    db.add(question)
+    db.commit()
+    db.refresh(question)
+
+    answer = InterviewAnswer(
+        session_id=interview.id,
+        question_id=question.id,
+        answer_text="O(1) average lookup",
+        score=0.9,
+        feedback="Solid explanation",
+        status="evaluated",
+    )
+
+    live_session = LiveSession(
+        applicant_id=applicant.id,
+        problem_id=problem.id,
+        status="ready",
+        overall_score=0.8,
+    )
+    db.add(live_session)
+    db.commit()
+    db.refresh(live_session)
+
+    db.add_all(
+        [
+            answer,
+            LiveTurn(session_id=live_session.id, role="candidate", text="Use a dictionary"),
+            LiveSessionEvent(
+                session_id=live_session.id, type="phase_change", payload={"phase": "coding"}
+            ),
+            LiveDebrief(session_id=live_session.id, payload={"summary": "Strong"}),
+            JobApplication(
+                applicant_id=applicant.id,
+                job_id=job.id,
+                upload_id=upload.id,
+                cover_letter="Excited to apply",
+                status="applied",
+            ),
+            JobRecommendation(
+                applicant_id=applicant.id,
+                job_id=job.id,
+                score=91.5,
+                explanation="Strong Python match",
+            ),
+            LearningPath(
+                applicant_id=applicant.id,
+                job_id=job.id,
+                title="Backend Mastery",
+                skill_gaps={"docker": "weak"},
+            ),
+            LLMParsedRecord(
+                applicant_id=applicant.id,
+                raw_llm_output={"raw": "ok"},
+                normalized={"summary": "Backend engineer"},
+            ),
+            ApplicantEmbedding(applicant_id=applicant.id, embedding_model="document"),
+            UserFeedback(applicant_id=applicant.id, job_id=job.id, action_type="save"),
+            HumanReview(applicant_id=applicant.id, reviewer_id=user.id, field="name"),
+            AuditLog(
+                action="student_action",
+                target_type="JobApplication",
+                target_id=1,
+                user_id=user.id,
+                details={},
+            ),
+        ]
+    )
+    db.commit()
+
+    credit_account = CreditAccount(
+        applicant_id=applicant.id,
+        current_credits=50,
+        total_earned=60,
+        total_spent=10,
+        next_refill_at=utcnow() + timedelta(days=7),
+    )
+    db.add(credit_account)
+    db.commit()
+    db.refresh(credit_account)
+    db.add_all(
+        [
+            CreditTransaction(
+                account_id=credit_account.id,
+                transaction_type="spend",
+                amount=-10,
+                balance_after=50,
+                activity_type="full_interview",
+                description="Mock interview",
+            ),
+            CreditUsageStats(account_id=credit_account.id, credits_used_today=10),
+        ]
+    )
+    db.commit()
+
+    return {
+        "user": user,
+        "applicant": applicant,
+        "upload": upload,
+        "resume_key": resume_key,
+        "resume_bytes": resume_bytes,
+        "avatar_key": avatar_key,
+        "avatar_bytes": avatar_bytes,
+        "job": job,
+        "emp_user": emp_user,
+    }
+
+
+def test_export_and_delete_require_authentication(env):
+    assert env["client"].get("/api/auth/export").status_code == 401
+    assert env["client"].request("DELETE", "/api/auth/account", json={}).status_code == 401
+
+
+def test_auth_me_exposes_has_password_for_password_and_oauth_users(env):
+    db = env["db"]
+    pw_user = User(
+        email="pw@example.com",
+        password_hash=get_password_hash("Password123!"),
+        role="student",
+        name="PW User",
+        is_active=True,
+        is_verified=True,
+    )
+    oauth_user = User(
+        email="oauth@example.com",
+        password_hash=OAUTH_PASSWORD_SENTINEL,
+        role="student",
+        name="OAuth User",
+        is_active=True,
+        is_verified=True,
+        login_method="google",
+    )
+    db.add_all([pw_user, oauth_user])
+    db.commit()
+
+    r_pw = env["client"].get("/api/auth/me", headers=_auth_headers(pw_user))
+    assert r_pw.status_code == 200
+    assert r_pw.json()["has_password"] is True
+
+    r_oauth = env["client"].get("/api/auth/me", headers=_auth_headers(oauth_user))
+    assert r_oauth.status_code == 200
+    assert r_oauth.json()["has_password"] is False
+
+
+def test_export_returns_complete_zip_archive_with_json_and_files(env):
+    seeded = _seed_full_student(env["db"], env["storage"])
+    user = seeded["user"]
+
+    response = env["client"].get("/api/auth/export", headers=_auth_headers(user))
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "attachment; filename=" in response.headers["content-disposition"]
+    assert "no-store" in response.headers["cache-control"]
+
+    with zipfile.ZipFile(io.BytesIO(response.content), "r") as zf:
+        names = set(zf.namelist())
+        expected_json_files = {
+            "manifest.json",
+            "account.json",
+            "applicant_profile.json",
+            "parsed_resume.json",
+            "uploads.json",
+            "job_applications.json",
+            "job_recommendations.json",
+            "interview_sessions.json",
+            "live_interview_sessions.json",
+            "learning_paths.json",
+            "user_feedback.json",
+            "credits.json",
+        }
+        assert expected_json_files.issubset(names)
+
+        account = json.loads(zf.read("account.json"))
+        assert account["email"] == user.email
+        assert "password_hash" not in account
+        assert "verification_token" not in account
+
+        applicant_profile = json.loads(zf.read("applicant_profile.json"))
+        assert applicant_profile["location_city"] == "Bengaluru"
+
+        parsed_resume = json.loads(zf.read("parsed_resume.json"))
+        assert parsed_resume["normalized"] == {"summary": "Backend engineer"}
+
+        applications = json.loads(zf.read("job_applications.json"))
+        assert len(applications) == 1
+        assert applications[0]["cover_letter"] == "Excited to apply"
+
+        recommendations = json.loads(zf.read("job_recommendations.json"))
+        assert len(recommendations) == 1
+        assert recommendations[0]["score"] == 91.5
+
+        interviews = json.loads(zf.read("interview_sessions.json"))
+        assert len(interviews) == 1
+        assert len(interviews[0]["questions"]) == 1
+        assert len(interviews[0]["answers"]) == 1
+
+        live_interviews = json.loads(zf.read("live_interview_sessions.json"))
+        assert len(live_interviews) == 1
+        assert len(live_interviews[0]["turns"]) == 1
+        assert live_interviews[0]["debrief"]["payload"] == {"summary": "Strong"}
+
+        learning_paths = json.loads(zf.read("learning_paths.json"))
+        assert len(learning_paths) == 1
+        assert learning_paths[0]["title"] == "Backend Mastery"
+
+        feedback = json.loads(zf.read("user_feedback.json"))
+        assert len(feedback) == 1
+        assert feedback[0]["action_type"] == "save"
+
+        credits_payload = json.loads(zf.read("credits.json"))
+        assert credits_payload["account"]["current_credits"] == 50
+        assert len(credits_payload["transactions"]) == 1
+        assert credits_payload["usage_stats"]["credits_used_today"] == 10
+
+        # Binary resume and avatar files are included with exact bytes
+        resume_arc = f"files/resumes/{seeded['upload'].id}_Jane_Resume.pdf"
+        avatar_arc = "files/avatar/avatar.png"
+        assert resume_arc in names
+        assert avatar_arc in names
+        assert zf.read(resume_arc) == seeded["resume_bytes"]
+        assert zf.read(avatar_arc) == seeded["avatar_bytes"]
+
+
+def test_export_is_rate_limited_per_user(env):
+    seeded = _seed_full_student(env["db"], env["storage"])
+    headers = _auth_headers(seeded["user"])
+
+    for _ in range(5):
+        res = env["client"].get("/api/auth/export", headers=headers)
+        assert res.status_code == 200
+
+    throttled = env["client"].get("/api/auth/export", headers=headers)
+    assert throttled.status_code == 429
+
+
+def test_password_account_self_deletion_verifies_password_cleans_db_and_storage_and_invalidates_jwt(
+    env,
+):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage, password="MySecretPassword1!")
+    user = seeded["user"]
+    applicant_id = seeded["applicant"].id
+    headers = _auth_headers(user)
+
+    # Wrong password is refused with 400 and leaves everything intact
+    bad = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "WrongPassword!"},
+    )
+    assert bad.status_code == 400
+    assert db.scalars(select(User).where(User.id == user.id)).first() is not None
+    assert storage.read_bytes(seeded["resume_key"]) == seeded["resume_bytes"]
+    assert storage.read_bytes(seeded["avatar_key"]) == seeded["avatar_bytes"]
+
+    # Correct password permanently deletes account, dependent rows, and storage files
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok.status_code == 200, ok.text
+
+    assert db.scalars(select(User).where(User.id == user.id)).first() is None
+    assert db.scalars(select(Applicant).where(Applicant.id == applicant_id)).first() is None
+    assert (
+        db.scalars(
+            select(ApplicantEmbedding).where(ApplicantEmbedding.applicant_id == applicant_id)
+        ).first()
+        is None
+    )
+    assert (
+        db.scalars(select(UserFeedback).where(UserFeedback.applicant_id == applicant_id)).first()
+        is None
+    )
+    assert db.scalars(select(Upload).where(Upload.applicant_id == applicant_id)).first() is None
+    assert (
+        db.scalars(
+            select(JobApplication).where(JobApplication.applicant_id == applicant_id)
+        ).first()
+        is None
+    )
+
+    # Both resume and avatar objects are gone from storage
+    assert storage.read_bytes(seeded["resume_key"]) is None
+    assert storage.read_bytes(seeded["avatar_key"]) is None
+
+    # Employer's job listing is untouched
+    assert db.scalars(select(Job).where(Job.id == seeded["job"].id)).first() is not None
+
+    # Existing JWT is immediately invalid
+    after = env["client"].get("/api/auth/me", headers=headers)
+    assert after.status_code == 401
+
+
+def test_oauth_account_self_deletion_requires_email_and_confirmation_phrase(env):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(
+        db,
+        storage,
+        email="oauth.student@example.com",
+        password=None,
+        login_method="google",
+    )
+    user = seeded["user"]
+    headers = _auth_headers(user)
+
+    # Wrong email rejected
+    wrong_email = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"confirm_email": "someone@example.com", "confirmation_phrase": "DELETE"},
+    )
+    assert wrong_email.status_code == 400
+
+    # Wrong phrase rejected
+    wrong_phrase = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"confirm_email": "oauth.student@example.com", "confirmation_phrase": "REMOVE"},
+    )
+    assert wrong_phrase.status_code == 400
+    assert db.scalars(select(User).where(User.id == user.id)).first() is not None
+
+    # Matching email (case-insensitive) + DELETE succeeds
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"confirm_email": "OAUTH.STUDENT@EXAMPLE.COM", "confirmation_phrase": "DELETE"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert db.scalars(select(User).where(User.id == user.id)).first() is None
+    assert storage.read_bytes(seeded["resume_key"]) is None
+    assert storage.read_bytes(seeded["avatar_key"]) is None
+    assert env["client"].get("/api/auth/me", headers=headers).status_code == 401
+
+
+def test_admin_self_deletion_is_blocked_with_400(env):
+    db = env["db"]
+    admin = User(
+        email="admin@example.com",
+        password_hash=get_password_hash("AdminPass123!"),
+        role="admin",
+        name="Admin",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+
+    res = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=_auth_headers(admin),
+        json={"password": "AdminPass123!"},
+    )
+    assert res.status_code == 400
+    assert db.scalars(select(User).where(User.id == admin.id)).first() is not None
+
+
+def test_employer_with_jobs_is_blocked_with_409_and_employer_without_jobs_can_delete(env):
+    db = env["db"]
+    seeded = _seed_full_student(db, env["storage"])
+    emp_user = seeded["emp_user"]
+
+    # Employer owns an active job listing with an applicant's application
+    blocked = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=_auth_headers(emp_user),
+        json={"password": "EmployerPass1!"},
+    )
+    assert blocked.status_code == 409
+    assert "job listing" in blocked.json()["detail"].lower()
+    assert db.scalars(select(User).where(User.id == emp_user.id)).first() is not None
+    assert db.scalars(select(Job).where(Job.id == seeded["job"].id)).first() is not None
+
+    # After closing/deleting their job listings, the employer can delete their account
+    emp_only = User(
+        email="empty-employer@example.com",
+        password_hash=get_password_hash("EmployerPass2!"),
+        role="employer",
+        name="Empty Employer",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(emp_only)
+    db.commit()
+    db.refresh(emp_only)
+    db.add(Employer(user_id=emp_only.id, company_name="No Jobs Inc"))
+    db.commit()
+
+    allowed = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=_auth_headers(emp_only),
+        json={"password": "EmployerPass2!"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert db.scalars(select(User).where(User.id == emp_only.id)).first() is None
+
+
+def test_forced_admin_delete_removes_stored_resumes_and_avatars(env):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage)
+    student = seeded["user"]
+
+    admin = User(
+        email="superadmin@example.com",
+        password_hash=get_password_hash("AdminPass123!"),
+        role="admin",
+        name="Super Admin",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+
+    res = env["client"].delete(
+        f"/api/admin/users/{student.id}",
+        params={"force": "true"},
+        headers=_auth_headers(admin),
+    )
+    assert res.status_code == 200, res.text
+    assert db.scalars(select(User).where(User.id == student.id)).first() is None
+    assert storage.read_bytes(seeded["resume_key"]) is None
+    assert storage.read_bytes(seeded["avatar_key"]) is None
+
+
+def test_forced_admin_delete_calls_gcs_delete_file_and_logs_without_failing_on_storage_error(
+    env, monkeypatch
+):
+    db = env["db"]
+    seeded = _seed_full_student(db, env["storage"])
+    student = seeded["user"]
+
+    admin = User(
+        email="gcsadmin@example.com",
+        password_hash=get_password_hash("AdminPass123!"),
+        role="admin",
+        name="GCS Admin",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+
+    mock_gcs = MagicMock()
+    mock_gcs.delete_file.side_effect = RuntimeError("transient GCS error")
+    monkeypatch.setattr("app.account_lifecycle.get_storage_client", lambda: mock_gcs)
+    monkeypatch.setattr("app.config.settings.STORAGE_BACKEND", "gcs")
+
+    res = env["client"].delete(
+        f"/api/admin/users/{student.id}",
+        params={"force": "true"},
+        headers=_auth_headers(admin),
+    )
+    assert res.status_code == 200, res.text
+    assert db.scalars(select(User).where(User.id == student.id)).first() is None
+    deleted_keys = {call.args[0] for call in mock_gcs.delete_file.call_args_list}
+    assert seeded["resume_key"] in deleted_keys
+    assert seeded["avatar_key"] in deleted_keys

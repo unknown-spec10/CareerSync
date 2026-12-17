@@ -14,7 +14,7 @@ vi.mock('../../../shared/utils/logout', () => ({
 }))
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { patch: vi.fn() },
+  default: { patch: vi.fn(), get: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -33,13 +33,13 @@ function LoginRoute() {
   )
 }
 
-function renderSection() {
+function renderSection(props = {}) {
   return render(
     <MemoryRouter initialEntries={['/student/profile']}>
       <Routes>
         <Route
           path="/student/profile"
-          element={<SecuritySection accountActive toast={toast} />}
+          element={<SecuritySection accountActive toast={toast} {...props} />}
         />
         <Route path="/login" element={<LoginRoute />} />
       </Routes>
@@ -193,5 +193,125 @@ describe('SecuritySection — password visibility toggles', () => {
       const hide = screen.getByRole('button', { name: `Hide ${label}` })
       expect(hide).toHaveAttribute('aria-pressed', 'true')
     }
+  })
+})
+
+describe('SecuritySection — data export and permanent account deletion', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('downloads the personal data ZIP archive when clicking Download My Data', async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => 'blob:mock-export')
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+
+    api.get.mockResolvedValueOnce({
+      data: new Blob(['zip-bytes'], { type: 'application/zip' }),
+      headers: { 'content-disposition': 'attachment; filename="careersync-data-export-1.zip"' },
+    })
+
+    try {
+      renderSection()
+      await user.click(screen.getByRole('button', { name: /download my data/i }))
+
+      await waitFor(() =>
+        expect(api.get).toHaveBeenCalledWith('/api/auth/export', {
+          responseType: 'blob',
+          cacheFor: 0,
+        })
+      )
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export')
+      expect(toast.success).toHaveBeenCalledWith('Your data export download has started')
+      expect(toast.error).not.toHaveBeenCalled()
+    } finally {
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+    }
+  })
+
+  it('shows a toast error when data export fails', async () => {
+    const user = userEvent.setup()
+    api.get.mockRejectedValueOnce({
+      response: { status: 429, data: { detail: 'Too many requests' } },
+    })
+
+    renderSection()
+    await user.click(screen.getByRole('button', { name: /download my data/i }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Too many requests'))
+  })
+
+  it('verifies password, deletes account, logs out, and navigates to /login', async () => {
+    const user = userEvent.setup()
+    api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
+
+    renderSection({ hasPassword: true, userEmail: 'student@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/^current password$/i), 'MyPassword123!')
+    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(api.delete).toHaveBeenCalledWith('/api/auth/account', {
+      data: { password: 'MyPassword123!' },
+    })
+    expect(
+      await screen.findByText('Your account has been permanently deleted.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
+  })
+
+  it('renders inline error inside delete dialog on wrong password without calling toast.error', async () => {
+    const user = userEvent.setup()
+    api.delete.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Current password is incorrect' } },
+    })
+
+    renderSection({ hasPassword: true })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/^current password$/i), 'wrong')
+    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Current password is incorrect')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
+  it('prompts OAuth users for email and DELETE phrase before permanent deletion', async () => {
+    const user = userEvent.setup()
+    api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
+
+    renderSection({ hasPassword: false, userEmail: 'oauth@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/confirm your email address/i), 'oauth@example.com')
+    await user.type(within(dialog).getByLabelText(/type delete to confirm/i), 'DELETE')
+    await user.click(within(dialog).getByRole('button', { name: /permanently delete account/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(api.delete).toHaveBeenCalledWith('/api/auth/account', {
+      data: {
+        confirm_email: 'oauth@example.com',
+        confirmation_phrase: 'DELETE',
+      },
+    })
+    expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
   })
 })

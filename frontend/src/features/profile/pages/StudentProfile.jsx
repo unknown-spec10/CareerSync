@@ -76,6 +76,8 @@ export default function StudentProfile() {
   const {
     profile,
     accountActive,
+    userEmail,
+    hasPassword,
     resumeData,
     recommendations,
     hasParsedResume,
@@ -560,7 +562,12 @@ export default function StudentProfile() {
               onRemoveSkill={handleRemoveSkill}
             />
 
-            <SecuritySection accountActive={accountActive} toast={toast} />
+            <SecuritySection
+              accountActive={accountActive}
+              userEmail={userEmail || profile.email}
+              hasPassword={hasPassword}
+              toast={toast}
+            />
           </div>
         </div>
 

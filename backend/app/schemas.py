@@ -44,6 +44,7 @@ class UserResponse(BaseModel):
     role: str
     is_active: bool
     is_verified: bool
+    has_password: bool = True
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -51,6 +52,16 @@ class UserResponse(BaseModel):
 
 class UserRegisterResponse(UserResponse):
     verification_email_sent: bool = True
+
+
+class AccountDeleteRequest(BaseModel):
+    """Explicit re-authentication payload for permanent self-service account deletion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str | None = Field(default=None, max_length=256)
+    confirm_email: str | None = Field(default=None, max_length=255)
+    confirmation_phrase: str | None = Field(default=None, max_length=64)
 
 
 # Job application schemas

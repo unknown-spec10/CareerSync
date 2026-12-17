@@ -11,10 +11,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, desc, func, or_, select, update
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from ..account_lifecycle import (
+    cleanup_user_storage_objects,
+    count_employer_owned_jobs,
+    delete_user_rows_and_commit,
+)
 from ..api_deps import get_db
 from ..auth import require_role
 from ..core.time import utcnow
@@ -514,21 +519,16 @@ def admin_delete_user(
             detail="Refusing to delete an admin account",
         )
 
-    employer = getattr(user, "employer", None)
-    if employer is not None:
-        owned_jobs = (
-            db.scalar(select(func.count()).select_from(Job).where(Job.employer_id == employer.id))
-            or 0
+    owned_jobs = count_employer_owned_jobs(db, user)
+    if owned_jobs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
+                "those listings and every applicant's application to them. Delete or "
+                "reassign the listings first, or deactivate the account instead."
+            ),
         )
-        if owned_jobs:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
-                    "those listings and every applicant's application to them. Delete or "
-                    "reassign the listings first, or deactivate the account instead."
-                ),
-            )
 
     counts = _dependent_row_counts(db, user)
     if any(counts.values()) and not force:
@@ -542,31 +542,21 @@ def admin_delete_user(
             ),
         )
 
-    applicant = getattr(user, "applicant", None)
-    if force and applicant is not None:
-        # These two tables have no ORM cascade from Applicant — only a DB-level
-        # ON DELETE CASCADE. Delete them explicitly so force=true is complete
-        # even where the database does not enforce foreign keys (the test stub).
-        for model in (ApplicantEmbedding, UserFeedback):
-            db.execute(
-                delete(model)
-                .where(model.applicant_id == applicant.id)
-                .execution_options(synchronize_session=False)
-            )
-
     email = user.email
     try:
-        db.delete(user)
-        _write_audit(
+        upload_paths, avatar_key = delete_user_rows_and_commit(
             db,
-            action="admin_user_delete",
-            target_type="User",
-            target_id=user_id,
-            user_id=current_user.id,
-            details={"email": email, "forced": force, "removed": counts},
-            commit=False,
+            user,
+            before_commit=lambda: _write_audit(
+                db,
+                action="admin_user_delete",
+                target_type="User",
+                target_id=user_id,
+                user_id=current_user.id,
+                details={"email": email, "forced": force, "removed": counts},
+                commit=False,
+            ),
         )
-        db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(
@@ -576,6 +566,8 @@ def admin_delete_user(
     except Exception:
         db.rollback()
         raise
+
+    cleanup_user_storage_objects(db, upload_paths, avatar_key)
 
     logger.info(
         f"Admin {current_user.email} deleted user {user_id} ({email})"
