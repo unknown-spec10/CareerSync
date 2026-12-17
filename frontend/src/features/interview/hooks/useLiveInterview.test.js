@@ -1457,4 +1457,81 @@ describe('useLiveInterview frame-batched streaming stores', () => {
       cafSpy.mockRestore()
     }
   })
+
+  it('persists debounced WHITEBOARD_SNAPSHOT events, recovers local drafts, and sends final_whiteboard on end', async () => {
+    vi.useFakeTimers()
+    try {
+      api.post.mockResolvedValue({ data: { ok: true } })
+      const sceneV1 = JSON.stringify({
+        version: 1,
+        elements: [{ id: 'r1', type: 'rectangle', x: 10, y: 10 }],
+      })
+      const sceneV2 = JSON.stringify({
+        version: 1,
+        elements: [
+          { id: 'r1', type: 'rectangle', x: 10, y: 10 },
+          { id: 'r2', type: 'rectangle', x: 200, y: 10 },
+        ],
+      })
+
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          mode: 'discussion',
+          language: 'notes',
+          initial_code: {},
+          code: 'initial notes',
+          whiteboard: {
+            scene_json: sceneV1,
+            summary: 'Components: Gateway',
+            element_count: 1,
+          },
+        })
+      })
+
+      expect(result.current.whiteboardScene).toBe(sceneV1)
+
+      // Mutate whiteboard -> saves local draft and debounces WHITEBOARD_SNAPSHOT.
+      act(() => {
+        result.current.onWhiteboardChange(sceneV2, 'Components: Gateway, Queue', 2)
+      })
+      expect(result.current.whiteboardScene).toBe(sceneV2)
+      const draftRaw = window.localStorage.getItem('careersync:live-draft:sess-9')
+      expect(draftRaw).toContain('Components: Gateway, Queue')
+
+      await act(async () => {
+        vi.advanceTimersByTime(2_100)
+        await Promise.resolve()
+      })
+
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          {
+            type: 'WHITEBOARD_SNAPSHOT',
+            scene_json: sceneV2,
+            summary: 'Components: Gateway, Queue',
+            element_count: 2,
+          },
+        ],
+      })
+
+      // Ending a discussion session posts final_whiteboard alongside final_code.
+      await act(async () => {
+        await result.current.endInterview()
+      })
+      expect(api.post).toHaveBeenLastCalledWith('/api/live-interview/sess-9/end', {
+        final_code: 'initial notes',
+        final_whiteboard: {
+          scene_json: sceneV2,
+          summary: 'Components: Gateway, Queue',
+          element_count: 2,
+        },
+      })
+    } finally {
+      window.localStorage.removeItem('careersync:live-draft:sess-9')
+      vi.useRealTimers()
+    }
+  })
 })
+

@@ -67,7 +67,7 @@ const EXPECTATIONS = {
     {
       icon: PenLine,
       title: 'Notes, not code',
-      body: 'The scratchpad is yours: requirements, components, data flow. It is saved to the interviewer’s notes and graded with you.',
+      body: 'You have both a scratchpad and an architecture whiteboard for requirements, components, and data flow. Both are saved to the interviewer’s notes and reviewed in your debrief.',
     },
     {
       icon: ClipboardCheck,

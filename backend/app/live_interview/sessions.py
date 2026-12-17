@@ -82,6 +82,7 @@ from .schemas import (
     ProblemOut,
     RoleOut,
     SessionCreated,
+    WhiteboardSnapshotEvent,
 )
 from .state import CodeState, CopilotEntry, Notepad, edit_notepad
 
@@ -664,6 +665,7 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         ),
         "language": notepad.code_state.language,
         "final_code": notepad.code_state.current_code,
+        "whiteboard": notepad.whiteboard_state.model_dump(mode="json"),
         "transcript": _session_transcript(db, session),
         "copilot_log": _session_copilot_log(notepad),
     }
@@ -682,6 +684,7 @@ def _session_hydration_payload(db: DBSession, session: LiveSession) -> dict:
         "initial_code": (problem.starter_code or {}) if problem else {},
         "language": notepad.code_state.language,
         "code": notepad.code_state.current_code,
+        "whiteboard": notepad.whiteboard_state.model_dump(mode="json"),
         "mode": session.mode or (problem.mode if problem else "coding") or "coding",
         "role": role_out.model_dump() if role_out else None,
         "phase": str(notepad.phase),
@@ -848,6 +851,10 @@ def post_events(
                     notepad.code_state.language = event.language
             elif isinstance(event, AiAssistUsedEvent):
                 _record_ai_usage(notepad, event)
+            elif isinstance(event, WhiteboardSnapshotEvent):
+                notepad.whiteboard_state.scene_json = event.scene_json
+                notepad.whiteboard_state.summary = event.summary
+                notepad.whiteboard_state.element_count = event.element_count
     return {"ok": True}
 
 
@@ -980,6 +987,10 @@ def end_session(
             session.ended_at = now
             if body.final_code:
                 notepad.code_state.current_code = body.final_code
+            if body.final_whiteboard is not None:
+                notepad.whiteboard_state.scene_json = body.final_whiteboard.scene_json
+                notepad.whiteboard_state.summary = body.final_whiteboard.summary
+                notepad.whiteboard_state.element_count = body.final_whiteboard.element_count
         result = {"session_id": session.id, "status": session.status}
     return result
 

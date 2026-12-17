@@ -5,6 +5,9 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
 vi.mock('../components/EditorPane', () => ({ default: () => <div>EDITOR_PANE</div> }))
+vi.mock('../components/WhiteboardPane', () => ({
+  default: ({ sceneJson }) => <div data-testid="mock-whiteboard">{sceneJson || 'EMPTY_BOARD'}</div>,
+}))
 vi.mock('../components/CopilotPanel', () => ({ default: () => <div>COPILOT_PANEL</div> }))
 
 import useLiveInterview from '../hooks/useLiveInterview'
@@ -164,6 +167,67 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
     expect(screen.getByText(/ML \/ AI Engineer/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Whiteboard' })).toBeInTheDocument()
+  })
+
+  it('switches between Problem Statement, Scratchpad, and Whiteboard in discussion mode without losing state, and hides Whiteboard in coding mode', async () => {
+    const user = userEvent.setup()
+    const savedScene = '{"version":1,"elements":[{"id":"r1","type":"rectangle"}]}'
+
+    // Coding mode never renders the Whiteboard tab.
+    useLiveInterview.mockReturnValue(liveState())
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('EDITOR_PANE')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Whiteboard' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('mock-whiteboard')).not.toBeInTheDocument()
+    unmount()
+
+    // Discussion mode switches across Problem Statement, Scratchpad, and Whiteboard cleanly.
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'discussion',
+        language: 'notes',
+        codeByLang: { notes: 'API -> Queue -> Worker' },
+        whiteboardScene: savedScene,
+        onWhiteboardChange: vi.fn(),
+        session: {
+          session_id: 'sess-9',
+          problem: {
+            id: 'notification-webhook-system',
+            title: 'Notification & Webhook System',
+            statement: 'Design a reliable webhook delivery system.',
+            difficulty: 'medium',
+            mode: 'discussion',
+          },
+          duration_sec: 2700,
+          mode: 'discussion',
+        },
+      })
+    )
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+
+    await user.click(screen.getByRole('tab', { name: 'Whiteboard' }))
+    expect(await screen.findByTestId('mock-whiteboard')).toHaveTextContent(savedScene)
+
+    await user.click(screen.getByRole('tab', { name: 'Problem Statement' }))
+    expect(screen.getByText(/reliable webhook delivery system/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Scratchpad' }))
+    expect(screen.getByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
   })
 
   it('keeps end dialog open with inline error and retry button when endInterview fails', async () => {

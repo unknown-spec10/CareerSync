@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, User, Bot, Volume2, VolumeX, WifiOff, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, Shapes, User, Bot, Volume2, VolumeX, WifiOff, X } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
@@ -16,6 +16,7 @@ import { LANGS } from '../utils/interviewConfig'
 // discussion mode that never shows an editor — so it gets its own chunk,
 // requested only when a coding session actually renders it.
 const EditorPane = lazy(() => import('./EditorPane'))
+const WhiteboardPane = lazy(() => import('./WhiteboardPane'))
 
 const PHASE_LABEL = {
   INTRO: 'Intro',
@@ -338,6 +339,7 @@ export default function Interview({
   onResumeOtherSession,
 }) {
   const [leftTab, setLeftTab] = useState('editor')
+  const [rightPane, setRightPane] = useState('editor')
   const [split, setSplit] = useState(false)
   const [splitPct, setSplitPct] = useState(DEFAULT_SPLIT_PCT)
   const [mainPct, setMainPct] = useState(DEFAULT_MAIN_PCT)
@@ -707,8 +709,12 @@ export default function Interview({
   const discussion = iv.mode === 'discussion'
   const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[iv.phase]
   const roleTitle = iv.session.role?.title || ''
-  const showProblem = leftTab === 'problem' || split
-  const showEditor = leftTab === 'editor' || split
+  const workspaceTabs = discussion ? ['problem', 'editor', 'whiteboard'] : ['problem', 'editor']
+  const effectiveLeftTab = !discussion && leftTab === 'whiteboard' ? 'editor' : leftTab
+  const effectiveRightPane = discussion ? rightPane : 'editor'
+  const showProblem = effectiveLeftTab === 'problem' || split
+  const showEditor = effectiveLeftTab === 'editor' || (split && effectiveRightPane === 'editor')
+  const showWhiteboard = discussion && (effectiveLeftTab === 'whiteboard' || (split && effectiveRightPane === 'whiteboard'))
   const cases = iv.runResult?.cases ?? []
   const voiceStatus = iv.voiceStatus || (iv.listening ? 'recording' : 'idle')
   const voiceBusy = voiceStatus === 'starting' || voiceStatus === 'transcribing'
@@ -735,7 +741,7 @@ export default function Interview({
   const durationMinutes = Math.max(1, Math.round((iv.session.duration_sec || 2700) / 60))
   const languageLabel = LANGS.find((l) => l.value === iv.language)?.label || iv.language
   const savedWorkSummary = discussion
-    ? 'scratchpad notes'
+    ? 'scratchpad notes and whiteboard'
     : `${languageLabel} code`
 
   return (
@@ -919,28 +925,50 @@ export default function Interview({
           style={{ flexBasis: `${mainPct}%` }}
         >
           <Tabs
-            value={split ? null : leftTab}
-            focusableValue={leftTab}
+            value={split ? null : effectiveLeftTab}
+            focusableValue={effectiveLeftTab}
             idPrefix="interview-workspace"
             onChange={(tab) => {
               setLeftTab(tab)
+              if (tab === 'editor' || tab === 'whiteboard') {
+                setRightPane(tab)
+              }
               setSplit(false)
               iv.activity()
             }}
           >
             <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-sm flex items-center justify-between gap-sm">
-              <TabList aria-label="Coding workspace tabs" className="flex items-center h-full gap-xs min-w-0">
-                {['problem', 'editor'].map((tab) => (
+              <TabList
+                aria-label={discussion ? 'System design workspace tabs' : 'Coding workspace tabs'}
+                className="flex items-center h-full gap-xs min-w-0"
+              >
+                {workspaceTabs.map((tab) => (
                   <Tab
                     key={tab}
                     value={tab}
-                    selected={leftTab === tab && !split}
+                    selected={effectiveLeftTab === tab && !split}
                     className={`h-full min-w-0 px-sm border-b-2 flex items-center gap-xs font-body text-body whitespace-nowrap transition-colors ${
-                      leftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                      effectiveLeftTab === tab && !split ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                     }`}
                   >
-                    {tab === 'problem' ? <FileText size={16} className="shrink-0" aria-hidden="true" /> : (discussion ? <PenLine size={16} className="shrink-0" aria-hidden="true" /> : <Code size={16} className="shrink-0" aria-hidden="true" />)}
-                    <span className="truncate">{tab === 'problem' ? 'Problem Statement' : (discussion ? 'Scratchpad' : 'Code Editor')}</span>
+                    {tab === 'problem' ? (
+                      <FileText size={16} className="shrink-0" aria-hidden="true" />
+                    ) : tab === 'whiteboard' ? (
+                      <Shapes size={16} className="shrink-0" aria-hidden="true" />
+                    ) : discussion ? (
+                      <PenLine size={16} className="shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Code size={16} className="shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      {tab === 'problem'
+                        ? 'Problem Statement'
+                        : tab === 'whiteboard'
+                          ? 'Whiteboard'
+                          : discussion
+                            ? 'Scratchpad'
+                            : 'Code Editor'}
+                    </span>
                   </Tab>
                 ))}
               </TabList>
@@ -1043,6 +1071,28 @@ export default function Interview({
                   disabled={isLocked}
                 />
               </TabPanel>
+              {discussion && (
+                <TabPanel
+                  value="whiteboard"
+                  active={showWhiteboard}
+                  className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas"
+                >
+                  <Suspense
+                    fallback={
+                      <div className="flex flex-1 items-center justify-center font-mono text-caption text-ink-muted">
+                        loading whiteboard…
+                      </div>
+                    }
+                  >
+                    <WhiteboardPane
+                      key={iv.session.session_id}
+                      sceneJson={iv.whiteboardScene || ''}
+                      onChange={iv.onWhiteboardChange}
+                      disabled={isPaused || isWrapUp}
+                    />
+                  </Suspense>
+                </TabPanel>
+              )}
             </div>
           </Tabs>
 
@@ -1288,9 +1338,9 @@ export default function Interview({
             <p className="font-body text-body text-ink-muted text-pretty">
               {isWrapUp
                 ? iv.wrapUpReason === 'time_expired'
-                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes' : 'code'} and transcript to generate your debrief and rubric scores.`
-                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes' : 'code'} and transcript to generate your debrief and rubric scores.`
-                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes go with it.' : 'Your current code and transcript will be evaluated.'}`}
+                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : 'code'} and transcript to generate your debrief and rubric scores.`
+                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : 'code'} and transcript to generate your debrief and rubric scores.`
+                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes and whiteboard go with it.' : 'Your current code and transcript will be evaluated.'}`}
             </p>
           </div>
           {endError && <ErrorNotice message={endError} />}
