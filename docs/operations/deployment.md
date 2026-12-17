@@ -134,13 +134,16 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 
 ### Pipeline stages
 
-1. **Pre-release verification (`verify-backend`, `verify-frontend`)** — run with
+1. **Pre-release verification (`verify-backend`, `verify-frontend`)** — run in parallel with
    read-only `contents: read` permissions. `verify-backend` calls
    `.github/workflows/_verify-backend.yml` on Python 3.11 with `backend/requirements-dev.lock`,
    lockfile drift verification, Ruff checks, and the full backend test suite (including
-   `tests/test_docs.py`). Any failure in backend verification or any frontend gate (lint, unit tests,
-   static UI-feedback audit, browser failure-mode audit, Playwright E2E smoke, build) blocks
-   image builds and deployment. CI runs the same checks on every PR and push to `master`.
+   `tests/test_docs.py`). `verify-frontend` calls `.github/workflows/_verify-frontend.yml`,
+   running `frontend-checks` (lint, unit tests, static UI-feedback audit, build) and cached
+   `frontend-browser-checks` (browser failure-mode audit, build, Playwright E2E smoke) in
+   parallel. Any failure in backend or frontend verification blocks image builds and
+   deployment. CI (`.github/workflows/ci.yml`) shares both reusable workflows on every PR and
+   push to `master`.
 2. **Parallel image build (`build-api`, `build-web`)** - `build-api` logs in to Docker Hub,
    builds the `linux/amd64` API image with commit-SHA and `latest` tags, and pushes it to
    `docker.io/<DOCKERHUB_USERNAME>/careersync-api`; `build-web` authenticates to GCP via
