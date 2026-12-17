@@ -651,4 +651,39 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(alert).toHaveTextContent(/insufficient credits/i)
     expect(screen.getByRole('link', { name: /see plans/i })).toHaveAttribute('href', '/dashboard/upgrade')
   })
+
+  it('places Apply, Save Job, and Not Interested inside the sticky left rail while keeping career-prep links in the right column', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    const applyBtn = await screen.findByRole('button', { name: /apply for this position/i })
+    const saveBtn = screen.getByRole('button', { name: /save job/i })
+    const dismissBtn = screen.getByRole('button', { name: /not interested/i })
+    const interviewBtn = screen.getByRole('button', { name: /practice interview for this role/i })
+    const learningPathBtn = await screen.findByRole('button', { name: /build learning path for missing skills/i })
+
+    const leftRail = screen.getByText('Requirements').closest('[class*="lg:col-span-1"]')
+    const rightColumn = screen.getByText('Job Description').closest('[class*="lg:col-span-2"]')
+
+    expect(leftRail).not.toBeNull()
+    expect(rightColumn).not.toBeNull()
+
+    // Core application & triage actions live in the sticky left rail
+    expect(leftRail.contains(applyBtn)).toBe(true)
+    expect(leftRail.contains(saveBtn)).toBe(true)
+    expect(leftRail.contains(dismissBtn)).toBe(true)
+
+    // Secondary career-prep actions remain below the main description in the right column
+    expect(rightColumn.contains(interviewBtn)).toBe(true)
+    expect(rightColumn.contains(learningPathBtn)).toBe(true)
+    expect(leftRail.contains(interviewBtn)).toBe(false)
+    expect(leftRail.contains(learningPathBtn)).toBe(false)
+  })
 })

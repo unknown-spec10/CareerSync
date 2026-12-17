@@ -1011,8 +1011,8 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     await screen.findByText('React Developer')
 
-    // Every card exposes a direct anchor link to /job/:jobId for students too.
-    const cardLink = screen.getByRole('link', { name: /view full job details/i })
+    // Every card exposes a direct anchor link to /job/:jobId via the job title for students too.
+    const cardLink = screen.getByRole('link', { name: 'React Developer' })
     expect(cardLink).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
@@ -1054,7 +1054,7 @@ describe('JobsPage — job listing & application contract', () => {
     renderJobs()
     await screen.findByText('React Developer')
 
-    expect(screen.getByRole('link', { name: /view full job details/i })).toHaveAttribute('href', '/job/11')
+    expect(screen.getByRole('link', { name: 'React Developer' })).toHaveAttribute('href', '/job/11')
 
     await userEvent.click(screen.getByRole('button', { name: /^quick view$/i }))
     const dialog = await screen.findByRole('dialog', { name: 'React Developer' })
@@ -1779,5 +1779,108 @@ describe('JobsPage — job listing & application contract', () => {
       </MemoryRouter>
     )
     expect(main.style.getPropertyValue('--scroll-pad-top')).toBe('0px')
+  })
+
+  it('renders rounded match percentage badges with score color tiers, deduplicates Remote chips, links titles, and limits footer to two buttons', async () => {
+    const remoteDuplicateJob = {
+      id: 21,
+      title: 'FastAPI & Vue Full Stack Engineer',
+      company: 'Netflix',
+      location_city: 'Remote',
+      work_type: 'remote',
+      min_experience_years: 2,
+      min_cgpa: 6.5,
+      description: 'Build studio tooling.',
+      required_skills: [{ name: 'Python' }],
+    }
+    const emptyLocRemoteJob = {
+      id: 22,
+      title: 'FastAPI Web Services Engineer',
+      company: 'Apple',
+      location_city: '',
+      work_type: 'remote',
+      min_experience_years: 2,
+      description: 'Build web services.',
+      required_skills: [{ name: 'Python' }],
+    }
+    const cityRemoteJob = {
+      id: 23,
+      title: 'Platform Engineer',
+      company: 'Stripe',
+      location_city: 'Hyderabad',
+      work_type: 'remote',
+      description: 'Build payments.',
+      required_skills: [{ name: 'Go' }],
+    }
+    const noScoreJob = {
+      id: 24,
+      title: 'Unscored Role',
+      company: 'NoScore Inc',
+      location_city: 'Pune',
+      work_type: 'onsite',
+      description: 'General role.',
+      required_skills: [],
+    }
+
+    const recs = [
+      { job: remoteDuplicateJob, match_score: 0.924, experience_met: true, academic_met: true, matched_skills: ['Python'], partial_skills: [] },
+      { job: emptyLocRemoteJob, match_score: 87.6, experience_met: true, academic_met: false, matched_skills: ['Python'], partial_skills: [] },
+      { job: cityRemoteJob, match_score: 68.2, experience_met: false, academic_met: false, matched_skills: [], partial_skills: [] },
+      { job: noScoreJob, match_score: null, experience_met: false, academic_met: false, matched_skills: [], partial_skills: [] },
+    ]
+
+    const baseGet = api.get.getMockImplementation()
+    api.get.mockImplementation((url) => {
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: recs,
+            more_matches: [],
+            cooldown_active: true,
+            cooldown_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+            bypass_cost: 5,
+          },
+        })
+      }
+      return baseGet(url)
+    })
+
+    renderJobs()
+
+    // 1. Match percentage badges and color tiers (>=90 success, >=75 primary, <75 warning)
+    const highBadge = await screen.findByText('92% Match')
+    expect(highBadge.className).toContain('text-success-ink')
+    const midBadge = screen.getByText('88% Match')
+    expect(midBadge.className).toContain('text-primary-700')
+    const lowBadge = screen.getByText('68% Match')
+    expect(lowBadge.className).toContain('text-warning-ink')
+
+    // Missing score must never fabricate a percentage
+    const unscoredCard = screen.getByRole('link', { name: 'Unscored Role' }).closest('.surface-card')
+    expect(within(unscoredCard).queryByText(/% Match/i)).not.toBeInTheDocument()
+
+    // 2. Deduplicated Remote chip for location_city='Remote' and location_city=''
+    const netflixCard = screen.getByRole('link', { name: 'FastAPI & Vue Full Stack Engineer' }).closest('.surface-card')
+    expect(within(netflixCard).getAllByText(/^remote$/i)).toHaveLength(1)
+    expect(within(netflixCard).getByText(/^remote$/i).closest('div').className).toContain('text-success-ink')
+
+    const appleCard = screen.getByRole('link', { name: 'FastAPI Web Services Engineer' }).closest('.surface-card')
+    expect(within(appleCard).getAllByText(/^remote$/i)).toHaveLength(1)
+
+    // Distinct city + remote work_type keeps both chips
+    const stripeCard = screen.getByRole('link', { name: 'Platform Engineer' }).closest('.surface-card')
+    expect(within(stripeCard).getByText('Hyderabad')).toBeInTheDocument()
+    expect(within(stripeCard).getAllByText(/^remote$/i)).toHaveLength(1)
+
+    // 3. Card title links to /job/:id and footer has only Quick View + Easy Apply (no third link)
+    expect(screen.getByRole('link', { name: 'FastAPI & Vue Full Stack Engineer' })).toHaveAttribute('href', '/job/21')
+    expect(screen.queryByText(/view full job details/i)).not.toBeInTheDocument()
+    expect(within(netflixCard).getByRole('button', { name: /^quick view$/i })).toBeInTheDocument()
+    expect(within(netflixCard).getByRole('button', { name: /easy apply/i })).toBeInTheDocument()
+
+    // 4. Cooldown-locked Refresh Matches (5 credits) uses secondary button styling
+    const refreshBtn = screen.getByRole('button', { name: /refresh matches \(5 credits\)/i })
+    expect(refreshBtn.className).toContain('app-btn-secondary')
+    expect(refreshBtn.className).not.toContain('app-btn-primary')
   })
 })

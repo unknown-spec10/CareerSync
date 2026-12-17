@@ -547,6 +547,73 @@ export default function JobDetailsPage() {
                   </div>
                 )}
               </div>
+
+              {/* Primary Apply & Student Triage Actions — kept above the fold in the sticky rail */}
+              <div className="mt-5 pt-4 border-t border-hairline">
+                {hasApplied ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
+                  >
+                    <CheckCircle className="w-5 h-5 text-success-ink flex-shrink-0" />
+                    Applied for this Position
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleOpenApplyModal}
+                    disabled={applying}
+                    aria-busy={applying}
+                    className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
+                    <span>Apply for this Position</span>
+                  </button>
+                )}
+
+                {isStudent && (
+                  <div className="mt-2.5 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleSave}
+                      disabled={triageBusy}
+                      aria-pressed={isSaved}
+                      className={`app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isSaved
+                          ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                          : ''
+                      }`}
+                    >
+                      <Bookmark
+                        className="h-4 w-4 shrink-0"
+                        fill={isSaved ? 'currentColor' : 'none'}
+                        aria-hidden="true"
+                      />
+                      <span>{isSaved ? 'Saved' : 'Save Job'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDismiss(!isDismissed)}
+                      disabled={triageBusy}
+                      aria-pressed={isDismissed}
+                      className="app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isDismissed ? (
+                        <>
+                          <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Restore Recommendation</span>
+                        </>
+                      ) : (
+                        <>
+                          <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Not Interested</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Requirements */}
@@ -740,119 +807,57 @@ export default function JobDetailsPage() {
               </div>
             )}
 
-            {/* Apply Button */}
-            <div
-            >
-              {hasApplied ? (
-                <button type="button"
-                  disabled
-                  className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
-                >
-                  <CheckCircle className="w-5 h-5 text-success-ink flex-shrink-0" />
-                  Applied for this Position
-                </button>
-              ) : (
-                <button type="button"
-                  onClick={handleOpenApplyModal}
-                  disabled={applying}
-                  aria-busy={applying}
-                  className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
-                  <span>Apply for this Position</span>
-                </button>
-              )}
-              {/* Student triage actions: Save Job + Not Interested */}
-              {isStudent && (
-                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={handleToggleSave}
-                    disabled={triageBusy}
-                    aria-pressed={isSaved}
-                    className={`app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                      isSaved
-                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                        : ''
-                    }`}
-                  >
-                    <Bookmark
-                      className="h-4 w-4 shrink-0"
-                      fill={isSaved ? 'currentColor' : 'none'}
-                      aria-hidden="true"
-                    />
-                    <span>{isSaved ? 'Saved' : 'Save Job'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleDismiss(!isDismissed)}
-                    disabled={triageBusy}
-                    aria-pressed={isDismissed}
-                    className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isDismissed ? (
-                      <>
-                        <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>Restore Recommendation</span>
-                      </>
-                    ) : (
-                      <>
-                        <X className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>Not Interested</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-              {/* Job→interview bridge: the interview engine is job-blind at
-                  create time, so this link is a *suggestion* — the lobby
-                  pre-picks a problem whose skills match this role, and the
-                  student can still choose any problem before joining. */}
-              {isStudent && (
+            {/* Secondary career-prep links — kept below the main description so the sticky rail stays focused */}
+            {isStudent && (
+              <div className="space-y-3">
+                {/* Job→interview bridge: the interview engine is job-blind at
+                    create time, so this link is a *suggestion* — the lobby
+                    pre-picks a problem whose skills match this role, and the
+                    student can still choose any problem before joining. */}
                 <button type="button"
                   onClick={() => navigate(`/dashboard/interview?job=${jobId}`)}
-                  className="app-btn-secondary mt-3 inline-flex h-11 w-full items-center justify-center gap-2"
+                  className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2"
                 >
                   <Mic className="h-5 w-5 shrink-0" aria-hidden="true" />
                   <span>Practice interview for this role</span>
                 </button>
-              )}
-              {isStudent && skillsReady && totalCount > matchedCount && (
-                <div className="mt-3 space-y-2">
-                  <button
-                    type="button"
-                    onClick={handleBuildLearningPath}
-                    disabled={buildingPath}
-                    aria-busy={buildingPath}
-                    className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 border-primary-500/40 bg-primary-50/70 text-primary-700 hover:bg-primary-100/80 dark:bg-primary-500/10 dark:text-primary-300 dark:hover:bg-primary-500/20 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {buildingPath ? (
-                      <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <BookOpen className="h-5 w-5 shrink-0" aria-hidden="true" />
+                {skillsReady && totalCount > matchedCount && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleBuildLearningPath}
+                      disabled={buildingPath}
+                      aria-busy={buildingPath}
+                      className="app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 border-primary-500/40 bg-primary-50/70 text-primary-700 hover:bg-primary-100/80 dark:bg-primary-500/10 dark:text-primary-300 dark:hover:bg-primary-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {buildingPath ? (
+                        <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <BookOpen className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>
+                        {buildingPath
+                          ? 'Building Learning Path...'
+                          : 'Build Learning Path for Missing Skills'}
+                      </span>
+                      {!buildingPath && (
+                        <span className="text-caption font-normal opacity-80">(10 credits)</span>
+                      )}
+                    </button>
+                    {learningPathError && (
+                      <ErrorNotice
+                        message={learningPathError}
+                        action={
+                          learningPathCreditError
+                            ? { to: '/dashboard/upgrade', label: 'See plans' }
+                            : undefined
+                        }
+                      />
                     )}
-                    <span>
-                      {buildingPath
-                        ? 'Building Learning Path...'
-                        : 'Build Learning Path for Missing Skills'}
-                    </span>
-                    {!buildingPath && (
-                      <span className="text-caption font-normal">(10 credits)</span>
-                    )}
-                  </button>
-                  {learningPathError && (
-                    <ErrorNotice
-                      message={learningPathError}
-                      action={
-                        learningPathCreditError
-                          ? { to: '/dashboard/upgrade', label: 'See plans' }
-                          : undefined
-                      }
-                    />
-                  )}
-                </div>
-              )}
-            </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
