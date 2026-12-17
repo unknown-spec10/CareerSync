@@ -42,3 +42,9 @@ repos:
         language: system
         files: ^frontend/.*\.jsx?$
         exclude: ^frontend/dist/
+
+      - id: cloudrun-shellcheck
+        name: Validate Cloud Run shell scripts (bash -n & shellcheck)
+        entry: bash -euo pipefail -c 'for f in "$@"; do bash -n "$f"; done; shellcheck "$@"' --
+        language: system
+        files: ^deploy/cloudrun/.*\.sh$
