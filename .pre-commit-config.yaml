@@ -29,6 +29,13 @@ repos:
         pass_filenames: false
         files: ^(docs/|README\.md$|AGENTS\.md$|backend/app/.*\.py$|backend/scripts/docs_guard\.py$)
 
+      - id: workflow-action-pinning
+        name: Check GitHub Actions SHA pinning
+        entry: python backend/scripts/check_workflow_pinning.py
+        language: python
+        pass_filenames: false
+        files: ^(\.github/workflows/.*\.ya?ml|backend/scripts/check_workflow_pinning\.py)$
+
       - id: frontend-eslint
         name: Lint frontend JavaScript and JSX with ESLint
         entry: node frontend/node_modules/eslint/bin/eslint.js --config frontend/eslint.config.mjs --max-warnings 0

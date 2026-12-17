@@ -102,6 +102,9 @@ jobs:
           bash -n deploy/cloudrun/deploy.sh
           shellcheck deploy/cloudrun/deploy.sh
 
+      - name: Check GitHub Actions SHA pinning
+        run: python backend/scripts/check_workflow_pinning.py
+
       - name: Run backend test suite
         working-directory: backend
         env:
