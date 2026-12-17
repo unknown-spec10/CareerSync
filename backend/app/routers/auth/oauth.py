@@ -10,6 +10,7 @@ import hmac
 import logging
 import secrets
 import time
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -189,7 +190,7 @@ def _login_error_url(code: str, message: str) -> str:
 
 @router.get("/api/auth/google/login")
 def google_login(
-    role: str = Query("student", pattern="^(student|employer)$"),
+    role: Annotated[str, Query(pattern="^(student|employer)$")] = "student",
 ):
     """
     Redirects the user to Google's OAuth2 authorization URL.
@@ -327,9 +328,9 @@ def _resolve_oauth_user(db, *, email, subject, name, role, provider):
 @router.get("/api/auth/google/callback")
 async def google_callback(
     request: Request,
-    code: str = Query(...),
-    state: str | None = Query(None),
-    db: Session = Depends(get_db),
+    code: Annotated[str, Query()],
+    db: Annotated[Session, Depends(get_db)],
+    state: Annotated[str | None, Query()] = None,
 ):
     """
     Callback URI where Google redirects the user.
@@ -460,8 +461,8 @@ async def google_callback(
 @router.post("/api/auth/google/exchange")
 def google_exchange(
     request: Request,
-    code: str = Body(..., embed=True),
-    db: Session = Depends(get_db),
+    code: Annotated[str, Body(embed=True)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Redeem a single-use OAuth exchange code for a session JWT (POST body).
 

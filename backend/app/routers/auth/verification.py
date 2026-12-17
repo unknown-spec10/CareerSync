@@ -6,6 +6,7 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 
 import logging
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from sqlalchemy import select
@@ -30,7 +31,7 @@ router = APIRouter()
 
 
 @router.post("/api/auth/verify-email")
-def verify_email_disabled(token: str = Body(..., embed=True)):
+def verify_email_disabled(token: Annotated[str, Body(embed=True)]):
     """Link-based verification disabled in this deployment."""
     raise HTTPException(
         status_code=410, detail="Link-based verification is disabled; use /api/auth/verify-code"
@@ -38,7 +39,9 @@ def verify_email_disabled(token: str = Body(..., embed=True)):
 
 
 @router.post("/api/auth/verify-code")
-def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depends(get_db)):
+def verify_code(
+    request: Request, payload: VerifyCodeRequest, db: Annotated[Session, Depends(get_db)]
+):
     """Verify user email using a short code sent via email.
 
     Brute-force protection: max 5 failed attempts per email per 15-minute
@@ -107,7 +110,9 @@ def verify_code(request: Request, payload: VerifyCodeRequest, db: Session = Depe
 
 @router.post("/api/auth/resend-verification")
 def resend_verification_email(
-    request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)
+    request: Request,
+    email: Annotated[str, Body(embed=True)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Resend verification email.
 

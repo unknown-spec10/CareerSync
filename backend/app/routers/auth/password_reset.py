@@ -7,6 +7,7 @@ concerns. Aggregated with the sibling routers by :mod:`app.routers.auth`.
 import datetime as dt
 import logging
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -35,10 +36,10 @@ router = APIRouter()
 @router.patch("/api/auth/change-password")
 def change_password(
     request: Request,
-    current_password: str = Body(...),
-    new_password: str = Body(...),
+    current_password: Annotated[str, Body()],
+    new_password: Annotated[str, Body()],
+    db: Annotated[Session, Depends(get_db)],
     current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
 ):
     """Change user password.
 
@@ -86,7 +87,9 @@ def change_password(
 
 @router.post("/api/auth/forgot-password")
 def forgot_password(
-    request: Request, email: str = Body(..., embed=True), db: Session = Depends(get_db)
+    request: Request,
+    email: Annotated[str, Body(embed=True)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Request password reset - sends reset code to email.
 
@@ -167,10 +170,10 @@ def forgot_password(
 @router.post("/api/auth/reset-password")
 def reset_password(
     request: Request,
-    code: str = Body(...),
-    new_password: str = Body(...),
-    email: str = Body(...),
-    db: Session = Depends(get_db),
+    code: Annotated[str, Body()],
+    new_password: Annotated[str, Body()],
+    email: Annotated[str, Body()],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Reset password using reset code.
 
