@@ -5,9 +5,11 @@ without blocking the API response.
 """
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from .config import settings
 from .core.time import utcnow
@@ -148,7 +150,28 @@ def expand_unrecognized_skills(unrecognized: list[str]) -> None:
         BackgroundTaskRunner.log_task_error("expand_unrecognized_skills", e)
 
 
-def cleanup_expired_jobs_async():
+def _run_db_maintenance_task(
+    task_name: str,
+    count_key: str,
+    work: Callable[[Session], int],
+) -> int:
+    """Run a best-effort DB maintenance task with standard logging and session lifecycle."""
+    BackgroundTaskRunner.log_task_start(task_name)
+
+    db = SessionLocal()
+    try:
+        count = work(db)
+        BackgroundTaskRunner.log_task_complete(task_name, {count_key: count})
+        return count
+    except Exception as e:
+        BackgroundTaskRunner.log_task_error(task_name, e)
+        db.rollback()
+        return 0
+    finally:
+        db.close()
+
+
+def cleanup_expired_jobs_async() -> int:
     """
     Mark approved jobs whose expires_at has passed as 'expired'.
 
@@ -161,10 +184,7 @@ def cleanup_expired_jobs_async():
 
     from .db import Job
 
-    BackgroundTaskRunner.log_task_start("cleanup_expired_jobs")
-
-    db = SessionLocal()
-    try:
+    def _expire(db: Session) -> int:
         now = utcnow()
         result = db.execute(
             update(Job)
@@ -176,19 +196,9 @@ def cleanup_expired_jobs_async():
             .values(status="expired")
         )
         db.commit()
-        expired_count = result.rowcount or 0
+        return result.rowcount or 0
 
-        BackgroundTaskRunner.log_task_complete(
-            "cleanup_expired_jobs", {"expired_count": expired_count}
-        )
-        return expired_count
-
-    except Exception as e:
-        BackgroundTaskRunner.log_task_error("cleanup_expired_jobs", e)
-        db.rollback()
-        return 0
-    finally:
-        db.close()
+    return _run_db_maintenance_task("cleanup_expired_jobs", "expired_count", _expire)
 
 
 def normalize_learning_path_bookkeeping() -> int:
@@ -201,22 +211,11 @@ def normalize_learning_path_bookkeeping() -> int:
     """
     from .learning.paths import normalize_legacy_bookkeeping
 
-    BackgroundTaskRunner.log_task_start("normalize_learning_path_bookkeeping")
-
-    db = SessionLocal()
-    try:
-        normalized_count = normalize_legacy_bookkeeping(db)
-        BackgroundTaskRunner.log_task_complete(
-            "normalize_learning_path_bookkeeping", {"normalized_count": normalized_count}
-        )
-        return normalized_count
-
-    except Exception as e:
-        BackgroundTaskRunner.log_task_error("normalize_learning_path_bookkeeping", e)
-        db.rollback()
-        return 0
-    finally:
-        db.close()
+    return _run_db_maintenance_task(
+        "normalize_learning_path_bookkeeping",
+        "normalized_count",
+        normalize_legacy_bookkeeping,
+    )
 
 
 def purge_expired_learning_paths_async() -> int:
@@ -227,19 +226,8 @@ def purge_expired_learning_paths_async() -> int:
     """
     from .learning.paths import purge_expired
 
-    BackgroundTaskRunner.log_task_start("purge_expired_learning_paths")
-
-    db = SessionLocal()
-    try:
-        purged_count = purge_expired(db)
-        BackgroundTaskRunner.log_task_complete(
-            "purge_expired_learning_paths", {"purged_count": purged_count}
-        )
-        return purged_count
-
-    except Exception as e:
-        BackgroundTaskRunner.log_task_error("purge_expired_learning_paths", e)
-        db.rollback()
-        return 0
-    finally:
-        db.close()
+    return _run_db_maintenance_task(
+        "purge_expired_learning_paths",
+        "purged_count",
+        purge_expired,
+    )
