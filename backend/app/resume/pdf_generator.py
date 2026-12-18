@@ -194,235 +194,150 @@ def build_resume_view(
     )
 
 
-def _template_styles(template: str) -> dict[str, Any]:
-    if template == "classic":
-        accent = colors.HexColor("#111827")
-        muted = colors.HexColor("#4B5563")
-        rule = colors.HexColor("#111827")
-        return {
-            "name": ParagraphStyle(
-                "ClassicName",
-                fontName="Times-Bold",
-                fontSize=19,
-                leading=23,
-                alignment=TA_CENTER,
-                textColor=accent,
-                spaceAfter=3,
-            ),
-            "contact": ParagraphStyle(
-                "ClassicContact",
-                fontName="Times-Roman",
-                fontSize=9.5,
-                leading=13,
-                alignment=TA_CENTER,
-                textColor=muted,
-                spaceAfter=8,
-            ),
-            "section": ParagraphStyle(
-                "ClassicSection",
-                fontName="Times-Bold",
-                fontSize=11,
-                leading=14,
-                textColor=accent,
-                spaceBefore=10,
-                spaceAfter=3,
-            ),
-            "item_title": ParagraphStyle(
-                "ClassicItemTitle",
-                fontName="Times-Bold",
-                fontSize=10.5,
-                leading=13.5,
-                textColor=accent,
-                spaceBefore=5,
-                spaceAfter=1,
-            ),
-            "item_meta": ParagraphStyle(
-                "ClassicItemMeta",
-                fontName="Times-Italic",
-                fontSize=9.5,
-                leading=12.5,
-                textColor=muted,
-                spaceAfter=2,
-            ),
-            "body": ParagraphStyle(
-                "ClassicBody",
-                fontName="Times-Roman",
-                fontSize=10,
-                leading=13.5,
-                textColor=accent,
-                spaceAfter=3,
-            ),
-            "bullet": ParagraphStyle(
-                "ClassicBullet",
-                fontName="Times-Roman",
-                fontSize=9.8,
-                leading=13.2,
-                leftIndent=14,
-                firstLineIndent=-8,
-                textColor=accent,
-                spaceAfter=2,
-            ),
-            "rule_color": rule,
-            "rule_thickness": 0.75,
-            "section_order": (
-                "summary",
-                "education",
-                "experience",
-                "projects",
-                "skills",
-                "certifications",
-            ),
-        }
+@dataclass(frozen=True)
+class _TemplateStyleConfig:
+    prefix: str
+    accent_hex: str
+    heading_hex: str
+    muted_hex: str
+    rule_hex: str
+    rule_thickness: float
+    header_alignment: int
+    bold_font: str
+    body_font: str
+    contact_font: str
+    meta_font: str
+    name_size: float
+    name_leading: float
+    name_space_after: float
+    contact_size: float
+    contact_leading: float
+    contact_space_after: float
+    section_size: float
+    section_leading: float
+    section_space_before: float
+    item_title_size: float
+    item_title_leading: float
+    item_meta_size: float
+    item_meta_leading: float
+    body_size: float
+    body_leading: float
+    bullet_size: float
+    bullet_leading: float
+    bullet_space_after: float
+    section_order: tuple[str, ...]
 
-    if template == "technical":
-        accent = colors.HexColor("#0F172A")
-        heading = colors.HexColor("#1E3A8A")
-        muted = colors.HexColor("#475569")
-        return {
-            "name": ParagraphStyle(
-                "TechName",
-                fontName="Helvetica-Bold",
-                fontSize=17,
-                leading=21,
-                alignment=TA_LEFT,
-                textColor=accent,
-                spaceAfter=2,
-            ),
-            "contact": ParagraphStyle(
-                "TechContact",
-                fontName="Courier",
-                fontSize=8.5,
-                leading=12,
-                alignment=TA_LEFT,
-                textColor=muted,
-                spaceAfter=8,
-            ),
-            "section": ParagraphStyle(
-                "TechSection",
-                fontName="Helvetica-Bold",
-                fontSize=10.5,
-                leading=13,
-                textColor=heading,
-                spaceBefore=9,
-                spaceAfter=3,
-            ),
-            "item_title": ParagraphStyle(
-                "TechItemTitle",
-                fontName="Helvetica-Bold",
-                fontSize=10,
-                leading=13,
-                textColor=accent,
-                spaceBefore=5,
-                spaceAfter=1,
-            ),
-            "item_meta": ParagraphStyle(
-                "TechItemMeta",
-                fontName="Helvetica-Oblique",
-                fontSize=9,
-                leading=12,
-                textColor=muted,
-                spaceAfter=2,
-            ),
-            "body": ParagraphStyle(
-                "TechBody",
-                fontName="Helvetica",
-                fontSize=9.5,
-                leading=13,
-                textColor=accent,
-                spaceAfter=3,
-            ),
-            "bullet": ParagraphStyle(
-                "TechBullet",
-                fontName="Helvetica",
-                fontSize=9.3,
-                leading=12.8,
-                leftIndent=14,
-                firstLineIndent=-8,
-                textColor=accent,
-                spaceAfter=2,
-            ),
-            "rule_color": colors.HexColor("#CBD5E1"),
-            "rule_thickness": 0.6,
-            "section_order": (
-                "summary",
-                "skills",
-                "experience",
-                "projects",
-                "education",
-                "certifications",
-            ),
-        }
 
-    # clean_modern
-    accent = colors.HexColor("#111827")
-    heading = colors.HexColor("#0F766E")
-    muted = colors.HexColor("#4B5563")
-    return {
-        "name": ParagraphStyle(
-            "ModernName",
-            fontName="Helvetica-Bold",
-            fontSize=19,
-            leading=23,
-            alignment=TA_LEFT,
-            textColor=accent,
-            spaceAfter=3,
+_TEMPLATE_CONFIGS: dict[str, _TemplateStyleConfig] = {
+    "classic": _TemplateStyleConfig(
+        prefix="Classic",
+        accent_hex="#111827",
+        heading_hex="#111827",
+        muted_hex="#4B5563",
+        rule_hex="#111827",
+        rule_thickness=0.75,
+        header_alignment=TA_CENTER,
+        bold_font="Times-Bold",
+        body_font="Times-Roman",
+        contact_font="Times-Roman",
+        meta_font="Times-Italic",
+        name_size=19,
+        name_leading=23,
+        name_space_after=3,
+        contact_size=9.5,
+        contact_leading=13,
+        contact_space_after=8,
+        section_size=11,
+        section_leading=14,
+        section_space_before=10,
+        item_title_size=10.5,
+        item_title_leading=13.5,
+        item_meta_size=9.5,
+        item_meta_leading=12.5,
+        body_size=10,
+        body_leading=13.5,
+        bullet_size=9.8,
+        bullet_leading=13.2,
+        bullet_space_after=2,
+        section_order=(
+            "summary",
+            "education",
+            "experience",
+            "projects",
+            "skills",
+            "certifications",
         ),
-        "contact": ParagraphStyle(
-            "ModernContact",
-            fontName="Helvetica",
-            fontSize=9.2,
-            leading=13,
-            alignment=TA_LEFT,
-            textColor=muted,
-            spaceAfter=9,
+    ),
+    "technical": _TemplateStyleConfig(
+        prefix="Tech",
+        accent_hex="#0F172A",
+        heading_hex="#1E3A8A",
+        muted_hex="#475569",
+        rule_hex="#CBD5E1",
+        rule_thickness=0.6,
+        header_alignment=TA_LEFT,
+        bold_font="Helvetica-Bold",
+        body_font="Helvetica",
+        contact_font="Courier",
+        meta_font="Helvetica-Oblique",
+        name_size=17,
+        name_leading=21,
+        name_space_after=2,
+        contact_size=8.5,
+        contact_leading=12,
+        contact_space_after=8,
+        section_size=10.5,
+        section_leading=13,
+        section_space_before=9,
+        item_title_size=10,
+        item_title_leading=13,
+        item_meta_size=9,
+        item_meta_leading=12,
+        body_size=9.5,
+        body_leading=13,
+        bullet_size=9.3,
+        bullet_leading=12.8,
+        bullet_space_after=2,
+        section_order=(
+            "summary",
+            "skills",
+            "experience",
+            "projects",
+            "education",
+            "certifications",
         ),
-        "section": ParagraphStyle(
-            "ModernSection",
-            fontName="Helvetica-Bold",
-            fontSize=10.5,
-            leading=14,
-            textColor=heading,
-            spaceBefore=11,
-            spaceAfter=3,
-        ),
-        "item_title": ParagraphStyle(
-            "ModernItemTitle",
-            fontName="Helvetica-Bold",
-            fontSize=10.2,
-            leading=13.5,
-            textColor=accent,
-            spaceBefore=5,
-            spaceAfter=1,
-        ),
-        "item_meta": ParagraphStyle(
-            "ModernItemMeta",
-            fontName="Helvetica",
-            fontSize=9.2,
-            leading=12.5,
-            textColor=muted,
-            spaceAfter=2,
-        ),
-        "body": ParagraphStyle(
-            "ModernBody",
-            fontName="Helvetica",
-            fontSize=9.8,
-            leading=13.8,
-            textColor=accent,
-            spaceAfter=3,
-        ),
-        "bullet": ParagraphStyle(
-            "ModernBullet",
-            fontName="Helvetica",
-            fontSize=9.6,
-            leading=13.4,
-            leftIndent=14,
-            firstLineIndent=-8,
-            textColor=accent,
-            spaceAfter=2.5,
-        ),
-        "rule_color": colors.HexColor("#99F6E4"),
-        "rule_thickness": 1.0,
-        "section_order": (
+    ),
+    "clean_modern": _TemplateStyleConfig(
+        prefix="Modern",
+        accent_hex="#111827",
+        heading_hex="#0F766E",
+        muted_hex="#4B5563",
+        rule_hex="#99F6E4",
+        rule_thickness=1.0,
+        header_alignment=TA_LEFT,
+        bold_font="Helvetica-Bold",
+        body_font="Helvetica",
+        contact_font="Helvetica",
+        meta_font="Helvetica",
+        name_size=19,
+        name_leading=23,
+        name_space_after=3,
+        contact_size=9.2,
+        contact_leading=13,
+        contact_space_after=9,
+        section_size=10.5,
+        section_leading=14,
+        section_space_before=11,
+        item_title_size=10.2,
+        item_title_leading=13.5,
+        item_meta_size=9.2,
+        item_meta_leading=12.5,
+        body_size=9.8,
+        body_leading=13.8,
+        bullet_size=9.6,
+        bullet_leading=13.4,
+        bullet_space_after=2.5,
+        section_order=(
             "summary",
             "experience",
             "projects",
@@ -430,6 +345,81 @@ def _template_styles(template: str) -> dict[str, Any]:
             "education",
             "certifications",
         ),
+    ),
+}
+
+
+def _template_styles(template: str) -> dict[str, Any]:
+    cfg = _TEMPLATE_CONFIGS.get(template, _TEMPLATE_CONFIGS["clean_modern"])
+    accent = colors.HexColor(cfg.accent_hex)
+    heading = colors.HexColor(cfg.heading_hex)
+    muted = colors.HexColor(cfg.muted_hex)
+    return {
+        "name": ParagraphStyle(
+            f"{cfg.prefix}Name",
+            fontName=cfg.bold_font,
+            fontSize=cfg.name_size,
+            leading=cfg.name_leading,
+            alignment=cfg.header_alignment,
+            textColor=accent,
+            spaceAfter=cfg.name_space_after,
+        ),
+        "contact": ParagraphStyle(
+            f"{cfg.prefix}Contact",
+            fontName=cfg.contact_font,
+            fontSize=cfg.contact_size,
+            leading=cfg.contact_leading,
+            alignment=cfg.header_alignment,
+            textColor=muted,
+            spaceAfter=cfg.contact_space_after,
+        ),
+        "section": ParagraphStyle(
+            f"{cfg.prefix}Section",
+            fontName=cfg.bold_font,
+            fontSize=cfg.section_size,
+            leading=cfg.section_leading,
+            textColor=heading,
+            spaceBefore=cfg.section_space_before,
+            spaceAfter=3,
+        ),
+        "item_title": ParagraphStyle(
+            f"{cfg.prefix}ItemTitle",
+            fontName=cfg.bold_font,
+            fontSize=cfg.item_title_size,
+            leading=cfg.item_title_leading,
+            textColor=accent,
+            spaceBefore=5,
+            spaceAfter=1,
+        ),
+        "item_meta": ParagraphStyle(
+            f"{cfg.prefix}ItemMeta",
+            fontName=cfg.meta_font,
+            fontSize=cfg.item_meta_size,
+            leading=cfg.item_meta_leading,
+            textColor=muted,
+            spaceAfter=2,
+        ),
+        "body": ParagraphStyle(
+            f"{cfg.prefix}Body",
+            fontName=cfg.body_font,
+            fontSize=cfg.body_size,
+            leading=cfg.body_leading,
+            textColor=accent,
+            spaceAfter=3,
+        ),
+        "bullet": ParagraphStyle(
+            f"{cfg.prefix}Bullet",
+            fontName=cfg.body_font,
+            fontSize=cfg.bullet_size,
+            leading=cfg.bullet_leading,
+            leftIndent=14,
+            firstLineIndent=-8,
+            textColor=accent,
+            spaceAfter=cfg.bullet_space_after,
+        ),
+        "rule_color": colors.HexColor(cfg.rule_hex),
+        "rule_thickness": cfg.rule_thickness,
+        "section_order": cfg.section_order,
     }
 
 
