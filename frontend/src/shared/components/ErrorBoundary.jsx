@@ -327,16 +327,3 @@ class ErrorBoundary extends React.Component {
 }
 
 export default ErrorBoundary
-
-/**
- * Higher-order component to wrap any component with error boundary
- */
-export function withErrorBoundary(Component, errorBoundaryProps = {}) {
-  return function WithErrorBoundaryComponent(props) {
-    return (
-      <ErrorBoundary {...errorBoundaryProps}>
-        <Component {...props} />
-      </ErrorBoundary>
-    )
-  }
-}
