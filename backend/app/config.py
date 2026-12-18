@@ -268,6 +268,8 @@ class Settings(BaseSettings):
     # Email verification codes (blank = code defaults: 6 digits / 30 minutes).
     VERIFICATION_CODE_LENGTH: int = 6
     VERIFICATION_CODE_TTL_MINUTES: int = 30
+    # Primary email-change verification codes expire after 15 minutes.
+    EMAIL_CHANGE_CODE_TTL_MINUTES: int = 15
     # Password-reset codes are higher-risk (6 digits, account takeover): shorter
     # validity than email-verification codes.
     PASSWORD_RESET_CODE_TTL_MINUTES: int = 10
@@ -434,6 +436,7 @@ CREDIT_CONFIG = {
     "LIVE_INTERVIEW_COST": 10,  # 1 live (Cadence-engine) session = 10 credits, flat
     "LEARNING_PATH_GENERATION_COST": 10,  # 1 learning path generation = 10 credits
     "RECOMMENDATION_REFRESH_COST": 5,  # Refreshing recommendations within cooldown = 5 credits
+    "COVER_LETTER_GENERATION_COST": 2,  # 1 AI cover letter draft = 2 credits
     "RECOMMENDATION_REFRESH_COOLDOWN_HOURS": 24,  # Cooldown between free refreshes
     # Credit limits
     "DEFAULT_WEEKLY_CREDITS": 60,  # 60 credits per week

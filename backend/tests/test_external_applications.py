@@ -320,3 +320,168 @@ def test_self_service_stage_transitions_and_guards(env):
         client.patch(f"/api/student/applications/{app_id}/status", json="withdrawn").status_code
         == 409
     )
+
+
+def test_external_application_text_validation_on_post_and_patch(env):
+    client = env["client"]
+
+    # POST collapses internal and surrounding whitespace on title and company.
+    create_res = client.post(
+        "/api/student/applications/external",
+        json={
+            "external_title": "  Staff   Backend\tEngineer  ",
+            "external_company": "  Acme\n  Labs  ",
+            "external_url": "  https://acme.example.com/jobs/1  ",
+            "salary_range": "  $150k - $175k  ",
+            "student_notes": "  Follow up next week  ",
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    app_id = created["application_id"]
+    assert created["job_title"] == "Staff Backend Engineer"
+    assert created["company"] == "Acme Labs"
+    assert created["external_url"] == "https://acme.example.com/jobs/1"
+    assert created["salary_range"] == "$150k - $175k"
+    assert created["student_notes"] == "Follow up next week"
+
+    # POST rejects whitespace-only title or company with 422 and expected message.
+    for field, expected_msg in (
+        ("external_title", "Job title must not be blank"),
+        ("external_company", "Company name must not be blank"),
+    ):
+        payload = {"external_title": "Engineer", "external_company": "Acme"}
+        payload[field] = "   \t\n  "
+        res = client.post("/api/student/applications/external", json=payload)
+        assert res.status_code == 422, res.text
+        assert expected_msg in res.text
+
+    # POST rejects explicit null for required title or company with 422.
+    for field in ("external_title", "external_company"):
+        payload: dict[str, object] = {"external_title": "Engineer", "external_company": "Acme"}
+        payload[field] = None
+        res = client.post("/api/student/applications/external", json=payload)
+        assert res.status_code == 422, res.text
+
+    # POST enforces 255-character limit (255 accepted, 256 rejected).
+    max_res = client.post(
+        "/api/student/applications/external",
+        json={"external_title": "T" * 255, "external_company": "C" * 255},
+    )
+    assert max_res.status_code == 201, max_res.text
+    assert max_res.json()["job_title"] == "T" * 255
+    assert max_res.json()["company"] == "C" * 255
+
+    for field in ("external_title", "external_company"):
+        payload = {"external_title": "Engineer", "external_company": "Acme"}
+        payload[field] = "X" * 256
+        res = client.post("/api/student/applications/external", json=payload)
+        assert res.status_code == 422, res.text
+
+    # PATCH collapses internal and surrounding whitespace on title and company.
+    patch_ws = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={
+            "external_title": "  Principal\t\nEngineer  ",
+            "external_company": "  Beta   Corp  ",
+        },
+    )
+    assert patch_ws.status_code == 200, patch_ws.text
+    assert patch_ws.json()["job_title"] == "Principal Engineer"
+    assert patch_ws.json()["company"] == "Beta Corp"
+
+    # PATCH rejects whitespace-only title or company with 422 and expected message.
+    for field, expected_msg in (
+        ("external_title", "Job title must not be blank"),
+        ("external_company", "Company name must not be blank"),
+    ):
+        res = client.patch(f"/api/student/applications/{app_id}", json={field: "   \t  "})
+        assert res.status_code == 422, res.text
+        assert expected_msg in res.text
+
+    # PATCH rejects explicit null for title or company with HTTP 400 (via route guard).
+    for field, expected_msg in (
+        ("external_title", "Job title must not be blank"),
+        ("external_company", "Company name must not be blank"),
+    ):
+        res = client.patch(f"/api/student/applications/{app_id}", json={field: None})
+        assert res.status_code == 400, res.text
+        assert res.json()["detail"] == expected_msg
+
+    # PATCH enforces 255-character limit (255 accepted, 256 rejected with exact error text).
+    patch_max = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={"external_title": "U" * 255, "external_company": "D" * 255},
+    )
+    assert patch_max.status_code == 200, patch_max.text
+    assert patch_max.json()["job_title"] == "U" * 255
+    assert patch_max.json()["company"] == "D" * 255
+
+    for field, expected_msg in (
+        ("external_title", "Job title must be 255 characters or fewer"),
+        ("external_company", "Company name must be 255 characters or fewer"),
+    ):
+        res = client.patch(f"/api/student/applications/{app_id}", json={field: "Y" * 256})
+        assert res.status_code == 422, res.text
+        assert expected_msg in res.text
+
+    # Partial PATCH omitting external fields keeps existing values intact.
+    partial_res = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={"status": "interviewing"},
+    )
+    assert partial_res.status_code == 200, partial_res.text
+    assert partial_res.json()["status"] == "interviewing"
+    assert partial_res.json()["job_title"] == "U" * 255
+    assert partial_res.json()["company"] == "D" * 255
+    assert partial_res.json()["external_url"] == "https://acme.example.com/jobs/1"
+
+
+def test_external_url_validation_on_patch(env):
+    client = env["client"]
+
+    create_res = client.post(
+        "/api/student/applications/external",
+        json={"external_title": "SWE", "external_company": "Vercel"},
+    )
+    assert create_res.status_code == 201, create_res.text
+    app_id = create_res.json()["application_id"]
+
+    for bad_url in (
+        "javascript:alert(1)",
+        "ftp://example.com/job",
+        "not-a-url",
+        "file:///etc/passwd",
+        "https://example.com/" + "a" * 1000,
+    ):
+        res = client.patch(
+            f"/api/student/applications/{app_id}",
+            json={"external_url": bad_url},
+        )
+        assert res.status_code == 422, f"Expected 422 for {bad_url}, got {res.status_code}"
+
+    ok_res = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={"external_url": "  https://vercel.com/careers/1  "},
+    )
+    assert ok_res.status_code == 200, ok_res.text
+    assert ok_res.json()["external_url"] == "https://vercel.com/careers/1"
+
+    clear_null = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={"external_url": None},
+    )
+    assert clear_null.status_code == 200, clear_null.text
+    assert clear_null.json()["external_url"] is None
+
+
+def test_student_application_update_model_fields_set():
+    from app.schemas import StudentApplicationUpdate
+
+    partial = StudentApplicationUpdate(status="interviewing")
+    assert partial.model_fields_set == {"status"}
+
+    explicit_null = StudentApplicationUpdate(external_title=None, external_company=None)
+    assert explicit_null.model_fields_set == {"external_title", "external_company"}
+    assert explicit_null.external_title is None
+    assert explicit_null.external_company is None

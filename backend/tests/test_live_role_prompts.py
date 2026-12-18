@@ -131,6 +131,7 @@ def test_discussion_notepad_summary_shows_scratchpad_not_code():
     [
         ("coding", "problem_solving", "architecture_depth"),
         ("discussion", "architecture_depth", "problem_solving"),
+        ("behavioral", "story_structure_star", "problem_solving"),
     ],
 )
 def test_debrief_schema_names_the_mode_rubric(mode, required, forbidden):
@@ -189,3 +190,57 @@ def test_discussion_prompts_inject_bounded_whiteboard_summary():
     # Coding mode ignores whiteboard summary.
     coding_summary = notepad_summary(notepad, 1200, mode="coding")
     assert "CANDIDATE WHITEBOARD DIAGRAM" not in coding_summary
+
+
+def test_behavioral_directives_and_interviewer_messages_use_star_framing():
+    opening = directive_text("OPENING", "behavioral")
+    assert "behavioral STAR" in opening
+    probing = directive_text("PROBE_COMPLEXITY", "behavioral", ROLE)
+    assert "measurable Result" in probing
+    assert "this role's context" in probing
+
+    messages = interviewer_messages(
+        "ASK_APPROACH",
+        _problem("behavioral"),
+        [],
+        "PHASE: CORE_TASK",
+        "I aligned the engineering and product leads.",
+        role_context=ROLE,
+        mode="behavioral",
+    )
+    assert "behavioral (STAR)" in messages[0]["content"]
+    assert "AI coding assistant" not in messages[0]["content"]
+
+
+def test_behavioral_notepad_and_debrief_use_story_notes_and_star_rubric():
+    notepad = Notepad.model_validate(
+        {
+            "code_state": {
+                "language": "notes",
+                "current_code": "Situation: Q3 roadmap clash\nAction: ran trade-off workshop",
+            },
+            "whiteboard_state": {
+                "scene_json": '{"version":1,"elements":[]}',
+                "summary": "Should not appear in behavioral mode",
+                "element_count": 2,
+            },
+        }
+    )
+    summary = notepad_summary(notepad, 900, mode="behavioral")
+    assert "CANDIDATE STORY NOTES:" in summary
+    assert "Q3 roadmap clash" in summary
+    assert "CANDIDATE WHITEBOARD DIAGRAM" not in summary
+    assert "AI assistant usage" not in summary
+    assert "Last test run" not in summary
+
+    debrief_prompt = debrief_messages(
+        _problem("behavioral"), [], notepad, execution_enabled=False, mode="behavioral"
+    )[-1]["content"]
+    assert "spoken behavioral (STAR)" in debrief_prompt
+    assert "CANDIDATE STORY NOTES (final):" in debrief_prompt
+    assert "Q3 roadmap clash" in debrief_prompt
+    for key in ("story_structure_star", "ownership_impact", "reflection_growth", "communication"):
+        assert f'"{key}"' in debrief_prompt
+    assert "TEST RUNS" not in debrief_prompt
+    assert "AI ASSISTANT LOG" not in debrief_prompt
+    assert "CANDIDATE WHITEBOARD DIAGRAM" not in debrief_prompt

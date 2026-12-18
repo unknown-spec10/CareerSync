@@ -170,6 +170,49 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.getByRole('tab', { name: 'Whiteboard' })).toBeInTheDocument()
   })
 
+  it('behavioral mode uses the STAR scratchpad and never mounts editor, whiteboard, copilot, or Run', async () => {
+    useLiveInterview.mockReturnValue(liveState({
+      mode: 'behavioral',
+      language: 'notes',
+      phase: 'CORE_TASK',
+      codeByLang: { notes: 'Situation: Q3 roadmap clash' },
+      executionEnabled: true,
+      session: {
+        session_id: 'sess-10',
+        problem: {
+          id: 'cross-functional-roadmap-conflict',
+          title: 'Resolve a Cross-Functional Roadmap Conflict',
+          statement: 'Tell me about a time you aligned competing roadmaps.',
+          difficulty: 'medium',
+          mode: 'behavioral',
+        },
+        duration_sec: 1800,
+        mode: 'behavioral',
+        role: { source: 'manual', title: 'Product Manager', company: null, skills: [] },
+      },
+    }))
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-10']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const notes = await screen.findByLabelText('Story notes')
+    expect(notes).toHaveValue('Situation: Q3 roadmap clash')
+    expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Situation'))
+    expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Action'))
+    expect(screen.queryByText('EDITOR_PANE')).not.toBeInTheDocument()
+    expect(screen.queryByText('COPILOT_PANEL')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Whiteboard' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('mock-whiteboard')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Run Code/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/Behavioral \(STAR\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Phase: STAR story/)).toBeInTheDocument()
+  })
+
   it('switches between Problem Statement, Scratchpad, and Whiteboard in discussion mode without losing state, and hides Whiteboard in coding mode', async () => {
     const user = userEvent.setup()
     const savedScene = '{"version":1,"elements":[{"id":"r1","type":"rectangle"}]}'
@@ -522,8 +565,10 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(await screen.findByRole('tab', { name: /AI Assistant/i }))
     expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
 
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('Could not pause the interview. Please try again.')
+    const alert = screen
+      .getAllByRole('alert')
+      .find((el) => el.textContent.includes('Could not pause the interview. Please try again.'))
+    expect(alert).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Dismiss session error' }))
     expect(setPauseError).toHaveBeenCalledWith('')

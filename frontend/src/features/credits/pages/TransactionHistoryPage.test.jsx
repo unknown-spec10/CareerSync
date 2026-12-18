@@ -3,6 +3,7 @@ import { render, screen, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import TransactionHistoryPage from './TransactionHistoryPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -354,5 +355,13 @@ describe('TransactionHistoryPage', () => {
     await user.click(screen.getByRole('button', { name: /^clear filter$/i }))
 
     expect(await screen.findByText('Full Interview')).toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels from h1 title to h2 Summary section', async () => {
+    api.get.mockResolvedValue({ data: transactions })
+    const { container } = renderPage()
+
+    await screen.findByRole('heading', { level: 2, name: 'Summary' })
+    expectSequentialHeadings(container)
   })
 })

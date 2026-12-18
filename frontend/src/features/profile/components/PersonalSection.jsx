@@ -1,4 +1,5 @@
 import { User } from 'lucide-react'
+import Heading from '../../../shared/components/Heading'
 
 const fieldClass = 'app-input'
 
@@ -14,7 +15,7 @@ export default function PersonalSection({ profile, editing, onChange }) {
         <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
           <User className="w-5 h-5 text-primary-600 dark:text-primary-400" />
         </div>
-        <h3 className="app-section-title">Personal Information</h3>
+        <Heading level={2} variant="section">Personal Information</Heading>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -30,7 +31,15 @@ export default function PersonalSection({ profile, editing, onChange }) {
           />
         </div>
         <div>
-          <label htmlFor="personal-email" className="app-label block mb-2">Email Address</label>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label htmlFor="personal-email" className="app-label">Email Address</label>
+            <a
+              href="#change-email"
+              className="text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+            >
+              Manage in Security
+            </a>
+          </div>
           <input
             id="personal-email"
             type="email"

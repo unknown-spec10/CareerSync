@@ -19,6 +19,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const FREE_WEEKLY_CREDITS = 60
@@ -400,7 +401,7 @@ export default function UpgradePage() {
                 )}
                 <div className="mb-5">
                   <span className="eyebrow">Basic Tier</span>
-                  <h3 className="text-title-lg text-ink mt-1">Free Student</h3>
+                  <Heading level={2} className="text-title-lg text-ink mt-1">Free Student</Heading>
                   <div className="flex items-baseline gap-1.5 mt-3">
                     <span className="text-display-lg text-ink">60</span>
                     <span className="text-caption text-ink-subtle font-semibold">credits / week</span>
@@ -446,7 +447,7 @@ export default function UpgradePage() {
                     <span className="text-overline uppercase text-primary-200">Professional Tier</span>
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                   </div>
-                  <h3 className="text-title-lg mt-1">Practice Pro</h3>
+                  <Heading level={2} className="text-title-lg mt-1">Practice Pro</Heading>
                   <div className="flex items-baseline gap-1.5 mt-3">
                     <span className="text-display-lg">300</span>
                     <span className="text-caption text-white/60 font-semibold">credits / week</span>
@@ -484,9 +485,9 @@ export default function UpgradePage() {
                     <Package className="w-3.5 h-3.5" aria-hidden="true" />
                     One-Time Top-Ups
                   </div>
-                  <h2 id="credit-packs-heading" className="app-section-title">
+                  <Heading level={2} variant="section" id="credit-packs-heading">
                     Credit Packs
-                  </h2>
+                  </Heading>
                   <p className="text-caption text-ink-muted mt-1">
                     Need extra practice for an upcoming interview week? Add credits once with no recurring subscription.
                   </p>

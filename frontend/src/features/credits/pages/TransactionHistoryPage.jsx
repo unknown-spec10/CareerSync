@@ -16,6 +16,7 @@ import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import LiveRegion from '../../../shared/components/LiveRegion'
+import Heading from '../../../shared/components/Heading'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useToast } from '../../../shared/hooks/useToast'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -396,7 +397,7 @@ const TransactionHistoryPage = () => {
       {/* Summary Card */}
       {!loadError && hasAnyLifetimeActivity && (
         <div className="surface-card mt-6 p-6">
-          <h3 className="app-section-title mb-4">Summary</h3>
+          <Heading level={2} variant="section" className="mb-4">Summary</Heading>
           <div className="grid grid-cols-3 gap-4">
             <div>
               <div className="text-caption text-ink-muted">Total Spent</div>

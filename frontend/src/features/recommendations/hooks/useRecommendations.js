@@ -16,14 +16,9 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
   const [rawRecommendations, setRawRecommendations] = useState([])
   const [moreMatches, setMoreMatches] = useState([])
   const [moreTotal, setMoreTotal] = useState(0)
-  const [moreOffset, setMoreOffset] = useState(0)
-  const [showMoreMatches, setShowMoreMatches] = useState(false)
   const [moreLoading, setMoreLoading] = useState(false)
-  const [recommendationMatches, setRecommendationMatches] = useState({})
   const [recommendationDetailsByJobId, setRecommendationDetailsByJobId] = useState({})
   const [savedCount, setSavedCount] = useState(0)
-  const [total, setTotal] = useState(0)
-  const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(false)
   const [fetchError, setFetchError] = useState(null)
   const [needsResume, setNeedsResume] = useState(false)
@@ -202,9 +197,6 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         setRawRecommendations([])
         setMoreMatches([])
         setMoreTotal(0)
-        setMoreOffset(0)
-        setTotal(0)
-        setHasMore(false)
         return
       }
 
@@ -223,29 +215,23 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       setRawRecommendations(top)
       setMoreMatches(more)
       setMoreTotal(data.more_total ?? more.length)
-      setMoreOffset(data.more_offset ?? 0)
-      setTotal(data.total ?? (top.length + more.length))
       setSavedCount(
         typeof data.saved_count === 'number'
           ? data.saved_count
           : [...top, ...more].filter((r) => Boolean(r?.is_saved)).length
       )
-      setHasMore(false)
 
-      const nextMatches = {}
       const nextDetails = {}
       ;[...top, ...more].forEach((rec) => {
         const jobId = rec?.job?.id
         const score = normalizeMatchScore(rec?.match_score ?? rec?.score ?? null)
         if (Number.isFinite(jobId)) {
-          nextMatches[jobId] = score
           nextDetails[jobId] = {
             ...rec,
             normalizedScore: score,
           }
         }
       })
-      setRecommendationMatches(nextMatches)
       setRecommendationDetailsByJobId(nextDetails)
 
       if (recRes.data.cooldown_active) {
@@ -560,7 +546,6 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     }
   }, [resolveApplicantDbId, setJobTriageBusy, handleUndoDismiss])
 
-  const hasMoreMatches = moreTotal > 0
   const canLoadMoreMatches = moreMatches.length < moreTotal
 
   const loadMoreMatches = useCallback(async () => {
@@ -583,7 +568,6 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       const page = Array.isArray(data.more_matches) ? data.more_matches : []
       setMoreMatches((prev) => [...prev, ...page])
       if (data.more_total !== undefined) setMoreTotal(data.more_total)
-      if (data.more_offset !== undefined) setMoreOffset(data.more_offset)
       setRecommendationDetailsByJobId((prev) => {
         const next = { ...prev }
         page.forEach((rec) => {
@@ -607,23 +591,14 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
   return {
     rawRecommendations,
     moreMatches,
-    moreTotal,
-    moreOffset,
-    showMoreMatches,
-    setShowMoreMatches,
-    hasMoreMatches,
     canLoadMoreMatches,
     moreLoading,
     loadMoreMatches,
-    recommendationMatches,
     recommendationDetailsByJobId,
     savedCount,
     triageBusyIds,
     handleToggleSave,
     handleDismiss,
-    handleUndoDismiss,
-    total,
-    hasMore,
     loading,
     fetchError,
     needsResume,

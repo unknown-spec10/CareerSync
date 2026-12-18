@@ -5,6 +5,7 @@ import {
   Award, TrendingUp, AlertTriangle, CheckCircle
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { translateParseFlags } from '../utils/parseFlags'
 
@@ -139,9 +140,9 @@ export default function ResultsPage() {
             className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
           >
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" aria-hidden="true" />
+              <AlertTriangle className="w-6 h-6 text-warning-ink shrink-0 mt-1" aria-hidden="true" />
               <div className="flex-1">
-                <h3 className="font-semibold text-warning-ink mb-2">Resume Parse Notices</h3>
+                <Heading level={2} className="font-semibold text-warning-ink mb-2">Resume Parse Notices</Heading>
                 {parseNotices.length > 0 && (
                   <ul className="space-y-1.5">
                     {parseNotices.map((notice, idx) => (

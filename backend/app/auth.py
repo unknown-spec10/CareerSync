@@ -6,7 +6,7 @@ import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Any
 
 import bcrypt
 import jwt
@@ -108,8 +108,8 @@ async def _resolve_optional_user(
 
 async def get_current_user_optional(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
-    db: Session = Depends(get_db),
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)],
+    db: Annotated[Session, Depends(get_db)],
     allow_purpose: str | None = None,
 ):
     """Optional user: ``None`` for anonymous or unusable Bearer credentials."""
@@ -131,8 +131,8 @@ get_current_user_optional.__signature__ = inspect.Signature(  # type: ignore[att
 
 async def get_current_user_allow_preview(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
-    db: Session = Depends(get_db),
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Optional user for the preview route, which also accepts preview tokens."""
     return await _resolve_optional_user(request, creds, db, "resume_preview")
@@ -325,8 +325,8 @@ def _active_user(db: Session, token: str, allow_purpose: str | None = None) -> "
 
 async def get_current_user(
     request: Request,
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
+    token: Annotated[str, Depends(oauth2_scheme)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Get the current authenticated user.
 
@@ -360,7 +360,7 @@ async def get_current_user(
 def require_role(*allowed_roles: str):
     """Decorator to require specific roles"""
 
-    async def role_checker(current_user=Depends(get_current_user)):
+    async def role_checker(current_user: Annotated[Any, Depends(get_current_user)]):
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

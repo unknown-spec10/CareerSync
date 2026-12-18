@@ -44,6 +44,7 @@ from ...auth import (
     verify_password,
 )
 from ...config import settings
+from ...db import User
 from ...db.helpers import latest_applicant_for_user
 from ...schemas import (
     AccountDeleteRequest,
@@ -305,7 +306,7 @@ def login(
 
 
 @router.get("/api/auth/me", response_model=UserResponse)
-def get_current_user_info(current_user=Depends(get_current_user)):
+def get_current_user_info(current_user: Annotated[User, Depends(get_current_user)]):
     """Get current user information"""
     logger.info(
         f"get_current_user_info called for user: {current_user.email} (id: {current_user.id})"
@@ -326,10 +327,10 @@ def get_current_user_info(current_user=Depends(get_current_user)):
 @router.patch("/api/auth/profile")
 def update_profile(
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     name: Annotated[str | None, Body(embed=True)] = None,
     phone: Annotated[str | None, Body(embed=True)] = None,
     location: Annotated[str | None, Body(embed=True)] = None,
-    current_user=Depends(get_current_user),
 ):
     """Update user profile (name, phone, location).
 
@@ -358,7 +359,7 @@ def update_profile(
 @router.patch("/api/auth/deactivate")
 def deactivate_account(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Deactivate currently authenticated user account."""
 
@@ -377,7 +378,7 @@ def deactivate_account(
 def export_account_data(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Download a ZIP archive of the authenticated user's personal data and files."""
     rate_limit(request, max_requests=5, window=3600, key=f"export:user:{current_user.id}")
@@ -411,7 +412,7 @@ def delete_own_account(
     request: Request,
     payload: Annotated[AccountDeleteRequest, Body()],
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Deactivate the account now and schedule permanent deletion after a grace period.
 
@@ -549,7 +550,7 @@ async def upload_profile_picture(
     request: Request,
     file: Annotated[UploadFile, File()],
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
@@ -639,7 +640,7 @@ async def upload_profile_picture(
 @router.delete("/api/auth/profile/picture")
 def delete_profile_picture(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Delete the profile picture for the current user"""
     from ...core.storage import get_storage_client

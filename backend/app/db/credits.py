@@ -120,6 +120,7 @@ class CreditTransaction(Base):
             "admin_adjustment",
             "learning_path_generation",
             "recommendation_refresh",
+            "cover_letter_generation",
             "refund",
             "bonus_credits",
             name="activity_type",

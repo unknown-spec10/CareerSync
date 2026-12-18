@@ -92,6 +92,7 @@ const WhiteboardPane = memo(function WhiteboardPane({
       </div>
       <div
         className="relative min-h-0 flex-1 overflow-hidden bg-canvas"
+        role="region"
         aria-label="Architecture whiteboard"
       >
         <Excalidraw

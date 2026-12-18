@@ -36,6 +36,10 @@ silently drift.
 | `POST` | `/api/auth/account/deletion/cancel` | `cancel_account_deletion` | - |
 | `PATCH` | `/api/auth/change-password` | `change_password` | user |
 | `PATCH` | `/api/auth/deactivate` | `deactivate_account` | user |
+| `DELETE` | `/api/auth/email-change` | `cancel_email_change` | user |
+| `POST` | `/api/auth/email-change/confirm` | `confirm_email_change` | user |
+| `POST` | `/api/auth/email-change/request` | `request_email_change` | user |
+| `POST` | `/api/auth/email-change/resend` | `resend_email_change_code` | user |
 | `GET` | `/api/auth/export` | `export_account_data` | user |
 | `POST` | `/api/auth/forgot-password` | `forgot_password` | - |
 | `GET` | `/api/auth/google/callback` | `google_callback` | - |
@@ -76,6 +80,7 @@ silently drift.
 |---|---|---|---|
 | `POST` | `/api/jobs/{job_id}/apply` | `apply_to_job` | user |
 | `POST` | `/api/student/applications/external` | `create_external_job_application` | user |
+| `POST` | `/api/student/cover-letter/generate` | `generate_cover_letter` | user |
 
 ## Credits
 
@@ -195,4 +200,4 @@ silently drift.
 
 ---
 
-**115 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**120 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

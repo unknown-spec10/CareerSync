@@ -3,6 +3,7 @@ import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import UpgradePage from './UpgradePage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -304,5 +305,12 @@ describe('UpgradePage — honest plan surface', () => {
     expect(freeCard).not.toBeNull()
     expect(freeCard).not.toHaveClass('bg-surface-sunken', 'shadow-none')
     expect(freeCard.className).not.toMatch(/\b(?:dark:)?opacity-\d+\b/)
+  })
+
+  it('maintains sequential heading levels from h1 hero to h2 plan cards', async () => {
+    const { container } = renderUpgrade()
+    await screen.findByRole('heading', { level: 2, name: /free student/i })
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Practice Pro')).toBe(true)
   })
 })

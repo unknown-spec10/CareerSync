@@ -133,6 +133,7 @@ in-memory SQLite stub). Test-only.
 | `GMAIL_APP_PASSWORD` | unset | `[degrades]` Gmail **App Password**, not the account password. Delivery is hard-coded to `smtp.gmail.com:587` with STARTTLS and a 20 s timeout (`backend/app/email_verification.py`); there is no port knob. |
 | `VERIFICATION_CODE_LENGTH` | `6` | Digits per verification code. Read as `settings.VERIFICATION_CODE_LENGTH or 6`, so `0` means 6. |
 | `VERIFICATION_CODE_TTL_MINUTES` | `30` | Validity of a verification code (`or 30`). Used by both the resend and verify paths. |
+| `EMAIL_CHANGE_CODE_TTL_MINUTES` | `15` | Validity of a 6-digit primary email-change verification code (`or 15`). Used by `POST /api/auth/email-change/request`, `/resend`, and `/confirm`. |
 | `PASSWORD_RESET_CODE_TTL_MINUTES` | `10` | Validity of a reset code (`or 10`). Deliberately shorter than the verification TTL. |
 | `ACCOUNT_DELETION_GRACE_DAYS` | `7` | Days between self-service deletion scheduling (the account is deactivated immediately and a cancellation link is emailed) and permanent purge. Sweeps run inside login requests, the admin purge endpoint and `backend/scripts/purge_deleted_accounts.py` — never a background task. |
 
@@ -247,6 +248,7 @@ Cloud Run edit cannot alter pricing.
 | `LIVE_INTERVIEW_COST` | 10 | Flat credits charged once at live-session create (`backend/app/live_interview/sessions.py`); CREATED/ACTIVE reuse never re-charges, and turns/copilot are unmetered |
 | `LEARNING_PATH_GENERATION_COST` | 10 | Credits per learning path |
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
+| `COVER_LETTER_GENERATION_COST` | 2 | Credits per AI cover letter draft |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
 | `DEFAULT_WEEKLY_CREDITS` | 60 | Opening balance (also the literal `60` used when the account is created on first upload) |
 | `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap for every account; `<= 0` disables it |

@@ -15,28 +15,30 @@ const colors = {
   info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300'
 }
 
-export function Toast({ message, type = 'info', duration = 3000, action = null, onClose }) {
+export function Toast({ message, type = 'info', duration = 3000, action = null, paused = false, onClose }) {
   const Icon = icons[type] || Info
-  const [paused, setPaused] = useState(false)
+  const [focusPaused, setFocusPaused] = useState(false)
+  const isPaused = paused || focusPaused
 
   // A dismissal timer must never take a toast away from someone who is
-  // interacting with it (for example, tabbing to its Close button).
+  // interacting with it (for example, tabbing to its Close button) or while
+  // ToastContainer is deferring display behind an open modal dialog.
   useEffect(() => {
-    if (!duration || paused) return undefined
+    if (!duration || isPaused) return undefined
     const timer = setTimeout(onClose, duration)
     return () => clearTimeout(timer)
-  }, [duration, paused, onClose])
+  }, [duration, isPaused, onClose])
 
   return (
     <div
       className="toast-item overflow-hidden rounded-card bg-surface-raised shadow-soft-lg"
-      onFocusCapture={() => setPaused(true)}
+      onFocusCapture={() => setFocusPaused(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false)
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusPaused(false)
       }}
     >
       <div className={`flex items-center gap-3 rounded-card border px-4 py-3 ${colors[type]}`}>
-        <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+        <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
         <p className="flex-1 text-sm font-medium">{message}</p>
         {action?.label && typeof action?.onClick === 'function' && (
           <button
@@ -45,7 +47,7 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
               action.onClick()
               onClose()
             }}
-            className="flex-shrink-0 whitespace-nowrap rounded-card px-2 py-1 text-sm font-bold underline-offset-2 hover:underline focus:outline-none"
+            className="shrink-0 whitespace-nowrap rounded-card px-2 py-1 text-sm font-bold underline-offset-2 hover:underline focus:outline-none"
           >
             {action.label}
           </button>
@@ -54,7 +56,7 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
           type="button"
           onClick={onClose}
           aria-label="Close notification"
-          className="flex-shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
+          className="shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -76,34 +78,111 @@ export function ToastContainer({ toasts = [], removeToast }) {
   const regionRef = useRef(null)
   const announcedRef = useRef(new Set())
   const hasToasts = toasts.length > 0
+  const [deferred, setDeferred] = useState(false)
 
   useEffect(() => {
     const region = regionRef.current
-    if (!region || typeof region.showPopover !== 'function') return undefined
+    if (!region || typeof region.showPopover !== 'function') {
+      setDeferred(false)
+      return undefined
+    }
 
     if (!hasToasts) {
+      setDeferred(false)
       if (region.matches(':popover-open')) region.hidePopover()
       return undefined
     }
 
     // Never surface a toast over a modal dialog. A dialog owns the top layer and
-    // the user's attention; the message stays queued and appears once it closes.
-    const openDialog = document.querySelector('dialog[open]')
+    // the user's attention; the message stays queued (with its timer paused) and
+    // appears once every open dialog closes. This covers both toasts raised while
+    // a dialog is already open and dialogs opened while a toast is on screen.
+    const listenedDialogs = new Set()
+    let activeRegionOpen = false
+
+    const hideRegion = () => {
+      try {
+        if (region.matches(':popover-open')) region.hidePopover?.()
+      } catch {
+        // Popover may already be closed.
+      }
+      activeRegionOpen = false
+    }
+
     const show = () => {
+      if (activeRegionOpen) return
       try {
         if (!region.matches(':popover-open')) region.showPopover()
       } catch {
         // showPopover() throws when already open; nothing to do.
       }
+      activeRegionOpen = true
+      setDeferred(false)
     }
 
+    const listenForClose = (dialog) => {
+      if (!dialog || listenedDialogs.has(dialog)) return
+      listenedDialogs.add(dialog)
+      dialog.addEventListener('close', handleDialogClose, { once: true })
+    }
+
+    const remainingOpenDialogs = (excluding = null) =>
+      Array.from(document.querySelectorAll('dialog[open]')).filter(
+        (dialog) => dialog !== excluding
+      )
+
+    const handleDialogClose = (event) => {
+      const closedDialog = event.currentTarget
+      listenedDialogs.delete(closedDialog)
+      const remaining = remainingOpenDialogs(closedDialog)
+      if (remaining.length > 0) {
+        setDeferred(true)
+        remaining.forEach(listenForClose)
+        return
+      }
+      show()
+    }
+
+    const syncWithDialogs = () => {
+      const openDialogs = remainingOpenDialogs()
+      if (openDialogs.length === 0) {
+        show()
+        return
+      }
+      setDeferred(true)
+      if (activeRegionOpen) hideRegion()
+      openDialogs.forEach(listenForClose)
+    }
+
+    const openDialog = document.querySelector('dialog[open]')
     if (openDialog) {
-      openDialog.addEventListener('close', show, { once: true })
-      return () => openDialog.removeEventListener('close', show)
+      setDeferred(true)
+      listenForClose(openDialog)
+    } else {
+      show()
     }
 
-    show()
-    return undefined
+    // Dialogs can open after the toast is already queued/visible (e.g. a global
+    // failure toast followed by an error dialog). Observe open-state changes so
+    // the region is deferred/hidden and the timer pauses until it closes.
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => syncWithDialogs())
+        : null
+    observer?.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    })
+
+    return () => {
+      observer?.disconnect()
+      for (const dialog of listenedDialogs) {
+        dialog.removeEventListener('close', handleDialogClose)
+      }
+      listenedDialogs.clear()
+    }
   }, [hasToasts])
 
   // ariaNotify() where it exists; the wrapping live region is the fallback.
@@ -130,6 +209,7 @@ export function ToastContainer({ toasts = [], removeToast }) {
             type={toast.type}
             duration={toast.duration}
             action={toast.action}
+            paused={deferred}
             onClose={() => removeToast(toast.id)}
           />
         ))}
