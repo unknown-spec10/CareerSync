@@ -126,6 +126,17 @@ def _normalize_optional_text(value: str | None, *, max_length: int, label: str) 
     return cleaned
 
 
+def _normalize_required_text(value: str | None, *, max_length: int, label: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(value.split()).strip()
+    if not cleaned:
+        raise ValueError(f"{label} must not be blank")
+    if len(cleaned) > max_length:
+        raise ValueError(f"{label} must be {max_length} characters or fewer")
+    return cleaned
+
+
 def _validate_external_url(value: str | None) -> str | None:
     if value is None:
         return None
@@ -172,7 +183,41 @@ class JobApplicationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ExternalJobApplicationCreate(BaseModel):
+class _ExternalApplicationFieldsMixin:
+    """Shared field validators for external application create and student update schemas."""
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str | None) -> str | None:
+        return _normalize_required_text(value, max_length=255, label="Job title")
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str | None) -> str | None:
+        return _normalize_required_text(value, max_length=255, label="Company name")
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
+
+
+class ExternalJobApplicationCreate(_ExternalApplicationFieldsMixin, BaseModel):
     """Create a student-tracked external job application (no internal Job row)."""
 
     external_title: str = Field(..., min_length=1, max_length=255)
@@ -183,48 +228,8 @@ class ExternalJobApplicationCreate(BaseModel):
     interview_date: datetime | None = None
     student_notes: str | None = None
 
-    @field_validator("external_title")
-    @classmethod
-    def _validate_title(cls, value: str) -> str:
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Job title must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Job title must be 255 characters or fewer")
-        return cleaned
 
-    @field_validator("external_company")
-    @classmethod
-    def _validate_company(cls, value: str) -> str:
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Company name must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Company name must be 255 characters or fewer")
-        return cleaned
-
-    @field_validator("external_url")
-    @classmethod
-    def _validate_url(cls, value: str | None) -> str | None:
-        return _validate_external_url(value)
-
-    @field_validator("salary_range")
-    @classmethod
-    def _validate_salary(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=120, label="Salary range")
-
-    @field_validator("student_notes")
-    @classmethod
-    def _validate_notes(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=5000, label="Student notes")
-
-    @field_validator("interview_date", mode="before")
-    @classmethod
-    def _validate_interview_date(cls, value: Any) -> datetime | None:
-        return _parse_optional_interview_date(value)
-
-
-class StudentApplicationUpdate(BaseModel):
+class StudentApplicationUpdate(_ExternalApplicationFieldsMixin, BaseModel):
     """Partial update for student tracking fields and external job metadata."""
 
     status: StudentApplicationStatus | None = None
@@ -234,50 +239,6 @@ class StudentApplicationUpdate(BaseModel):
     external_title: str | None = None
     external_company: str | None = None
     external_url: str | None = None
-
-    @field_validator("external_title")
-    @classmethod
-    def _validate_title(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Job title must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Job title must be 255 characters or fewer")
-        return cleaned
-
-    @field_validator("external_company")
-    @classmethod
-    def _validate_company(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Company name must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Company name must be 255 characters or fewer")
-        return cleaned
-
-    @field_validator("external_url")
-    @classmethod
-    def _validate_url(cls, value: str | None) -> str | None:
-        return _validate_external_url(value)
-
-    @field_validator("salary_range")
-    @classmethod
-    def _validate_salary(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=120, label="Salary range")
-
-    @field_validator("student_notes")
-    @classmethod
-    def _validate_notes(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=5000, label="Student notes")
-
-    @field_validator("interview_date", mode="before")
-    @classmethod
-    def _validate_interview_date(cls, value: Any) -> datetime | None:
-        return _parse_optional_interview_date(value)
 
 
 # Resume library schemas
