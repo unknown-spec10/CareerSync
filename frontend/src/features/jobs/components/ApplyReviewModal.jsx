@@ -53,6 +53,7 @@ export default function ApplyReviewModal({
   onUploadIdChange,
   onResumeGenerated,
   isSubmitting = false,
+  submitError = '',
   onClose,
   onSubmit,
 }) {
@@ -201,6 +202,7 @@ export default function ApplyReviewModal({
         if (!isSubmitting) onClose()
       }}
       title="Review your application"
+      error={submitError}
       size="md"
       className="!max-w-[660px]"
       showCloseButton={!isSubmitting}

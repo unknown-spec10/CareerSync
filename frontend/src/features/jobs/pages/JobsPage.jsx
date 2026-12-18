@@ -70,6 +70,7 @@ export default function JobsPage() {
   const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [applyReviewJob, setApplyReviewJob] = useState(null)
+  const [applyError, setApplyError] = useState('')
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -470,6 +471,7 @@ export default function JobsPage() {
       return
     }
     setSelectedJobDetails(null)
+    setApplyError('')
     setApplyReviewJob(jobObj)
   }, [navigate, toastError, needsResume, openUploadModal])
 
@@ -486,6 +488,7 @@ export default function JobsPage() {
     if (needsResume) {
       setSelectedJobDetails(null)
       setApplyReviewJob(null)
+      setApplyError('')
       openUploadModal()
       return
     }
@@ -497,6 +500,7 @@ export default function JobsPage() {
 
     applyingIdsRef.current.add(jobId)
     setApplyingIds(prev => new Set(prev).add(jobId))
+    setApplyError('')
 
     // Set the synchronous guard and the rendered state together: between the
     // POST settling and the next render, a rapid second click must find the
@@ -519,16 +523,21 @@ export default function JobsPage() {
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
       setApplyReviewJob(null)
+      setApplyError('')
     } catch (error) {
       const status = error?.response?.status ?? null
-      toastError(getApiError(error, 'Failed to apply'))
+      const message = getApiError(error, 'Failed to apply')
       if (status === 409) {
         // The server already holds this application (another tab, or a request
         // that raced this one). Flip the badge now so a second click cannot
         // send another POST that can only answer 409; the re-read below
         // replaces the optimistic id with the server's list when it succeeds.
+        toastError(message)
         markApplied()
         setApplyReviewJob(null)
+        setApplyError('')
+      } else {
+        setApplyError(message)
       }
     } finally {
       applyingIdsRef.current.delete(jobId)
@@ -1412,7 +1421,11 @@ export default function JobsPage() {
         onUploadIdChange={setSelectedUploadId}
         onResumeGenerated={addResume}
         isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
-        onClose={() => setApplyReviewJob(null)}
+        submitError={applyError}
+        onClose={() => {
+          setApplyReviewJob(null)
+          setApplyError('')
+        }}
         onSubmit={(coverLetter) => {
           if (applyReviewJob) {
             handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)

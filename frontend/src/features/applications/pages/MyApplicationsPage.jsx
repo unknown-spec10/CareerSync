@@ -15,6 +15,7 @@ import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
@@ -101,16 +102,25 @@ export default function MyApplicationsPage() {
   // Add External Job modal state.
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [externalForm, setExternalForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [externalFieldErrors, setExternalFieldErrors] = useState({})
+  const [externalSubmitError, setExternalSubmitError] = useState('')
   const [creatingExternal, setCreatingExternal] = useState(false)
+  const extTitleRef = useRef(null)
+  const extCompanyRef = useRef(null)
 
   // Application Details & Notes modal state.
   const [detailTarget, setDetailTarget] = useState(null)
   const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [detailFieldErrors, setDetailFieldErrors] = useState({})
+  const [detailSubmitError, setDetailSubmitError] = useState('')
   const [savingDetails, setSavingDetails] = useState(false)
   const [copiedInternalCoverLetter, setCopiedInternalCoverLetter] = useState(false)
+  const detailTitleRef = useRef(null)
+  const detailCompanyRef = useRef(null)
 
   // Delete external application confirmation dialog state.
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
   const [deletingExternal, setDeletingExternal] = useState(false)
 
   const filteredApplications = useMemo(() => {
@@ -248,7 +258,32 @@ export default function MyApplicationsPage() {
 
   const handleOpenAddModal = () => {
     setExternalForm(EMPTY_EXTERNAL_FORM)
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
     setAddModalOpen(true)
+  }
+
+  const handleCloseAddModal = () => {
+    if (creatingExternal) return
+    setAddModalOpen(false)
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
+  }
+
+  const handleExternalFieldChange = (field, value) => {
+    setExternalForm((prev) => ({ ...prev, [field]: value }))
+    if (externalFieldErrors[field]) {
+      setExternalFieldErrors((prev) => ({ ...prev, [field]: '' }))
+    }
+    if (externalSubmitError) setExternalSubmitError('')
+  }
+
+  const handleDetailFieldChange = (field, value) => {
+    setDetailForm((prev) => ({ ...prev, [field]: value }))
+    if (detailFieldErrors[field]) {
+      setDetailFieldErrors((prev) => ({ ...prev, [field]: '' }))
+    }
+    if (detailSubmitError) setDetailSubmitError('')
   }
 
   const handleCreateExternal = async (e) => {
@@ -256,11 +291,21 @@ export default function MyApplicationsPage() {
     if (creatingExternal) return
     const title = externalForm.external_title.trim()
     const company = externalForm.external_company.trim()
-    if (!title || !company) {
-      toast.error('Please enter both a job title and a company name.')
+    const nextErrors = {}
+    if (!title) nextErrors.external_title = 'Please enter a job title.'
+    if (!company) nextErrors.external_company = 'Please enter a company name.'
+    if (Object.keys(nextErrors).length > 0) {
+      setExternalFieldErrors(nextErrors)
+      setExternalSubmitError('')
+      focusFirstInvalidField(
+        { external_title: extTitleRef, external_company: extCompanyRef },
+        nextErrors
+      )
       return
     }
 
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
     setCreatingExternal(true)
     try {
       await api.post('/api/student/applications/external', {
@@ -276,11 +321,15 @@ export default function MyApplicationsPage() {
       toast.success('External job application added.')
       setAddModalOpen(false)
       setExternalForm(EMPTY_EXTERNAL_FORM)
+      setExternalFieldErrors({})
+      setExternalSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to add external application. Please try again.'))
+      setExternalSubmitError(
+        getApiError(err, 'Failed to add external application. Please try again.')
+      )
     } finally {
       setCreatingExternal(false)
     }
@@ -294,6 +343,8 @@ export default function MyApplicationsPage() {
         : normalized === 'reviewing'
           ? 'under_review'
           : normalized
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
     setDetailTarget(app)
     setCopiedInternalCoverLetter(false)
     setDetailForm({
@@ -306,6 +357,13 @@ export default function MyApplicationsPage() {
       student_notes: app.student_notes || '',
       cover_letter: app.cover_letter || '',
     })
+  }
+
+  const handleCloseDetails = () => {
+    if (savingDetails || deletingExternal) return
+    setDetailTarget(null)
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
   }
 
   const handleSaveDetails = async (e) => {
@@ -329,8 +387,16 @@ export default function MyApplicationsPage() {
     if (isExternal) {
       const title = detailForm.external_title.trim()
       const company = detailForm.external_company.trim()
-      if (!title || !company) {
-        toast.error('Please enter both a job title and a company name.')
+      const nextErrors = {}
+      if (!title) nextErrors.external_title = 'Please enter a job title.'
+      if (!company) nextErrors.external_company = 'Please enter a company name.'
+      if (Object.keys(nextErrors).length > 0) {
+        setDetailFieldErrors(nextErrors)
+        setDetailSubmitError('')
+        focusFirstInvalidField(
+          { external_title: detailTitleRef, external_company: detailCompanyRef },
+          nextErrors
+        )
         return
       }
       payload.external_title = title
@@ -339,16 +405,22 @@ export default function MyApplicationsPage() {
       payload.cover_letter = detailForm.cover_letter.trim() || null
     }
 
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
     setSavingDetails(true)
     try {
       await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
       toast.success('Application details saved.')
       setDetailTarget(null)
+      setDetailFieldErrors({})
+      setDetailSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to save application details. Please try again.'))
+      setDetailSubmitError(
+        getApiError(err, 'Failed to save application details. Please try again.')
+      )
     } finally {
       setSavingDetails(false)
     }
@@ -356,17 +428,23 @@ export default function MyApplicationsPage() {
 
   const handleConfirmDeleteExternal = async () => {
     if (!deleteTarget || deletingExternal) return
+    setDeleteError('')
     setDeletingExternal(true)
     try {
       await api.delete(`/api/student/applications/${deleteTarget.application_id}`)
       toast.success('External application deleted.')
       setDeleteTarget(null)
+      setDeleteError('')
       setDetailTarget(null)
+      setDetailFieldErrors({})
+      setDetailSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to delete external application. Please try again.'))
+      setDeleteError(
+        getApiError(err, 'Failed to delete external application. Please try again.')
+      )
     } finally {
       setDeletingExternal(false)
     }
@@ -683,10 +761,9 @@ export default function MyApplicationsPage() {
       {/* Add External Job Modal */}
       <Modal
         isOpen={addModalOpen}
-        onClose={() => {
-          if (!creatingExternal) setAddModalOpen(false)
-        }}
+        onClose={handleCloseAddModal}
         title="Add External Job"
+        error={externalSubmitError}
         size="md"
         className="!max-w-[660px]"
         closeOnOverlayClick={!creatingExternal}
@@ -695,7 +772,7 @@ export default function MyApplicationsPage() {
             <button
               type="button"
               disabled={creatingExternal}
-              onClick={() => setAddModalOpen(false)}
+              onClick={handleCloseAddModal}
               className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancel
@@ -715,7 +792,10 @@ export default function MyApplicationsPage() {
           formId="add-external-job-form"
           idPrefix="ext"
           values={externalForm}
-          onFieldChange={(field, value) => setExternalForm((prev) => ({ ...prev, [field]: value }))}
+          onFieldChange={handleExternalFieldChange}
+          fieldErrors={externalFieldErrors}
+          fieldRefs={{ external_title: extTitleRef, external_company: extCompanyRef }}
+          noValidate
           onSubmit={handleCreateExternal}
           showExternalFields
           placeholders={{
@@ -740,10 +820,9 @@ export default function MyApplicationsPage() {
       {/* Application Details & Notes Modal */}
       <Modal
         isOpen={Boolean(detailTarget)}
-        onClose={() => {
-          if (!savingDetails && !deletingExternal) setDetailTarget(null)
-        }}
+        onClose={handleCloseDetails}
         title={`Application Details — ${detailTarget?.company || detailTarget?.job_title || 'Application'}`}
+        error={detailSubmitError}
         size="md"
         className="!max-w-[660px]"
         closeOnOverlayClick={!savingDetails && !deletingExternal}
@@ -754,7 +833,10 @@ export default function MyApplicationsPage() {
                 <button
                   type="button"
                   disabled={savingDetails || deletingExternal}
-                  onClick={() => setDeleteTarget(detailTarget)}
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteTarget(detailTarget)
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -766,7 +848,7 @@ export default function MyApplicationsPage() {
               <button
                 type="button"
                 disabled={savingDetails || deletingExternal}
-                onClick={() => setDetailTarget(null)}
+                onClick={handleCloseDetails}
                 className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Cancel
@@ -787,7 +869,10 @@ export default function MyApplicationsPage() {
           formId="application-details-form"
           idPrefix="detail"
           values={detailForm}
-          onFieldChange={(field, value) => setDetailForm((prev) => ({ ...prev, [field]: value }))}
+          onFieldChange={handleDetailFieldChange}
+          fieldErrors={detailFieldErrors}
+          fieldRefs={{ external_title: detailTitleRef, external_company: detailCompanyRef }}
+          noValidate
           onSubmit={handleSaveDetails}
           showExternalFields={detailIsExternal}
           readOnlyStatus={detailNormalizedStatus}
@@ -846,13 +931,17 @@ export default function MyApplicationsPage() {
         isOpen={Boolean(deleteTarget)}
         title="Delete external application?"
         message={`Are you sure you want to permanently delete ${deleteTarget?.job_title || deleteTarget?.title || 'this external role'} at ${deleteTarget?.company || deleteTarget?.company_name || 'this company'}?`}
+        error={deleteError}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         destructive
         loading={deletingExternal}
         onConfirm={handleConfirmDeleteExternal}
         onClose={() => {
-          if (!deletingExternal) setDeleteTarget(null)
+          if (!deletingExternal) {
+            setDeleteTarget(null)
+            setDeleteError('')
+          }
         }}
       />
 

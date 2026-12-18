@@ -425,6 +425,32 @@ describe('JobsPage — job listing & application contract', () => {
     expect(api.post.mock.calls.filter(([url]) => url === '/api/jobs/11/apply')).toHaveLength(1)
   })
 
+  it('keeps ApplyReviewModal open with cover letter intact and shows inline alert on non-409 failure', async () => {
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Unable to submit application right now' } },
+    })
+    renderJobs()
+
+    await screen.findByText('React Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const coverLetter = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    await userEvent.type(coverLetter, 'Preserve my cover letter text')
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Unable to submit application right now')
+    expect(coverLetter).toHaveValue('Preserve my cover letter text')
+    expect(screen.getAllByText('Unable to submit application right now')).toHaveLength(1)
+
+    // Closing and reopening clears the stale submit error.
+    await userEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /easy apply/i }))
+    const reopenedDialog = await screen.findByRole('dialog')
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('keeps the badge applied when a successful apply is followed by a failed re-read', async () => {
     // The POST succeeded, so the application exists. A failed applications
     // re-read must not throw that confirmation away and leave Easy Apply as a

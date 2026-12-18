@@ -232,6 +232,40 @@ describe('Modal — native dialog contract', () => {
       screen.getByRole('heading', { name: 'Long Policy' }).id
     )
   })
+
+  it('renders a persistent role="alert" banner inside the dialog body and scrolls it into view when error is set', () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+
+    try {
+      const { rerender } = render(
+        <Modal isOpen onClose={() => {}} title="Submit Form" error="">
+          <p>Form fields</p>
+        </Modal>
+      )
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      rerender(
+        <Modal isOpen onClose={() => {}} title="Submit Form" error="Unable to save changes.">
+          <p>Form fields</p>
+        </Modal>
+      )
+
+      const dialog = screen.getByRole('dialog', { name: 'Submit Form' })
+      const alert = dialog.querySelector('[role="alert"]')
+      expect(alert).toBeInTheDocument()
+      expect(alert).toHaveTextContent('Unable to save changes.')
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
+    } finally {
+      if (originalScrollIntoView === undefined) {
+        delete Element.prototype.scrollIntoView
+      } else {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    }
+  })
 })
 
 describe('Modal — deferred close event under StrictMode', () => {

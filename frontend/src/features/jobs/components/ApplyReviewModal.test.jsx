@@ -335,5 +335,17 @@ describe('ApplyReviewModal', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       'Dear Acme Cloud Systems Team,\n\nExcited to contribute with Python and React.'
     )
+
+  })
+
+  it('renders submitError inside the modal alert banner', async () => {
+    renderModal({
+      initialProfile: sampleProfile,
+      submitError: 'Application service is temporarily unavailable.',
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    const alert = within(dialog).getByRole('alert')
+    expect(alert).toHaveTextContent('Application service is temporarily unavailable.')
   })
 })
