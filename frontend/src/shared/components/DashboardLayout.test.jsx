@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, within } from '@testing-library/react'
+import { render, screen, waitFor, act, within, fireEvent } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
 import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
@@ -937,3 +937,194 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     expect(notifCalls).toHaveLength(0)
   })
 })
+
+describe('DashboardLayout — collapsed sidebar portal tooltips (WCAG 1.4.13 / 2.1.1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('reveals unclipped portaled tooltips on hover and keyboard focus for all six collapsed controls', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    // Expanded sidebar must not render tooltips
+    const expandedDashboardLink = screen.getByRole('link', { name: /^dashboard$/i })
+    fireEvent.mouseEnter(expandedDashboardLink)
+    fireEvent.focus(expandedDashboardLink)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    fireEvent.mouseLeave(expandedDashboardLink)
+    fireEvent.blur(expandedDashboardLink)
+
+    // Collapse the sidebar
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    const controls = [
+      {
+        el: screen.getByRole('button', { name: /^expand sidebar$/i }),
+        expectedTooltip: 'Expand Sidebar',
+        expectedName: 'Expand sidebar',
+        described: false,
+      },
+      {
+        el: screen.getByRole('link', { name: /^dashboard$/i }),
+        expectedTooltip: 'Dashboard',
+        expectedName: 'Dashboard',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /ai credits/i }),
+        expectedTooltip: '42 available · 60/week',
+        expectedName: 'AI Credits 42',
+        described: true,
+      },
+      {
+        el: screen.getByRole('button', { name: /^help & support$/i }),
+        expectedTooltip: 'Help & Support',
+        expectedName: 'Help & Support',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /^dark theme$/i }),
+        expectedTooltip: 'Dark Theme',
+        expectedName: 'Dark Theme',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /^logout$/i }),
+        expectedTooltip: 'Logout',
+        expectedName: 'Logout',
+        described: false,
+      },
+    ]
+
+    for (const { el, expectedTooltip, expectedName, described } of controls) {
+      // Keyboard focus reveals portaled tooltip in document.body
+      fireEvent.focus(el)
+      const tooltip = screen.getByRole('tooltip')
+      expect(tooltip).toHaveTextContent(expectedTooltip)
+      expect(tooltip.parentElement).toBe(document.body)
+      expect(tooltip.className).not.toMatch(/pointer-events-none/)
+      expect(el).toHaveAccessibleName(expectedName)
+
+      if (described) {
+        expect(el).toHaveAttribute('aria-describedby', tooltip.id)
+        expect(el).toHaveAccessibleDescription(expectedTooltip)
+      } else {
+        expect(el).not.toHaveAttribute('aria-describedby')
+      }
+
+      fireEvent.blur(el)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      // Pointer hover also reveals the tooltip
+      fireEvent.mouseEnter(el)
+      expect(screen.getByRole('tooltip')).toHaveTextContent(expectedTooltip)
+      fireEvent.mouseLeave(el)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    }
+  })
+
+  it('keeps a collapsed tooltip visible when hovering onto its surface and dismisses on Escape without moving focus', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    vi.useFakeTimers()
+
+    const navLink = screen.getByRole('link', { name: /^recommended jobs$/i })
+    fireEvent.mouseEnter(navLink)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Recommended Jobs')
+
+    // Move pointer from trigger onto tooltip surface -> remains visible
+    fireEvent.mouseLeave(navLink)
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+    fireEvent.mouseEnter(tooltip)
+    act(() => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+
+    // Leave tooltip surface -> closes cleanly
+    fireEvent.mouseLeave(tooltip)
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    vi.useRealTimers()
+
+    // Keyboard focus + Escape dismisses tooltip while keeping focus on the control
+    act(() => {
+      navLink.focus()
+    })
+    expect(document.activeElement).toBe(navLink)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Recommended Jobs')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(navLink)
+  })
+
+  it('repositions or hides open nav tooltips when the primary navigation container scrolls', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    const nav = screen.getByRole('navigation', { name: /primary navigation/i })
+    const jobsLink = screen.getByRole('link', { name: /^recommended jobs$/i })
+
+    let linkTop = 180
+    nav.getBoundingClientRect = () => ({
+      top: 120,
+      bottom: 420,
+      left: 0,
+      right: 80,
+      width: 80,
+      height: 300,
+    })
+    jobsLink.getBoundingClientRect = () => ({
+      top: linkTop,
+      bottom: linkTop + 36,
+      left: 16,
+      right: 64,
+      width: 48,
+      height: 36,
+    })
+
+    fireEvent.focus(jobsLink)
+    const initialTop = screen.getByRole('tooltip').style.top
+
+    // Scroll within visible nav bounds -> tooltip repositions
+    linkTop = 240
+    fireEvent.scroll(nav)
+    expect(screen.getByRole('tooltip').style.top).not.toBe(initialTop)
+
+    // Scroll link above nav top -> tooltip hides cleanly
+    linkTop = 70
+    fireEvent.scroll(nav)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+})
+
