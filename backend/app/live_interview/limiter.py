@@ -172,42 +172,65 @@ def check_live_turn_limits(db: DBSession, session_id: str) -> None:
             )
 
 
-def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
-    """Pacing + volume guard for POST /copilot, counted from durable COPILOT
-    events (recorded before streaming starts)."""
+def _check_live_event_limits(
+    db: DBSession,
+    session_id: str,
+    *,
+    event_type: str,
+    max_count: int,
+    cap_detail: str,
+    min_interval_seconds: float | None = None,
+    wait_detail: str | None = None,
+) -> None:
     count = (
         db.scalar(
             select(func.count())
             .select_from(LiveSessionEvent)
             .where(
                 LiveSessionEvent.session_id == session_id,
-                LiveSessionEvent.type == "COPILOT",
+                LiveSessionEvent.type == event_type,
             )
         )
         or 0
     )
-    if count >= int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_CALLS_PER_SESSION"]):
+    if count >= max_count:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="This live session has reached its copilot call limit.",
+            detail=cap_detail,
         )
+    if min_interval_seconds is None:
+        return
     last: LiveSessionEvent | None = db.scalars(
         select(LiveSessionEvent)
         .where(
             LiveSessionEvent.session_id == session_id,
-            LiveSessionEvent.type == "COPILOT",
+            LiveSessionEvent.type == event_type,
         )
         .order_by(LiveSessionEvent.created_at.desc(), LiveSessionEvent.id.desc())
         .limit(1)
     ).first()
     if last is not None:
         gap = _seconds_since(last.created_at)
-        minimum = float(LIVE_INTERVIEW_CONFIG["COPILOT_MIN_INTERVAL_SECONDS"])
-        if gap < minimum:
+        if gap < min_interval_seconds:
+            detail_template = wait_detail or "Please wait {wait}s before trying again."
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Please wait {int(minimum - gap) + 1}s between copilot messages.",
+                detail=detail_template.format(wait=int(min_interval_seconds - gap) + 1),
             )
+
+
+def check_live_copilot_limits(db: DBSession, session_id: str) -> None:
+    """Pacing + volume guard for POST /copilot, counted from durable COPILOT
+    events (recorded before streaming starts)."""
+    _check_live_event_limits(
+        db,
+        session_id,
+        event_type="COPILOT",
+        max_count=int(LIVE_INTERVIEW_CONFIG["MAX_COPILOT_CALLS_PER_SESSION"]),
+        cap_detail="This live session has reached its copilot call limit.",
+        min_interval_seconds=float(LIVE_INTERVIEW_CONFIG["COPILOT_MIN_INTERVAL_SECONDS"]),
+        wait_detail="Please wait {wait}s between copilot messages.",
+    )
 
 
 def check_live_events_limits(db: DBSession, session_id: str, incoming_count: int = 1) -> None:
@@ -235,57 +258,24 @@ def check_live_events_limits(db: DBSession, session_id: str, incoming_count: int
 def check_live_execute_limits(db: DBSession, session_id: str) -> None:
     """Pacing + volume guard for POST /execute, counted from durable CODE_RUN
     events."""
-    count = (
-        db.scalar(
-            select(func.count())
-            .select_from(LiveSessionEvent)
-            .where(
-                LiveSessionEvent.session_id == session_id,
-                LiveSessionEvent.type == "CODE_RUN",
-            )
-        )
-        or 0
+    _check_live_event_limits(
+        db,
+        session_id,
+        event_type="CODE_RUN",
+        max_count=int(LIVE_INTERVIEW_CONFIG["MAX_EXECUTES_PER_SESSION"]),
+        cap_detail="This live session has reached its code execution limit.",
+        min_interval_seconds=float(LIVE_INTERVIEW_CONFIG["EXECUTE_MIN_INTERVAL_SECONDS"]),
+        wait_detail="Please wait {wait}s between code executions.",
     )
-    if count >= int(LIVE_INTERVIEW_CONFIG["MAX_EXECUTES_PER_SESSION"]):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="This live session has reached its code execution limit.",
-        )
-    last: LiveSessionEvent | None = db.scalars(
-        select(LiveSessionEvent)
-        .where(
-            LiveSessionEvent.session_id == session_id,
-            LiveSessionEvent.type == "CODE_RUN",
-        )
-        .order_by(LiveSessionEvent.created_at.desc(), LiveSessionEvent.id.desc())
-        .limit(1)
-    ).first()
-    if last is not None:
-        gap = _seconds_since(last.created_at)
-        minimum = float(LIVE_INTERVIEW_CONFIG["EXECUTE_MIN_INTERVAL_SECONDS"])
-        if gap < minimum:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Please wait {int(minimum - gap) + 1}s between code executions.",
-            )
 
 
 def check_live_retry_eval_limits(db: DBSession, session_id: str) -> None:
     """Cumulative per-session retry cap for POST /retry-eval, counted from
     durable EVAL_RETRY audit events so deleting LiveDebrief cannot reset it."""
-    count = (
-        db.scalar(
-            select(func.count())
-            .select_from(LiveSessionEvent)
-            .where(
-                LiveSessionEvent.session_id == session_id,
-                LiveSessionEvent.type == "EVAL_RETRY",
-            )
-        )
-        or 0
+    _check_live_event_limits(
+        db,
+        session_id,
+        event_type="EVAL_RETRY",
+        max_count=int(LIVE_INTERVIEW_CONFIG["MAX_DEBRIEF_RETRIES_PER_SESSION"]),
+        cap_detail="This live session has reached its evaluation retry limit.",
     )
-    if count >= int(LIVE_INTERVIEW_CONFIG["MAX_DEBRIEF_RETRIES_PER_SESSION"]):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="This live session has reached its evaluation retry limit.",
-        )

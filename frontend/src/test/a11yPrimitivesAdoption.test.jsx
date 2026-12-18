@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -12,6 +12,7 @@ vi.mock('../shared/api/api', () => ({
     defaults: { baseURL: '', headers: { common: {} } },
   },
   API_BASE_URL: '',
+  apiUrl: (path) => path,
   clearApiReadCache: vi.fn(),
 }))
 
@@ -21,12 +22,15 @@ import api from '../shared/api/api'
 import { clearQueryCache } from '../shared/hooks/useCachedQuery'
 import ProfileHeader from '../features/profile/components/ProfileHeader'
 import ProfileSidebar from '../features/profile/components/ProfileSidebar'
+import ResumeBuilderModal from '../features/profile/components/ResumeBuilderModal'
 import ResumeSection from '../features/profile/components/ResumeSection'
 import ScorecardSection from '../features/profile/components/ScorecardSection'
 import CreditsDrawer from '../shared/components/CreditsDrawer'
 import DashboardLayout from '../shared/components/DashboardLayout'
+import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../shared/components/Disclosure'
 import InterviewerPanel from '../features/interview/components/InterviewerPanel'
 import Interview from '../features/interview/components/Interview'
+import Debrief from '../features/interview/components/Debrief'
 import Evaluating from '../features/interview/components/Evaluating'
 import AiGuruPage from '../features/interview/pages/AiGuruPage'
 import MyLearningPathsPage from '../features/learning/pages/MyLearningPathsPage'
@@ -697,5 +701,262 @@ describe('Accessible primitives adoption across feature modules', () => {
     await waitFor(() => {
       expect(paginationStatus).toHaveTextContent('Showing 21–25 of 25, page 2 of 2')
     })
+  })
+
+  it('AiGuruPage announces thinking status and incoming replies via persistent LiveRegion with role="log" without moving focus', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        sessions_count: 2,
+        summary: 'Steady progress.',
+        role_readiness: { junior: 70, mid_level: 50, senior: 20 },
+      },
+    })
+
+    let resolveCoach
+    api.post.mockImplementationOnce(() => new Promise((res) => { resolveCoach = res }))
+
+    render(
+      <MemoryRouter>
+        <AiGuruPage />
+      </MemoryRouter>
+    )
+
+    const input = await screen.findByLabelText('Ask AI Guru a follow-up question')
+    const log = screen.getByRole('log', { name: 'AI Guru conversation' })
+    expect(log).toBeInTheDocument()
+
+    const liveRegion = screen.getAllByRole('status').find(
+      (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+    )
+    expect(liveRegion).toBeDefined()
+    expect(liveRegion).toHaveTextContent('')
+
+    await user.click(input)
+    await user.type(input, 'How should I pace my edge cases?{Enter}')
+    expect(input).toHaveFocus()
+    expect(liveRegion).toHaveTextContent('AI Guru is thinking…')
+
+    resolveCoach({
+      data: { answer: 'Reserve the last 3 minutes to test boundary inputs.' },
+    })
+
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Reserve the last 3 minutes to test boundary inputs.')
+    })
+    expect(within(log).getByText('Reserve the last 3 minutes to test boundary inputs.')).toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
+  it('Debrief announces debounced transcript match counts via LiveRegion when filtering', async () => {
+    const user = userEvent.setup()
+    const debriefData = {
+      session_id: 'sess-debrief-a11y',
+      status: 'READY',
+      executive_summary: 'Clear explanation.',
+      rubric: {},
+      transcript: [
+        { role: 'interviewer', ts: '00:10', text: 'Explain your caching design.' },
+        { role: 'candidate', ts: '00:45', text: 'I would use Redis with a TTL.' },
+        { role: 'interviewer', ts: '01:30', text: 'How do you handle stampedes?' },
+      ],
+    }
+
+    render(<Debrief title="Cache Design" debrief={debriefData} onNewMock={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'Transcript' }))
+    const liveRegion = screen.getAllByRole('status').find(
+      (el) => el.getAttribute('aria-live') === 'polite' && el.getAttribute('aria-atomic') === 'true'
+    )
+    expect(liveRegion).toBeDefined()
+    expect(liveRegion).toHaveTextContent('')
+
+    const filterInput = screen.getByLabelText('Filter transcript')
+    await user.click(filterInput)
+    await user.type(filterInput, 'Redis')
+    expect(filterInput).toHaveFocus()
+
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('1 turn matching "Redis".')
+    }, { timeout: 1500 })
+    expect(filterInput).toHaveFocus()
+
+    await user.clear(filterInput)
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('3 turns in transcript.')
+    }, { timeout: 1500 })
+  })
+
+  it('Interview shows AlertTriangle and Low time cue at <= 300s and announces the 5-minute warning once', () => {
+    let remaining = 301
+    const listeners = new Set()
+    const subscribeClock = (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    }
+    const getRemainingSec = () => remaining
+    const setRemaining = (next) => {
+      remaining = next
+      act(() => {
+        for (const cb of listeners) cb()
+      })
+    }
+
+    render(
+      <Interview
+        iv={makeInterviewProp({
+          remainingSec: 301,
+          subscribeClock,
+          getRemainingSec,
+        })}
+        onEnded={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByText('Low time')).not.toBeInTheDocument()
+    const alertRegion = screen.getByRole('alert')
+    expect(alertRegion).toHaveAttribute('aria-live', 'assertive')
+    expect(alertRegion).toHaveTextContent('')
+
+    // Cross into the 5-minute warning threshold.
+    setRemaining(300)
+    const lowTimeLabel = screen.getByText('Low time')
+    expect(lowTimeLabel).toBeInTheDocument()
+    expect(lowTimeLabel.parentElement.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(alertRegion).toHaveTextContent('5 minutes remaining in the interview.')
+
+    // Subsequent 1-second ticks must not re-mutate the alert live region.
+    let alertMutations = 0
+    const observer = new MutationObserver(() => {
+      alertMutations += 1
+    })
+    observer.observe(alertRegion, { childList: true, characterData: true, subtree: true })
+
+    setRemaining(299)
+    setRemaining(298)
+    expect(screen.getByText('Low time')).toBeInTheDocument()
+    expect(screen.getByText('04:58')).toBeInTheDocument()
+    expect(alertMutations).toBe(0)
+    observer.disconnect()
+  })
+
+  it('ResumeBuilderModal uses Disclosure so tailoring overrides expose aria-expanded and aria-controls', async () => {
+    const user = userEvent.setup()
+    render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileSkills={['Python', 'FastAPI']}
+        onGenerate={vi.fn().mockResolvedValue({ ok: true })}
+      />
+    )
+
+    const toggle = screen.getByRole('button', { name: /tailor this pdf version/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).not.toHaveAttribute('aria-controls')
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panelId = toggle.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
+    const panel = document.getElementById(panelId)
+    expect(panel).not.toBeNull()
+    expect(within(panel).getByLabelText('Tailored Summary')).toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).not.toHaveAttribute('aria-controls')
+    expect(document.getElementById(panelId)).toBeNull()
+  })
+
+  it('ResumeSection uses Disclosure so preview toggles expose aria-expanded and aria-controls linked to the preview panel', () => {
+    const resumes = [
+      { id: 10, label: 'Backend CV', file_name: 'backend.pdf', is_primary: true, created_at: '2026-04-12T10:00:00Z', application_count: 1 },
+      { id: 20, label: 'Frontend CV', file_name: 'frontend.pdf', is_primary: false, created_at: '2026-04-13T10:00:00Z', application_count: 0 },
+    ]
+    const baseProps = {
+      resumeData: { resume_filename: 'backend.pdf', summary: 'Summary.' },
+      hasParsedResume: true,
+      hasResumeFile: true,
+      loadingResumeData: false,
+      uploading: false,
+      parsing: false,
+      onUpload: vi.fn(),
+      resumeLibrary: { resumes, maxResumes: 10, mutatingId: null, error: '' },
+      scorecard: { data: null, loading: false, error: '' },
+      selectedJobId: '',
+      onSelectJob: vi.fn(),
+      recommendations: [],
+      onScorecardRetry: vi.fn(),
+    }
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          preview={{
+            data: { showPreview: false, previewUrl: '', activeUploadId: null },
+            loading: false,
+            error: '',
+            toggle: vi.fn(),
+            download: vi.fn(),
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const previewButtons = screen.getAllByRole('button', { name: /view preview/i })
+    expect(previewButtons).toHaveLength(2)
+    expect(previewButtons[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(previewButtons[1]).toHaveAttribute('aria-expanded', 'false')
+    expect(previewButtons[0]).not.toHaveAttribute('aria-controls')
+    expect(previewButtons[1]).not.toHaveAttribute('aria-controls')
+
+    rerender(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          preview={{
+            data: { showPreview: true, previewUrl: 'blob:resume-10', activeUploadId: 10 },
+            loading: false,
+            error: '',
+            toggle: vi.fn(),
+            download: vi.fn(),
+          }}
+        />
+      </MemoryRouter>
+    )
+
+    const hideBtn = screen.getByRole('button', { name: /hide preview/i })
+    const viewBtn = screen.getByRole('button', { name: /view preview/i })
+    expect(hideBtn).toHaveAttribute('aria-expanded', 'true')
+    const panelId = hideBtn.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
+    expect(viewBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(viewBtn).not.toHaveAttribute('aria-controls')
+
+    const panel = document.getElementById(panelId)
+    expect(panel).not.toBeNull()
+    expect(within(panel).getByTitle('Resume Preview')).toHaveAttribute('src', 'blob:resume-10')
+  })
+
+  it('Disclosure primitive exposes stable panel linkage across toggle states', async () => {
+    const user = userEvent.setup()
+    render(
+      <Disclosure>
+        <DisclosureTrigger>More details</DisclosureTrigger>
+        <DisclosurePanel>Expanded content</DisclosurePanel>
+      </Disclosure>
+    )
+
+    const trigger = screen.getByRole('button', { name: 'More details' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).not.toHaveAttribute('aria-controls')
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const panelId = trigger.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
+    expect(document.getElementById(panelId)).toHaveTextContent('Expanded content')
   })
 })

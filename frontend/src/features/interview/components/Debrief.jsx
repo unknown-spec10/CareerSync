@@ -1,5 +1,19 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  Check,
+  ChevronDown,
+  ClipboardCheck,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  Info,
+  RotateCcw,
+  Search,
+} from 'lucide-react'
+import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import LiveRegion from '../../../shared/components/LiveRegion'
+import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import Markdown from './Markdown'
 import {
   buildDebriefMarkdown,
@@ -8,8 +22,15 @@ import {
   getScoredRubric,
   rubricLabelFor,
 } from '../utils/debriefExport'
-import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
-import { hasWhiteboardElements } from '../utils/whiteboardScene'
+import { LANGS, LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
+import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
+import { copyTextToClipboard } from '../../../shared/utils/clipboard'
+
+const REFERENCE_LANG_SHORT = {
+  python: 'Python',
+  javascript: 'JavaScript',
+  cpp: 'C++',
+}
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
@@ -50,10 +71,48 @@ export default function Debrief({
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedTurn, setHighlightedTurn] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [refCopied, setRefCopied] = useState(false)
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
+  const whiteboardSummaryId = useId()
 
   const isDiscussion = mode === 'discussion'
+  const isBehavioral = mode === 'behavioral'
+  const isNonCoding = isDiscussion || isBehavioral
+  const referenceSolution =
+    !isBehavioral && debrief.reference_solution && typeof debrief.reference_solution === 'object'
+      ? debrief.reference_solution
+      : null
+  const referenceCodeMap = useMemo(
+    () =>
+      referenceSolution?.code && typeof referenceSolution.code === 'object'
+        ? referenceSolution.code
+        : {},
+    [referenceSolution]
+  )
+  const availableRefLangs = useMemo(
+    () => LANGS.filter((l) => typeof referenceCodeMap[l.value] === 'string' && referenceCodeMap[l.value].trim()),
+    [referenceCodeMap]
+  )
+  const defaultRefLang = useMemo(() => {
+    if (availableRefLangs.some((l) => l.value === debrief.language)) {
+      return debrief.language
+    }
+    return availableRefLangs[0]?.value || 'python'
+  }, [availableRefLangs, debrief.language])
+
+  const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
+  const [refLang, setRefLang] = useState(defaultRefLang)
+  const [compareMode, setCompareMode] = useState(finalCode.trim() ? 'split' : 'reference')
+
+  useEffect(() => {
+    setRefLang(defaultRefLang)
+  }, [defaultRefLang, debrief.session_id])
+
+  useEffect(() => {
+    setCompareMode(finalCode.trim() ? 'split' : 'reference')
+  }, [debrief.session_id, finalCode])
+
   const transcript = useMemo(
     () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
     [debrief.transcript]
@@ -62,15 +121,21 @@ export default function Debrief({
     () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
     [debrief.copilot_log]
   )
-  const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
   const whiteboardScene =
     isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
       ? debrief.whiteboard.scene_json
       : ''
-  const hasWhiteboard = useMemo(
-    () => isDiscussion && hasWhiteboardElements(whiteboardScene),
-    [isDiscussion, whiteboardScene]
-  )
+  const persistedWhiteboardSummary =
+    isDiscussion && typeof debrief.whiteboard?.summary === 'string'
+      ? debrief.whiteboard.summary.trim()
+      : ''
+  const { hasWhiteboard, whiteboardSummary } = useMemo(() => {
+    if (!isDiscussion) return { hasWhiteboard: false, whiteboardSummary: '' }
+    const parsed = parseWhiteboardScene(whiteboardScene)
+    if (!parsed) return { hasWhiteboard: false, whiteboardSummary: '' }
+    const summary = persistedWhiteboardSummary || summarizeWhiteboardElements(parsed.elements)
+    return { hasWhiteboard: true, whiteboardSummary: summary }
+  }, [isDiscussion, whiteboardScene, persistedWhiteboardSummary])
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
@@ -96,6 +161,16 @@ export default function Debrief({
         )
       })
   }, [searchQuery, transcript])
+
+  const trimmedSearch = searchQuery.trim()
+  const transcriptCountLabel = trimmedSearch
+    ? `${filteredTurns.length} matching`
+    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'}`
+  const transcriptLiveMessage = trimmedSearch
+    ? filteredTurns.length === 0
+      ? `No transcript turns match "${trimmedSearch}".`
+      : `${filteredTurns.length} ${filteredTurns.length === 1 ? 'turn' : 'turns'} matching "${trimmedSearch}".`
+    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'} in transcript.`
 
   useEffect(() => {
     if (activeTab !== 'transcript' || pendingScrollRef.current === null) return
@@ -129,12 +204,23 @@ export default function Debrief({
 
   const copyFinalCode = async () => {
     if (!finalCode) return
-    try {
-      await navigator.clipboard.writeText(finalCode)
+    const ok = await copyTextToClipboard(finalCode)
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard may be blocked in insecure contexts */
+    }
+  }
+
+  const activeReferenceCode = referenceCodeMap[refLang] || ''
+  const copyReference = async () => {
+    const textToCopy = isDiscussion
+      ? referenceSolution?.guide_markdown || ''
+      : activeReferenceCode
+    if (!textToCopy) return
+    const ok = await copyTextToClipboard(textToCopy)
+    if (ok) {
+      setRefCopied(true)
+      setTimeout(() => setRefCopied(false), 1500)
     }
   }
 
@@ -152,15 +238,20 @@ export default function Debrief({
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'transcript', label: 'Transcript' },
-    { id: 'code', label: isDiscussion ? 'Design notes' : 'Submitted code' },
-    ...(!isDiscussion || copilotLog.length > 0
+    { id: 'code', label: isBehavioral ? 'Story notes' : isDiscussion ? 'Design notes' : 'Submitted code' },
+    ...(referenceSolution
+      ? [{ id: 'reference', label: isDiscussion ? 'Model architecture' : 'Reference solution' }]
+      : []),
+    ...(!isNonCoding || copilotLog.length > 0
       ? [{ id: 'copilot', label: 'AI Assistant' }]
       : []),
   ]
 
+  const isWideSplit = activeTab === 'reference' && compareMode === 'split'
+
   return (
     <div className="min-h-screen bg-canvas text-ink font-body py-12 px-4">
-      <div className="max-w-4xl mx-auto">
+      <div className={`${isWideSplit ? 'max-w-6xl' : 'max-w-4xl'} mx-auto transition-[max-width]`}>
         <header className="mb-8">
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div className="min-w-0 flex-1">
@@ -206,38 +297,29 @@ export default function Debrief({
           </div>
         </header>
 
-        <div className="mb-6 border-b border-hairline">
-          <div role="tablist" aria-label="Debrief sections" className="flex items-center gap-8">
-            {tabs.map((tab) => {
-              const selected = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  id={`debrief-tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`debrief-panel-${tab.id}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`-mb-px border-b-2 pb-3 text-caption font-semibold transition-colors ${
-                    selected
-                      ? 'border-primary-600 text-primary-600 dark:border-primary-400 dark:text-primary-400'
-                      : 'border-transparent text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
+        <Tabs value={activeTab} onChange={setActiveTab} idPrefix="debrief">
+          <div className="mb-6 border-b border-hairline">
+            <TabList aria-label="Debrief sections" className="flex items-center gap-8">
+              {tabs.map((tab) => {
+                const selected = activeTab === tab.id
+                return (
+                  <Tab
+                    key={tab.id}
+                    value={tab.id}
+                    className={`-mb-px border-b-2 pb-3 text-caption font-semibold transition-colors ${
+                      selected
+                        ? 'border-primary-600 text-primary-600 dark:border-primary-400 dark:text-primary-400'
+                        : 'border-transparent text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </Tab>
+                )
+              })}
+            </TabList>
           </div>
-        </div>
 
-        {activeTab === 'overview' && (
-          <div
-            id="debrief-panel-overview"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-overview"
-          >
+          <TabPanel value="overview">
             {scored.length > 0 && (
               <section aria-labelledby="rubric-heading" className="surface-card p-6 md:p-8 mb-8">
                 <h2 id="rubric-heading" className="app-section-title mb-6">
@@ -377,14 +459,10 @@ export default function Debrief({
                 </ol>
               </section>
             )}
-          </div>
-        )}
+          </TabPanel>
 
-        {activeTab === 'transcript' && (
-          <section
-            id="debrief-panel-transcript"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-transcript"
+          <TabPanel
+            value="transcript"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-col gap-4 border-b border-hairline pb-5 sm:flex-row sm:items-center sm:justify-between">
@@ -406,10 +484,9 @@ export default function Debrief({
                   />
                 </div>
                 <span className="text-caption text-ink-muted tabular-nums">
-                  {searchQuery.trim()
-                    ? `${filteredTurns.length} matching`
-                    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'}`}
+                  {transcriptCountLabel}
                 </span>
+                <LiveRegion message={transcriptLiveMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
               </div>
             </div>
 
@@ -469,22 +546,18 @@ export default function Debrief({
                 })}
               </div>
             )}
-          </section>
-        )}
+          </TabPanel>
 
-        {activeTab === 'code' && (
-          <section
-            id="debrief-panel-code"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-code"
+          <TabPanel
+            value="code"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="app-section-title">
-                  {isDiscussion ? 'Design notes' : 'Submitted code'}
+                  {isBehavioral ? 'Story notes' : isDiscussion ? 'Design notes' : 'Submitted code'}
                 </h2>
-                {!isDiscussion && debrief.language && (
+                {!isNonCoding && debrief.language && (
                   <span className="rounded-pill border border-hairline bg-surface-sunken px-2.5 py-0.5 font-mono text-caption text-ink-muted">
                     {LANG_LABEL[debrief.language] || debrief.language}
                   </span>
@@ -501,12 +574,12 @@ export default function Debrief({
                   ) : (
                     <Copy size={15} aria-hidden="true" />
                   )}
-                  <span>{copied ? 'Copied' : isDiscussion ? 'Copy notes' : 'Copy code'}</span>
+                  <span>{copied ? 'Copied' : isNonCoding ? 'Copy notes' : 'Copy code'}</span>
                 </button>
               )}
             </div>
 
-            {isDiscussion ? (
+            {isNonCoding ? (
               <div className="flex flex-col gap-6">
                 {hasWhiteboard && (
                   <div className="flex flex-col gap-3">
@@ -520,8 +593,24 @@ export default function Debrief({
                         </div>
                       }
                     >
-                      <DebriefWhiteboardViewer sceneJson={whiteboardScene} />
+                      <DebriefWhiteboardViewer
+                        sceneJson={whiteboardScene}
+                        describedById={whiteboardSummary ? whiteboardSummaryId : undefined}
+                      />
                     </Suspense>
+                    {whiteboardSummary && (
+                      <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+                        <p className="mb-1.5 text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                          Diagram text summary
+                        </p>
+                        <p
+                          id={whiteboardSummaryId}
+                          className="whitespace-pre-wrap break-words text-caption leading-relaxed text-ink"
+                        >
+                          {whiteboardSummary}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
                 {finalCode.trim() ? (
@@ -537,7 +626,9 @@ export default function Debrief({
                   </div>
                 ) : (
                   <p className="text-body text-ink-muted">
-                    No design notes were saved for this session.
+                    {isBehavioral
+                      ? 'No story notes were saved for this session.'
+                      : 'No design notes were saved for this session.'}
                   </p>
                 )}
               </div>
@@ -556,14 +647,239 @@ export default function Debrief({
                 <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
               </Suspense>
             )}
-          </section>
-        )}
+          </TabPanel>
 
-        {activeTab === 'copilot' && (
-          <section
-            id="debrief-panel-copilot"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-copilot"
+          {referenceSolution && (
+            <TabPanel value="reference" className="surface-card p-6 md:p-8 mb-8 space-y-5">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <h2 className="app-section-title">
+                {isDiscussion ? 'Model architecture' : 'Reference solution'}
+              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                {!isDiscussion && availableRefLangs.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label="Reference language"
+                    className="inline-flex items-center rounded-card border border-hairline bg-surface-sunken p-1"
+                  >
+                    {availableRefLangs.map((lang) => {
+                      const active = refLang === lang.value
+                      return (
+                        <button
+                          key={lang.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setRefLang(lang.value)}
+                          className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                            active
+                              ? 'bg-primary-600 text-white dark:bg-primary-500'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {REFERENCE_LANG_SHORT[lang.value] || lang.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {(!isDiscussion || finalCode.trim()) && (
+                  <div
+                    role="group"
+                    aria-label="Comparison view"
+                    className="inline-flex items-center rounded-card border border-hairline bg-surface-sunken p-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={compareMode === 'split'}
+                      onClick={() => setCompareMode('split')}
+                      className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                        compareMode === 'split'
+                          ? 'bg-surface-raised text-ink shadow-sm'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Side-by-side
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={compareMode === 'reference'}
+                      onClick={() => setCompareMode('reference')}
+                      className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                        compareMode === 'reference'
+                          ? 'bg-surface-raised text-ink shadow-sm'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {isDiscussion ? 'Guide only' : 'Reference only'}
+                    </button>
+                  </div>
+                )}
+
+                {((isDiscussion && referenceSolution.guide_markdown) || activeReferenceCode) && (
+                  <button
+                    type="button"
+                    onClick={() => void copyReference()}
+                    className="app-btn-secondary app-btn-sm"
+                  >
+                    {refCopied ? (
+                      <Check size={15} aria-hidden="true" />
+                    ) : (
+                      <Copy size={15} aria-hidden="true" />
+                    )}
+                    <span>
+                      {refCopied ? 'Copied' : isDiscussion ? 'Copy guide' : 'Copy reference'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {(referenceSolution.time_complexity ||
+              referenceSolution.space_complexity ||
+              referenceSolution.summary) && (
+              <div className="rounded-card border border-hairline bg-surface-sunken px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                {!isDiscussion &&
+                  (referenceSolution.time_complexity || referenceSolution.space_complexity) && (
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                      {referenceSolution.time_complexity && (
+                        <span className="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-3 py-1 text-caption font-medium text-primary-600 dark:text-primary-400 tabular-nums">
+                          <Clock size={14} aria-hidden="true" />
+                          <span>Time: {referenceSolution.time_complexity}</span>
+                        </span>
+                      )}
+                      {referenceSolution.space_complexity && (
+                        <span className="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-3 py-1 text-caption font-medium text-primary-600 dark:text-primary-400 tabular-nums">
+                          <Cpu size={14} aria-hidden="true" />
+                          <span>Space: {referenceSolution.space_complexity}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                {referenceSolution.summary && (
+                  <div className="text-caption text-ink-muted text-pretty">
+                    <Markdown text={referenceSolution.summary} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isDiscussion ? (
+              <div
+                className={`grid gap-6 ${
+                  compareMode === 'split' && finalCode.trim()
+                    ? 'grid-cols-1 lg:grid-cols-2'
+                    : 'grid-cols-1'
+                }`}
+              >
+                {compareMode === 'split' && finalCode.trim() && (
+                  <div className="flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
+                    <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                      Your scratchpad notes
+                    </h3>
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
+                      {finalCode}
+                    </pre>
+                  </div>
+                )}
+                <div className="rounded-card border border-hairline bg-surface-raised p-5 text-body text-ink">
+                  <Markdown text={referenceSolution.guide_markdown || ''} />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  className={`grid gap-5 ${
+                    compareMode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {compareMode === 'split' && (
+                    <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
+                      <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
+                        <span className="text-caption font-semibold text-ink">
+                          Your submission (
+                          {REFERENCE_LANG_SHORT[debrief.language] ||
+                            LANG_LABEL[debrief.language] ||
+                            debrief.language ||
+                            'Python'}
+                          )
+                        </span>
+                      </div>
+                      {finalCode.trim() ? (
+                        <Suspense
+                          fallback={
+                            <div className="flex h-[420px] items-center justify-center font-mono text-caption text-ink-muted">
+                              Loading code viewer…
+                            </div>
+                          }
+                        >
+                          <DebriefCodeViewer
+                            language={debrief.language || 'python'}
+                            code={finalCode}
+                            className="h-[420px] w-full overflow-hidden bg-canvas"
+                          />
+                        </Suspense>
+                      ) : (
+                        <div className="flex h-[420px] items-center justify-center p-6 text-center text-caption text-ink-muted">
+                          No submitted code was saved for this session.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
+                    <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
+                      <span className="text-caption font-semibold text-ink">
+                        Optimal reference ({REFERENCE_LANG_SHORT[refLang] || refLang})
+                      </span>
+                      {referenceSolution.time_complexity && (
+                        <span className="font-mono text-caption text-primary-600 dark:text-primary-400">
+                          {referenceSolution.time_complexity}
+                        </span>
+                      )}
+                    </div>
+                    <Suspense
+                      fallback={
+                        <div className="flex h-[420px] items-center justify-center font-mono text-caption text-ink-muted">
+                          Loading code viewer…
+                        </div>
+                      }
+                    >
+                      <DebriefCodeViewer
+                        language={refLang}
+                        code={activeReferenceCode}
+                        className="h-[420px] w-full overflow-hidden bg-canvas"
+                      />
+                    </Suspense>
+                  </div>
+                </div>
+
+                {referenceSolution.edge_cases && (
+                  <div className="flex items-start gap-2.5 border-t border-hairline pt-4 text-caption text-ink-muted">
+                    <Info
+                      size={16}
+                      className="mt-0.5 shrink-0 text-primary-600 dark:text-primary-400"
+                      aria-hidden="true"
+                    />
+                    <p className="text-pretty">
+                      <strong className="font-semibold text-ink">Key edge cases: </strong>
+                      {referenceSolution.edge_cases}
+                    </p>
+                  </div>
+                )}
+
+                {referenceSolution.guide_markdown && (
+                  <div className="border-t border-hairline pt-5 text-body text-ink">
+                    <Markdown text={referenceSolution.guide_markdown} />
+                  </div>
+                )}
+              </>
+            )}
+            </TabPanel>
+          )}
+
+          <TabPanel
+            value="copilot"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
@@ -619,8 +935,8 @@ export default function Debrief({
                 ))}
               </ol>
             )}
-          </section>
-        )}
+          </TabPanel>
+        </Tabs>
       </div>
     </div>
   )

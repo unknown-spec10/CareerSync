@@ -224,6 +224,8 @@ export function useProfileOverview({ editing = false }) {
       profile,
       accountActive: user ? user.is_active !== false : true,
       userEmail: user?.email || '',
+      pendingEmail: user?.pending_email || '',
+      isVerified: user ? user.is_verified !== false : true,
       hasPassword: user ? user.has_password !== false : true,
       resumeData,
       recommendations,

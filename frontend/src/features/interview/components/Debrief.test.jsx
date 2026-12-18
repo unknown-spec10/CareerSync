@@ -8,8 +8,13 @@ const codeViewerSpy = vi.fn(({ language, code }) => (
   </div>
 ))
 
-const whiteboardViewerSpy = vi.fn(({ sceneJson }) => (
-  <div data-testid="mock-whiteboard-viewer">{sceneJson}</div>
+const whiteboardViewerSpy = vi.fn(({ sceneJson, describedById }) => (
+  <div
+    data-testid="mock-whiteboard-viewer"
+    aria-describedby={describedById || undefined}
+  >
+    {sceneJson}
+  </div>
 ))
 
 vi.mock('./DebriefCodeViewer', () => ({
@@ -265,7 +270,14 @@ describe('Debrief', () => {
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('tab', { name: 'Design notes' }))
-    expect(await screen.findByTestId('mock-whiteboard-viewer')).toHaveTextContent(savedScene)
+    const viewer = await screen.findByTestId('mock-whiteboard-viewer')
+    expect(viewer).toHaveTextContent(savedScene)
+    const describedById = viewer.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    const summaryEl = document.getElementById(describedById)
+    expect(summaryEl).toBeInTheDocument()
+    expect(summaryEl).toHaveTextContent('Components: Ingest API')
+    expect(screen.getByText('Diagram text summary')).toBeInTheDocument()
     expect(screen.getByText(/At-least-once delivery/)).toBeInTheDocument()
     expect(codeViewerSpy).not.toHaveBeenCalled()
 
@@ -291,6 +303,365 @@ describe('Debrief', () => {
     )
     await user.click(screen.getByRole('tab', { name: 'Design notes' }))
     expect(screen.getByText('Legacy text only')).toBeInTheDocument()
+    expect(screen.queryByText('Diagram text summary')).not.toBeInTheDocument()
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
+  })
+
+  it('computes a fallback diagram summary when persisted summary is absent or unlabeled', async () => {
+    const user = userEvent.setup()
+    const labeledScene = JSON.stringify({
+      version: 1,
+      elements: [
+        { id: 'box1', type: 'rectangle', x: 0, y: 0 },
+        { id: 't1', type: 'text', containerId: 'box1', text: 'API Gateway' },
+        { id: 'box2', type: 'rectangle', x: 200, y: 0 },
+        { id: 't2', type: 'text', containerId: 'box2', text: 'Worker Queue' },
+        {
+          id: 'arr1',
+          type: 'arrow',
+          x: 100,
+          y: 0,
+          startBinding: { elementId: 'box1' },
+          endBinding: { elementId: 'box2' },
+        },
+      ],
+    })
+
+    const { unmount } = render(
+      <Debrief
+        title="Event Pipeline"
+        mode="discussion"
+        debrief={{
+          ...debrief,
+          language: 'notes',
+          final_code: 'Async ingestion',
+          whiteboard: {
+            scene_json: labeledScene,
+            summary: '',
+            element_count: 5,
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    const viewer = await screen.findByTestId('mock-whiteboard-viewer')
+    const describedById = viewer.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    const summaryEl = document.getElementById(describedById)
+    expect(summaryEl).toHaveTextContent('Components: API Gateway, Worker Queue')
+    expect(summaryEl).toHaveTextContent('API Gateway -> Worker Queue')
+
+    unmount()
+    vi.clearAllMocks()
+
+    const unlabeledScene = JSON.stringify({
+      version: 1,
+      elements: [{ id: 'box1', type: 'rectangle', x: 0, y: 0 }],
+    })
+
+    render(
+      <Debrief
+        title="Sketch Only"
+        mode="discussion"
+        debrief={{
+          ...debrief,
+          language: 'notes',
+          final_code: 'Rough sketch',
+          whiteboard: {
+            scene_json: unlabeledScene,
+            element_count: 1,
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    const unlabeledViewer = await screen.findByTestId('mock-whiteboard-viewer')
+    const unlabeledDescribedById = unlabeledViewer.getAttribute('aria-describedby')
+    expect(unlabeledDescribedById).toBeTruthy()
+    expect(document.getElementById(unlabeledDescribedById)).toHaveTextContent(
+      'Unlabeled diagram (1 element)'
+    )
+  })
+
+  it('supports roving tabIndex, ARIA panel linkage, and Arrow/Home/End navigation across debrief tabs', async () => {
+    const user = userEvent.setup()
+    render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+
+    expect(screen.getByRole('tablist', { name: 'Debrief sections' })).toBeInTheDocument()
+
+    const overviewTab = screen.getByRole('tab', { name: 'Overview' })
+    const transcriptTab = screen.getByRole('tab', { name: 'Transcript' })
+    const codeTab = screen.getByRole('tab', { name: 'Submitted code' })
+    const copilotTab = screen.getByRole('tab', { name: 'AI Assistant' })
+
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true')
+    expect(overviewTab).toHaveAttribute('tabindex', '0')
+    expect(overviewTab).toHaveAttribute('aria-controls', 'debrief-overview-panel')
+    expect(transcriptTab).toHaveAttribute('tabindex', '-1')
+    expect(codeTab).toHaveAttribute('tabindex', '-1')
+    expect(copilotTab).toHaveAttribute('tabindex', '-1')
+
+    const initialPanel = screen.getByRole('tabpanel')
+    expect(initialPanel).toHaveAttribute('id', 'debrief-overview-panel')
+    expect(initialPanel).toHaveAttribute('aria-labelledby', overviewTab.getAttribute('id'))
+
+    overviewTab.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(transcriptTab).toHaveFocus()
+    expect(transcriptTab).toHaveAttribute('aria-selected', 'true')
+    expect(transcriptTab).toHaveAttribute('tabindex', '0')
+    expect(overviewTab).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-transcript-panel')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', transcriptTab.getAttribute('id'))
+
+    await user.keyboard('{End}')
+    expect(copilotTab).toHaveFocus()
+    expect(copilotTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-copilot-panel')
+
+    await user.keyboard('{ArrowLeft}')
+    expect(codeTab).toHaveFocus()
+    expect(codeTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-code-panel')
+
+    await user.keyboard('{Home}')
+    expect(overviewTab).toHaveFocus()
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-overview-panel')
+  })
+
+  it('renders and exports a behavioral STAR debrief with Story notes and four STAR categories', async () => {
+    const user = userEvent.setup()
+    const behavioralDebrief = {
+      session_id: 'sess-beh-1',
+      status: 'READY',
+      language: 'notes',
+      final_code: 'Situation: Q3 roadmap conflict.\nAction: Ran trade-off review.\nResult: Shipped on time.',
+      transcript: [
+        { role: 'interviewer', ts: '00:45', text: 'Tell me about the conflict.' },
+        { role: 'candidate', ts: '02:10', text: 'I aligned both leads around customer retention metrics.' },
+      ],
+      executive_summary: 'Clear STAR arc with measurable business impact.',
+      rubric: {
+        story_structure_star: { score: 4.5, max: 5, summary: 'Concise Situation, Task, Action, Result.' },
+        ownership_impact: { score: 4.0, max: 5, summary: 'Clear individual decisions and metrics.' },
+        reflection_growth: { score: 3.5, max: 5, summary: 'Named one concrete follow-up habit.' },
+        communication: { score: 5.0, max: 5, summary: 'Direct and easy to follow.' },
+      },
+      key_moments: [
+        { id: 'm1', timestamp: '02:10', headline: 'Anchored on retention metrics', code_diff: '', note: 'Resolved stalemate.' },
+      ],
+      study_plan: [{ title: 'Deepen reflection', detail: 'State what you would change earlier.' }],
+    }
+
+    render(
+      <Debrief
+        title="Resolve a Cross-Functional Roadmap Conflict"
+        mode="behavioral"
+        role={{ source: 'manual', title: 'Product Manager', company: null, skills: [] }}
+        debrief={behavioralDebrief}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('STAR Story Structure')).toBeInTheDocument()
+    expect(screen.getByText('Ownership & Impact')).toBeInTheDocument()
+    expect(screen.getByText('Reflection & Growth')).toBeInTheDocument()
+    expect(screen.getByText('Communication')).toBeInTheDocument()
+    expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'AI Assistant' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Product Manager — Behavioral \(STAR\)/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Story notes' }))
+    expect(screen.getByText(/Q3 roadmap conflict/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+    expect(whiteboardViewerSpy).not.toHaveBeenCalled()
+
+    const md = buildDebriefMarkdown({
+      title: 'Resolve a Cross-Functional Roadmap Conflict',
+      debrief: behavioralDebrief,
+      mode: 'behavioral',
+      role: { title: 'Product Manager' },
+    })
+    expect(md).toContain('- **Interview type:** Behavioral (STAR)')
+    expect(md).not.toContain('- **Language:**')
+    expect(md).toContain('### STAR Story Structure — 4.5 / 5 (90%)')
+    expect(md).toContain('### Ownership & Impact — 4.0 / 5 (80%)')
+    expect(md).toContain('### Reflection & Growth — 3.5 / 5 (70%)')
+    expect(md).toContain('## Story Notes')
+    expect(md).toContain('Situation: Q3 roadmap conflict.')
+    expect(md).not.toContain('## AI Assistant')
+  })
+
+  it('renders Reference solution tab for coding debriefs with language switching, side-by-side compare, copy, and Markdown export', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    const debriefWithRef = {
+      ...debrief,
+      language: 'javascript',
+      final_code: 'class RateLimiter { allow() { return true; } }\n',
+      reference_solution: {
+        time_complexity: 'O(1) amortized',
+        space_complexity: 'O(C * L)',
+        summary: 'Maintain a per-client queue of admitted timestamps and pop expired entries.',
+        edge_cases: 'Rejected requests are never stored.',
+        guide_markdown: '## Approach & Intuition\nUse a per-client deque to evict old entries.',
+        code: {
+          python: 'class RateLimiter:\n    def allow(self, client_id, ts):\n        return True\n',
+          javascript: 'class RateLimiter {\n  allow(clientId, ts) { return true; }\n}\n',
+          cpp: 'class RateLimiter { public: bool allow(const std::string&, long long) { return true; } };\n',
+        },
+      },
+    }
+
+    render(<Debrief title="Rate Limiter" debrief={debriefWithRef} onNewMock={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'Reference solution' }))
+    expect(screen.getByText('Time: O(1) amortized')).toBeInTheDocument()
+    expect(screen.getByText('Space: O(C * L)')).toBeInTheDocument()
+    expect(screen.getByText(/Rejected requests are never stored/)).toBeInTheDocument()
+    expect(screen.getByText(/Use a per-client deque/)).toBeInTheDocument()
+
+    // Defaults to session language (JavaScript) and Side-by-side mode (2 viewers).
+    expect(screen.getByRole('button', { name: 'JavaScript' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Your submission (JavaScript)')).toBeInTheDocument()
+    expect(screen.getByText('Optimal reference (JavaScript)')).toBeInTheDocument()
+    expect(await screen.findAllByTestId('mock-code-viewer')).toHaveLength(2)
+
+    // Switch reference language to C++ — submission pane stays JavaScript, reference switches to C++.
+    await user.click(screen.getByRole('button', { name: 'C++' }))
+    expect(screen.getByRole('button', { name: 'C++' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Optimal reference (C++)')).toBeInTheDocument()
+    const viewers = screen.getAllByTestId('mock-code-viewer')
+    expect(viewers[0]).toHaveAttribute('data-language', 'javascript')
+    expect(viewers[1]).toHaveAttribute('data-language', 'cpp')
+
+    // Copy reference copies the currently selected language (C++).
+    await user.click(screen.getByRole('button', { name: 'Copy reference' }))
+    expect(writeText).toHaveBeenCalledWith(debriefWithRef.reference_solution.code.cpp)
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+
+    // Toggle to Reference only hides submission pane.
+    await user.click(screen.getByRole('button', { name: 'Reference only' }))
+    expect(screen.queryByText('Your submission (JavaScript)')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('mock-code-viewer')).toHaveLength(1)
+
+    // Markdown export includes Reference Solution in session language (JavaScript).
+    const md = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief: debriefWithRef,
+      mode: 'coding',
+    })
+    expect(md).toContain('## Reference Solution')
+    expect(md).toContain('- **Time complexity:** O(1) amortized')
+    expect(md).toContain('- **Space complexity:** O(C * L)')
+    expect(md).toContain('### Optimal Implementation (JavaScript)')
+    expect(md).toContain('```javascript')
+    expect(md).toContain('allow(clientId, ts)')
+    expect(md).toContain('**Key edge cases:** Rejected requests are never stored.')
+
+    // Markdown export degrades cleanly when reference_solution is absent.
+    const mdWithoutRef = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief,
+      mode: 'coding',
+    })
+    expect(mdWithoutRef).not.toContain('## Reference Solution')
+    expect(mdWithoutRef).not.toContain('## Model Architecture')
+  })
+
+  it('never renders or exports reference solutions for behavioral debriefs', () => {
+    const leakedBehavioral = {
+      session_id: 'sess-beh-ref',
+      status: 'READY',
+      language: 'notes',
+      final_code: 'Situation: Turnaround.',
+      executive_summary: 'Good story.',
+      rubric: {
+        story_structure_star: { score: 4, max: 5, summary: 'Clear.' },
+        ownership_impact: { score: 4, max: 5, summary: 'Owned.' },
+        reflection_growth: { score: 3, max: 5, summary: 'Learned.' },
+        communication: { score: 4, max: 5, summary: 'Good.' },
+      },
+      reference_solution: {
+        summary: 'LEAKED BEHAVIORAL SUMMARY',
+        guide_markdown: 'LEAKED BEHAVIORAL GUIDE',
+        code: { python: 'print("LEAKED BEHAVIORAL CODE")' },
+      },
+    }
+    render(
+      <Debrief
+        title="Resolve a Conflict"
+        mode="behavioral"
+        role={{ source: 'manual', title: 'Product Manager', company: null, skills: [] }}
+        debrief={leakedBehavioral}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('tab', { name: /reference|model architecture/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/LEAKED BEHAVIORAL/)).not.toBeInTheDocument()
+    const md = buildDebriefMarkdown({
+      title: 'Resolve a Conflict',
+      mode: 'behavioral',
+      debrief: leakedBehavioral,
+    })
+    expect(md).not.toContain('LEAKED BEHAVIORAL')
+    expect(md).not.toContain('## Reference Solution')
+    expect(md).not.toContain('## Model Architecture')
+  })
+
+  it('renders Model architecture tab in discussion mode alongside scratchpad notes and exports to Markdown', async () => {
+    const user = userEvent.setup()
+    const discussionWithRef = {
+      ...debrief,
+      language: 'notes',
+      final_code: 'My notes:\n- Outbox pattern\n- Per-endpoint circuit breaker',
+      reference_solution: {
+        time_complexity: null,
+        space_complexity: null,
+        summary: 'Decouple ingestion from delivery with a durable log and per-endpoint isolation.',
+        edge_cases: null,
+        guide_markdown: '## Architecture Overview\nSign every webhook with HMAC-SHA256.',
+        code: {},
+      },
+    }
+
+    render(
+      <Debrief
+        title="Design a Reliable Webhook Delivery System"
+        mode="discussion"
+        debrief={discussionWithRef}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('tab', { name: 'Reference solution' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
+    expect(screen.getByText('Your scratchpad notes')).toBeInTheDocument()
+    expect(screen.getByText(/Outbox pattern/)).toBeInTheDocument()
+    expect(screen.getByText(/Sign every webhook with HMAC-SHA256/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Guide only' }))
+    expect(screen.queryByText('Your scratchpad notes')).not.toBeInTheDocument()
+
+    const md = buildDebriefMarkdown({
+      title: 'Design a Reliable Webhook Delivery System',
+      debrief: discussionWithRef,
+      mode: 'discussion',
+    })
+    expect(md).toContain('## Model Architecture')
+    expect(md).toContain('Sign every webhook with HMAC-SHA256.')
+    expect(md).not.toContain('## Reference Solution')
   })
 })

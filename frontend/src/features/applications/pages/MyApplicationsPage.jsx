@@ -11,8 +11,11 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
+import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
@@ -20,6 +23,7 @@ import ApplicationTracker, {
   groupApplicationsByLane,
   mapStatusToColumn,
 } from '../components/ApplicationTracker'
+import ApplicationFormFields from '../components/ApplicationFormFields'
 
 const SOURCE_FILTERS = [
   { id: 'all', label: 'All' },
@@ -35,6 +39,7 @@ const EMPTY_EXTERNAL_FORM = {
   salary_range: '',
   external_url: '',
   student_notes: '',
+  cover_letter: '',
 }
 
 function toDateInputValue(value) {
@@ -51,6 +56,20 @@ function parseInterviewTimestamp(value) {
     : new Date(String(value))
   const ms = date.getTime()
   return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms
+}
+
+function validateExternalUrl(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Enter a full http(s) URL (for example https://company.com/careers).'
+    }
+    return ''
+  } catch {
+    return 'Enter a full http(s) URL (for example https://company.com/careers).'
+  }
 }
 
 export default function MyApplicationsPage() {
@@ -97,15 +116,28 @@ export default function MyApplicationsPage() {
   // Add External Job modal state.
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [externalForm, setExternalForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [externalFieldErrors, setExternalFieldErrors] = useState({})
+  const [externalSubmitError, setExternalSubmitError] = useState('')
   const [creatingExternal, setCreatingExternal] = useState(false)
+  const [externalCoverGenerating, setExternalCoverGenerating] = useState(false)
+  const extTitleRef = useRef(null)
+  const extCompanyRef = useRef(null)
+  const extUrlRef = useRef(null)
 
   // Application Details & Notes modal state.
   const [detailTarget, setDetailTarget] = useState(null)
   const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
+  const [detailFieldErrors, setDetailFieldErrors] = useState({})
+  const [detailSubmitError, setDetailSubmitError] = useState('')
   const [savingDetails, setSavingDetails] = useState(false)
+  const [detailCoverGenerating, setDetailCoverGenerating] = useState(false)
+  const detailTitleRef = useRef(null)
+  const detailCompanyRef = useRef(null)
+  const detailUrlRef = useRef(null)
 
   // Delete external application confirmation dialog state.
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
   const [deletingExternal, setDeletingExternal] = useState(false)
 
   const filteredApplications = useMemo(() => {
@@ -243,19 +275,60 @@ export default function MyApplicationsPage() {
 
   const handleOpenAddModal = () => {
     setExternalForm(EMPTY_EXTERNAL_FORM)
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
     setAddModalOpen(true)
+  }
+
+  const handleCloseAddModal = () => {
+    if (creatingExternal || externalCoverGenerating) return
+    setAddModalOpen(false)
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
+  }
+
+  const handleExternalFieldChange = (field, value) => {
+    setExternalForm((prev) => ({ ...prev, [field]: value }))
+    if (externalFieldErrors[field]) {
+      setExternalFieldErrors((prev) => ({ ...prev, [field]: '' }))
+    }
+    if (externalSubmitError) setExternalSubmitError('')
+  }
+
+  const handleDetailFieldChange = (field, value) => {
+    setDetailForm((prev) => ({ ...prev, [field]: value }))
+    if (detailFieldErrors[field]) {
+      setDetailFieldErrors((prev) => ({ ...prev, [field]: '' }))
+    }
+    if (detailSubmitError) setDetailSubmitError('')
   }
 
   const handleCreateExternal = async (e) => {
     e.preventDefault()
-    if (creatingExternal) return
+    if (creatingExternal || externalCoverGenerating) return
     const title = externalForm.external_title.trim()
     const company = externalForm.external_company.trim()
-    if (!title || !company) {
-      toast.error('Please enter both a job title and a company name.')
+    const nextErrors = {}
+    if (!title) nextErrors.external_title = 'Please enter a job title.'
+    if (!company) nextErrors.external_company = 'Please enter a company name.'
+    const urlError = validateExternalUrl(externalForm.external_url)
+    if (urlError) nextErrors.external_url = urlError
+    if (Object.keys(nextErrors).length > 0) {
+      setExternalFieldErrors(nextErrors)
+      setExternalSubmitError('')
+      focusFirstInvalidField(
+        {
+          external_title: extTitleRef,
+          external_company: extCompanyRef,
+          external_url: extUrlRef,
+        },
+        nextErrors
+      )
       return
     }
 
+    setExternalFieldErrors({})
+    setExternalSubmitError('')
     setCreatingExternal(true)
     try {
       await api.post('/api/student/applications/external', {
@@ -266,15 +339,20 @@ export default function MyApplicationsPage() {
         salary_range: externalForm.salary_range.trim() || null,
         external_url: externalForm.external_url.trim() || null,
         student_notes: externalForm.student_notes.trim() || null,
+        cover_letter: externalForm.cover_letter.trim() || null,
       })
       toast.success('External job application added.')
       setAddModalOpen(false)
       setExternalForm(EMPTY_EXTERNAL_FORM)
+      setExternalFieldErrors({})
+      setExternalSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to add external application. Please try again.'))
+      setExternalSubmitError(
+        getApiError(err, 'Failed to add external application. Please try again.')
+      )
     } finally {
       setCreatingExternal(false)
     }
@@ -288,6 +366,8 @@ export default function MyApplicationsPage() {
         : normalized === 'reviewing'
           ? 'under_review'
           : normalized
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
     setDetailTarget(app)
     setDetailForm({
       external_title: app.job_title || app.title || '',
@@ -297,12 +377,20 @@ export default function MyApplicationsPage() {
       salary_range: app.salary_range || '',
       external_url: app.external_url || '',
       student_notes: app.student_notes || '',
+      cover_letter: app.cover_letter || '',
     })
+  }
+
+  const handleCloseDetails = () => {
+    if (savingDetails || deletingExternal || detailCoverGenerating) return
+    setDetailTarget(null)
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
   }
 
   const handleSaveDetails = async (e) => {
     e.preventDefault()
-    if (!detailTarget || savingDetails) return
+    if (!detailTarget || savingDetails || detailCoverGenerating) return
     const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
 
     const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
@@ -321,25 +409,46 @@ export default function MyApplicationsPage() {
     if (isExternal) {
       const title = detailForm.external_title.trim()
       const company = detailForm.external_company.trim()
-      if (!title || !company) {
-        toast.error('Please enter both a job title and a company name.')
+      const nextErrors = {}
+      if (!title) nextErrors.external_title = 'Please enter a job title.'
+      if (!company) nextErrors.external_company = 'Please enter a company name.'
+      const urlError = validateExternalUrl(detailForm.external_url)
+      if (urlError) nextErrors.external_url = urlError
+      if (Object.keys(nextErrors).length > 0) {
+        setDetailFieldErrors(nextErrors)
+        setDetailSubmitError('')
+        focusFirstInvalidField(
+          {
+            external_title: detailTitleRef,
+            external_company: detailCompanyRef,
+            external_url: detailUrlRef,
+          },
+          nextErrors
+        )
         return
       }
       payload.external_title = title
       payload.external_company = company
       payload.external_url = detailForm.external_url.trim() || null
     }
+    payload.cover_letter = detailForm.cover_letter.trim() || null
 
+    setDetailFieldErrors({})
+    setDetailSubmitError('')
     setSavingDetails(true)
     try {
       await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
       toast.success('Application details saved.')
       setDetailTarget(null)
+      setDetailFieldErrors({})
+      setDetailSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to save application details. Please try again.'))
+      setDetailSubmitError(
+        getApiError(err, 'Failed to save application details. Please try again.')
+      )
     } finally {
       setSavingDetails(false)
     }
@@ -347,17 +456,23 @@ export default function MyApplicationsPage() {
 
   const handleConfirmDeleteExternal = async () => {
     if (!deleteTarget || deletingExternal) return
+    setDeleteError('')
     setDeletingExternal(true)
     try {
       await api.delete(`/api/student/applications/${deleteTarget.application_id}`)
       toast.success('External application deleted.')
       setDeleteTarget(null)
+      setDeleteError('')
       setDetailTarget(null)
+      setDetailFieldErrors({})
+      setDetailSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
       console.error(err)
-      toast.error(getApiError(err, 'Failed to delete external application. Please try again.'))
+      setDeleteError(
+        getApiError(err, 'Failed to delete external application. Please try again.')
+      )
     } finally {
       setDeletingExternal(false)
     }
@@ -479,9 +594,9 @@ export default function MyApplicationsPage() {
 
             {/* Recent Activity */}
             <div>
-              <h3 className="app-section-title mb-4">
+              <Heading level={2} variant="section" className="mb-4">
                 Recent Activity
-              </h3>
+              </Heading>
               <div className="surface-card overflow-hidden">
                 {loading ? (
                   <div className="divide-y divide-hairline">
@@ -509,7 +624,7 @@ export default function MyApplicationsPage() {
                       const rowContent = (
                         <>
                           <div className="flex items-center gap-4 min-w-0">
-                            <div className={`w-8 h-8 rounded-pill flex items-center justify-center flex-shrink-0 ${item.colorClass}`}>
+                            <div className={`w-8 h-8 rounded-pill flex items-center justify-center shrink-0 ${item.colorClass}`}>
                               <item.Icon className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
@@ -524,7 +639,7 @@ export default function MyApplicationsPage() {
                               )}
                             </div>
                           </div>
-                          {item.job_id && <ChevronRight className="w-4 h-4 text-ink-subtle flex-shrink-0" />}
+                          {item.job_id && <ChevronRight className="w-4 h-4 text-ink-subtle shrink-0" />}
                         </>
                       )
                       return (
@@ -555,15 +670,15 @@ export default function MyApplicationsPage() {
 
             {/* Upcoming Interviews */}
             <div className="app-reveal surface-card p-5" style={{ '--reveal-delay': '100ms' }}>
-              <h3 className="font-semibold text-ink mb-4 flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-ink mb-4 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-primary-600 dark:text-primary-400" />
                 Upcoming Interviews
-              </h3>
+              </Heading>
               {loading ? (
                 <div className="space-y-4 animate-pulse">
                   {[0, 1].map(i => (
                     <div key={i} className="flex gap-3">
-                      <div className="w-10 h-10 rounded-card bg-surface-sunken flex-shrink-0" />
+                      <div className="w-10 h-10 rounded-card bg-surface-sunken shrink-0" />
                       <div className="flex-1 space-y-2">
                         <div className="h-3 bg-surface-sunken rounded-card w-3/4" />
                         <div className="h-3 bg-surface-sunken rounded-card w-1/2" />
@@ -585,13 +700,13 @@ export default function MyApplicationsPage() {
                     const interviewLabel = formatCalendarDate(app.interview_date)
                     return (
                       <li key={app.application_id ?? app.id ?? idx} className="flex gap-3 items-start">
-                        <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center flex-shrink-0">
+                        <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center shrink-0">
                           <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
                         </div>
                         <div className="min-w-0">
-                          <h4 className="text-caption font-semibold text-ink truncate">
+                          <Heading level={3} className="text-caption font-semibold text-ink truncate">
                             {app.job_title || app.title}
-                          </h4>
+                          </Heading>
                           <p className="text-caption text-ink-muted truncate">
                             {app.company}
                             {interviewLabel ? ` • ${interviewLabel}` : ''}
@@ -612,10 +727,10 @@ export default function MyApplicationsPage() {
 
             {/* AI Coach Activity / Recommended Actions */}
             <div className="app-reveal surface-card p-5" style={{ '--reveal-delay': '200ms' }}>
-              <h3 className="font-semibold text-ink mb-4 flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-ink mb-4 flex items-center gap-2">
                 <Zap className="w-4 h-4 text-primary-600 dark:text-primary-400" />
                 Recommended Actions
-              </h3>
+              </Heading>
               <ul className="space-y-2">
                 {[
                   { Icon: BrainCircuit, label: 'Practice for technical round', to: '/dashboard/interview' },
@@ -640,9 +755,9 @@ export default function MyApplicationsPage() {
 
             {/* Quick stats */}
             <div className="app-reveal rounded-panel bg-primary-800 p-5 shadow-soft-sm text-white" style={{ '--reveal-delay': '300ms' }}>
-              <h3 className="font-semibold mb-3 flex items-center gap-2">
+              <Heading level={2} className="font-semibold mb-3 flex items-center gap-2">
                 <Briefcase className="w-4 h-4" /> Application Summary
-              </h3>
+              </Heading>
               {loading ? (
                 <div className="space-y-2 animate-pulse">
                   {[0, 1, 2].map(i => <div key={i} className="h-4 bg-primary-700/50 rounded-card" />)}
@@ -674,18 +789,18 @@ export default function MyApplicationsPage() {
       {/* Add External Job Modal */}
       <Modal
         isOpen={addModalOpen}
-        onClose={() => {
-          if (!creatingExternal) setAddModalOpen(false)
-        }}
+        onClose={handleCloseAddModal}
         title="Add External Job"
+        error={externalSubmitError}
         size="md"
-        closeOnOverlayClick={!creatingExternal}
+        className="!max-w-[660px]"
+        closeOnOverlayClick={!creatingExternal && !externalCoverGenerating}
         footer={
           <div className="flex items-center justify-end gap-3">
             <button
               type="button"
-              disabled={creatingExternal}
-              onClick={() => setAddModalOpen(false)}
+              disabled={creatingExternal || externalCoverGenerating}
+              onClick={handleCloseAddModal}
               className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancel
@@ -693,7 +808,7 @@ export default function MyApplicationsPage() {
             <button
               type="submit"
               form="add-external-job-form"
-              disabled={creatingExternal}
+              disabled={creatingExternal || externalCoverGenerating}
               className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               {creatingExternal ? 'Adding...' : 'Add Application'}
@@ -701,137 +816,60 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
-        <form id="add-external-job-form" onSubmit={handleCreateExternal} className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-job-title" className="text-caption font-medium text-ink">
-                Job Title
-              </label>
-              <input
-                id="ext-job-title"
-                type="text"
-                required
-                maxLength={255}
-                value={externalForm.external_title}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_title: e.target.value }))}
-                placeholder="e.g. Software Engineer"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-company" className="text-caption font-medium text-ink">
-                Company
-              </label>
-              <input
-                id="ext-company"
-                type="text"
-                required
-                maxLength={255}
-                value={externalForm.external_company}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_company: e.target.value }))}
-                placeholder="e.g. Stripe"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-stage" className="text-caption font-medium text-ink">
-                Stage
-              </label>
-              <select
-                id="ext-stage"
-                value={externalForm.status}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, status: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              >
-                <option value="applied">Applied</option>
-                <option value="interviewing">Interviewing</option>
-                <option value="offered">Offered</option>
-                <option value="rejected">Rejected</option>
-                <option value="withdrawn">Closed (Withdrawn)</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-interview-date" className="text-caption font-medium text-ink">
-                Interview Date
-              </label>
-              <input
-                id="ext-interview-date"
-                type="date"
-                value={externalForm.interview_date}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, interview_date: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-salary" className="text-caption font-medium text-ink">
-                Salary Range
-              </label>
-              <input
-                id="ext-salary"
-                type="text"
-                maxLength={120}
-                value={externalForm.salary_range}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, salary_range: e.target.value }))}
-                placeholder="e.g. $135k - $155k"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-url" className="text-caption font-medium text-ink">
-                External Job URL
-              </label>
-              <input
-                id="ext-url"
-                type="url"
-                maxLength={1000}
-                value={externalForm.external_url}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_url: e.target.value }))}
-                placeholder="https://company.com/careers"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="ext-notes" className="text-caption font-medium text-ink">
-              Student Notes
-            </label>
-            <textarea
-              id="ext-notes"
-              rows={3}
-              maxLength={5000}
-              value={externalForm.student_notes}
-              onChange={(e) => setExternalForm((prev) => ({ ...prev, student_notes: e.target.value }))}
-              placeholder="Interview prep topics, recruiter contact, or key requirements..."
-              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-            />
-          </div>
-        </form>
+        <ApplicationFormFields
+          formId="add-external-job-form"
+          idPrefix="ext"
+          values={externalForm}
+          onFieldChange={handleExternalFieldChange}
+          fieldErrors={externalFieldErrors}
+          fieldRefs={{
+            external_title: extTitleRef,
+            external_company: extCompanyRef,
+            external_url: extUrlRef,
+          }}
+          noValidate
+          onSubmit={handleCreateExternal}
+          showExternalFields
+          placeholders={{
+            title: 'e.g. Software Engineer',
+            company: 'e.g. Stripe',
+            notes: 'Interview prep topics, recruiter contact, or key requirements...',
+          }}
+        >
+          <CoverLetterComposer
+            showJobDescriptionInput
+            jobTitle={externalForm.external_title}
+            companyName={externalForm.external_company}
+            value={externalForm.cover_letter}
+            onChange={(val) => setExternalForm((prev) => ({ ...prev, cover_letter: val }))}
+            disabled={creatingExternal || externalCoverGenerating}
+            onGeneratingChange={setExternalCoverGenerating}
+            rows={5}
+            helperText="Draft, refine, and copy your cover letter for the external career portal, then save it with this application."
+          />
+        </ApplicationFormFields>
       </Modal>
 
       {/* Application Details & Notes Modal */}
       <Modal
         isOpen={Boolean(detailTarget)}
-        onClose={() => {
-          if (!savingDetails && !deletingExternal) setDetailTarget(null)
-        }}
+        onClose={handleCloseDetails}
         title={`Application Details — ${detailTarget?.company || detailTarget?.job_title || 'Application'}`}
+        error={detailSubmitError}
         size="md"
-        closeOnOverlayClick={!savingDetails && !deletingExternal}
+        className="!max-w-[660px]"
+        closeOnOverlayClick={!savingDetails && !deletingExternal && !detailCoverGenerating}
         footer={
           <div className="flex items-center justify-between gap-3">
             <div>
               {detailIsExternal && (
                 <button
                   type="button"
-                  disabled={savingDetails || deletingExternal}
-                  onClick={() => setDeleteTarget(detailTarget)}
+                  disabled={savingDetails || deletingExternal || detailCoverGenerating}
+                  onClick={() => {
+                    setDeleteError('')
+                    setDeleteTarget(detailTarget)
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -842,8 +880,8 @@ export default function MyApplicationsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                disabled={savingDetails || deletingExternal}
-                onClick={() => setDetailTarget(null)}
+                disabled={savingDetails || deletingExternal || detailCoverGenerating}
+                onClick={handleCloseDetails}
                 className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Cancel
@@ -851,7 +889,7 @@ export default function MyApplicationsPage() {
               <button
                 type="submit"
                 form="application-details-form"
-                disabled={savingDetails || deletingExternal}
+                disabled={savingDetails || deletingExternal || detailCoverGenerating}
                 className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {savingDetails ? 'Saving...' : 'Save Changes'}
@@ -860,143 +898,63 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
-        <form id="application-details-form" onSubmit={handleSaveDetails} className="flex flex-col gap-4">
-          {detailIsExternal && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-job-title" className="text-caption font-medium text-ink">
-                  Job Title
-                </label>
-                <input
-                  id="detail-job-title"
-                  type="text"
-                  required
-                  maxLength={255}
-                  value={detailForm.external_title}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_title: e.target.value }))}
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-company" className="text-caption font-medium text-ink">
-                  Company
-                </label>
-                <input
-                  id="detail-company"
-                  type="text"
-                  required
-                  maxLength={255}
-                  value={detailForm.external_company}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_company: e.target.value }))}
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-stage" className="text-caption font-medium text-ink">
-                Stage
-              </label>
-              <select
-                id="detail-stage"
-                value={detailForm.status}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, status: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              >
-                {detailNormalizedStatus === 'accepted' && <option value="accepted">Accepted</option>}
-                {detailNormalizedStatus === 'declined' && <option value="declined">Offer declined</option>}
-                {detailNormalizedStatus === 'under_review' && (
-                  <option value="under_review">Under review</option>
-                )}
-                {detailNormalizedStatus === 'shortlisted' && (
-                  <option value="shortlisted">Shortlisted</option>
-                )}
-                <option value="applied">Applied</option>
-                <option value="interviewing">Interviewing</option>
-                <option value="offered">Offered</option>
-                <option value="rejected">Rejected</option>
-                <option value="withdrawn" disabled={detailIsTerminalForWithdraw}>
-                  Closed (Withdrawn)
-                </option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-interview-date" className="text-caption font-medium text-ink">
-                Interview Date
-              </label>
-              <input
-                id="detail-interview-date"
-                type="date"
-                value={detailForm.interview_date}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, interview_date: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className={`grid grid-cols-1 gap-4 ${detailIsExternal ? 'sm:grid-cols-2' : ''}`}>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-salary" className="text-caption font-medium text-ink">
-                Salary Range
-              </label>
-              <input
-                id="detail-salary"
-                type="text"
-                maxLength={120}
-                value={detailForm.salary_range}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, salary_range: e.target.value }))}
-                placeholder="e.g. $135k - $155k"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            {detailIsExternal && (
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-url" className="text-caption font-medium text-ink">
-                  External Job URL
-                </label>
-                <input
-                  id="detail-url"
-                  type="url"
-                  maxLength={1000}
-                  value={detailForm.external_url}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_url: e.target.value }))}
-                  placeholder="https://company.com/careers"
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="detail-notes" className="text-caption font-medium text-ink">
-              Student Notes
-            </label>
-            <textarea
-              id="detail-notes"
-              rows={3}
-              maxLength={5000}
-              value={detailForm.student_notes}
-              onChange={(e) => setDetailForm((prev) => ({ ...prev, student_notes: e.target.value }))}
-              placeholder="Focus areas, interview feedback, or follow-up tasks..."
-              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-            />
-          </div>
-        </form>
+        <ApplicationFormFields
+          formId="application-details-form"
+          idPrefix="detail"
+          values={detailForm}
+          onFieldChange={handleDetailFieldChange}
+          fieldErrors={detailFieldErrors}
+          fieldRefs={{
+            external_title: detailTitleRef,
+            external_company: detailCompanyRef,
+            external_url: detailUrlRef,
+          }}
+          noValidate
+          onSubmit={handleSaveDetails}
+          showExternalFields={detailIsExternal}
+          readOnlyStatus={detailNormalizedStatus}
+          disableWithdrawn={detailIsTerminalForWithdraw}
+          placeholders={{
+            notes: 'Focus areas, interview feedback, or follow-up tasks...',
+          }}
+        >
+          <CoverLetterComposer
+            jobId={detailIsExternal ? null : detailTarget?.job_id ?? null}
+            showJobDescriptionInput={detailIsExternal}
+            jobTitle={detailForm.external_title}
+            companyName={detailForm.external_company}
+            value={detailForm.cover_letter}
+            onChange={(val) => {
+              setDetailForm((prev) => ({ ...prev, cover_letter: val }))
+              if (detailSubmitError) setDetailSubmitError('')
+            }}
+            disabled={savingDetails || deletingExternal || detailCoverGenerating}
+            onGeneratingChange={setDetailCoverGenerating}
+            rows={5}
+            helperText={
+              detailIsExternal
+                ? 'Draft, refine, and copy your cover letter for the external career portal, then save it with this application.'
+                : 'Draft or refine your cover letter and save it with this application.'
+            }
+          />
+        </ApplicationFormFields>
       </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
         title="Delete external application?"
         message={`Are you sure you want to permanently delete ${deleteTarget?.job_title || deleteTarget?.title || 'this external role'} at ${deleteTarget?.company || deleteTarget?.company_name || 'this company'}?`}
+        error={deleteError}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         destructive
         loading={deletingExternal}
         onConfirm={handleConfirmDeleteExternal}
         onClose={() => {
-          if (!deletingExternal) setDeleteTarget(null)
+          if (!deletingExternal) {
+            setDeleteTarget(null)
+            setDeleteError('')
+          }
         }}
       />
 

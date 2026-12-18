@@ -302,6 +302,12 @@ class CreditService:
                 if custom_cost is not None
                 else CREDIT_CONFIG.get("RECOMMENDATION_REFRESH_COST", 5)
             )
+        elif activity_type == "cover_letter_generation":
+            cost = (
+                custom_cost
+                if custom_cost is not None
+                else CREDIT_CONFIG.get("COVER_LETTER_GENERATION_COST", 2)
+            )
         else:
             cost = 1  # Default
 
@@ -527,16 +533,26 @@ class CreditService:
             # Re-read the authoritative post-update values.
             self.db.refresh(account)
 
+            allowed_activity_types = set(getattr(CreditTransaction.activity_type.type, "enums", ()))
+            persisted_activity_type = (
+                activity_type
+                if not allowed_activity_types or activity_type in allowed_activity_types
+                else None
+            )
+            persisted_metadata = dict(transaction_metadata) if transaction_metadata else None
+            if persisted_activity_type is None and activity_type:
+                persisted_metadata = {**(persisted_metadata or {}), "activity_type": activity_type}
+
             transaction = CreditTransaction(
                 account_id=account.id,
                 transaction_type="spend",
                 amount=-cost,
                 balance_after=getattr(account, "current_credits", 0),
-                activity_type=activity_type,
+                activity_type=persisted_activity_type,
                 reference_id=reference_id,
                 reference_type=reference_type,
                 description=description or f"Spent {cost} credits on {activity_type}",
-                transaction_metadata=transaction_metadata,
+                transaction_metadata=persisted_metadata,
                 idempotency_key=idempotency_key,
             )
             self.db.add(transaction)
@@ -688,6 +704,7 @@ class CreditService:
             spend = self.db.get(CreditTransaction, spend_id)
             if spend is not None:
                 spend.transaction_metadata = {
+                    **(spend.transaction_metadata or {}),
                     RESERVATION_STATE_KEY: RESERVATION_RELEASED,
                     "refund_transaction_id": refund.id,
                 }
@@ -721,7 +738,10 @@ class CreditService:
         """Mark a reserved spend committed in its own commit."""
         spend = self.db.get(CreditTransaction, spend_id)
         if spend is not None:
-            spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
+            spend.transaction_metadata = {
+                **(spend.transaction_metadata or {}),
+                RESERVATION_STATE_KEY: RESERVATION_COMMITTED,
+            }
         commit_credits(
             self.db,
             context=f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})",
@@ -906,6 +926,7 @@ class CreditService:
                     if learning_path_config
                     else CREDIT_CONFIG["LEARNING_PATH_GENERATION_COST"]
                 ),
+                "cover_letter": CREDIT_CONFIG["COVER_LETTER_GENERATION_COST"],
             },
         }
 

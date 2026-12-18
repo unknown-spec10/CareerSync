@@ -4,6 +4,7 @@ import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import LiveRegion from '../../../shared/components/LiveRegion'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
@@ -228,7 +229,7 @@ const TransactionHistoryPage = () => {
       {/* Summary Card */}
       {!loadError && transactions.length > 0 && (
         <div className="surface-card mt-6 p-6">
-          <h3 className="app-section-title mb-4">Summary</h3>
+          <Heading level={2} variant="section" className="mb-4">Summary</Heading>
           <div className="grid grid-cols-3 gap-4">
             <div>
               <div className="text-caption text-ink-muted">Total Spent</div>

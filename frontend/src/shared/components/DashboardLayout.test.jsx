@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, within } from '@testing-library/react'
+import { render, screen, waitFor, act, within, fireEvent } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
 import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 import { logout } from '../utils/logout'
+import { getHeadingOutline } from '../../test/headingOrder'
 
 vi.mock('../api/api', () => ({
   default: {
@@ -257,7 +258,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('rebuilds the bell from the shared applications entry after a write invalidates it', async () => {
-    let applications = [{ id: 1, job_id: 11, status: 'applied' }]
+    let applications = [{ id: 1, job_id: 11, status: 'applied', job_title: 'Frontend Engineer' }]
     api.get.mockImplementation((url) => {
       if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
       if (url === '/api/credits/balance') {
@@ -270,26 +271,22 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     })
     renderLayout()
 
-    // The pipeline notification is derived from the shared read, not from a
-    // layout-private snapshot.
-    expect(
-      await screen.findByText(/tracking 1 active job application/i)
-    ).toBeInTheDocument()
+    await screen.findByText('available · 100/week')
+    const bell = screen.getByRole('button', { name: 'Notifications' })
+    expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
 
     // A status write on My Applications applied elsewhere; the server now
-    // reports two applications and the write invalidated the shared key.
+    // reports an interviewing application and the write invalidated the shared key.
     applications = [
       ...applications,
-      { id: 2, job_id: 12, status: 'interviewing' },
+      { id: 2, job_id: 12, status: 'interviewing', job_title: 'Backend Engineer' },
     ]
     act(() => invalidate(CACHE_KEYS.applications))
 
-    expect(
-      await screen.findByText(/tracking 2 active job applications/i)
-    ).toBeInTheDocument()
-    // The bell also picks up the newly interviewed application without any
-    // extra endpoint of its own.
-    expect(screen.getByText(/Interview Scheduled/i)).toBeInTheDocument()
+    // The bell picks up the newly interviewed application without any extra endpoint.
+    expect(await screen.findByText(/Interview Scheduled/i)).toBeInTheDocument()
+    expect(screen.getByText(/Backend Engineer/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Application Pipeline Active/i)).not.toBeInTheDocument()
   })
 
   it('does not request the student wallet for an admin session', async () => {
@@ -346,10 +343,10 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
   })
 
   it('exposes unread notification count on the header bell and clears it on open', async () => {
-    mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+    mockServer({ credits: { current_credits: 10, weekly_limit: 60 } })
     renderLayout()
 
-    // Student with loaded credits gets the Quota Available notice only = 1 unread
+    // Student below the 25% credit threshold gets the Low Credits Warning = 1 unread
     const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     expect(bell).toHaveAttribute('aria-expanded', 'false')
 
@@ -423,7 +420,7 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders background color dot classes with aria-hidden and omits fake timestamps', async () => {
+  it('renders background color dot classes with aria-hidden and omits passive cards and fake timestamps', async () => {
     mockStudentServer({
       credits: { current_credits: 10, weekly_limit: 100 },
       applications: [
@@ -439,17 +436,16 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     const panel = document.getElementById('notifications-panel')
     const warningRow = within(panel).getByRole('button', { name: /low credits warning/i })
-    const infoRow = within(panel).getByRole('button', { name: /application pipeline active/i })
     const interviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
 
+    expect(within(panel).queryByRole('button', { name: /application pipeline active/i })).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /quota available/i })).not.toBeInTheDocument()
+
     const warningDot = warningRow.querySelector('span[aria-hidden="true"]')
-    const infoDot = infoRow.querySelector('span[aria-hidden="true"]')
     const interviewDot = interviewRow.querySelector('span[aria-hidden="true"]')
 
     expect(warningDot).toHaveClass('bg-warning')
     expect(warningDot.className).not.toMatch(/\btext-/)
-    expect(infoDot).toHaveClass('bg-primary-500', 'dark:bg-primary-400')
-    expect(infoDot.className).not.toMatch(/\btext-/)
     expect(interviewDot).toHaveClass('bg-interactive-purple')
     expect(interviewDot.className).not.toMatch(/\btext-/)
 
@@ -459,10 +455,61 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     }
   })
 
-  it('renders the success dot class for healthy credit quota and opens CreditsDrawer on click', async () => {
+  it('keeps the bell quiet with an empty popover for healthy credits and non-interviewing applications', async () => {
+    let credits = { current_credits: 50, weekly_limit: 60 }
+    let applications = [{ id: 1, job_id: 11, status: 'applied', job_title: 'Frontend Engineer' }]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: credits })
+      if (url === '/api/credits/transactions') return Promise.resolve({ data: [] })
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications } })
+      return Promise.resolve({ data: {} })
+    })
+    renderLayoutWithPath()
+
+    await screen.findByText('available · 60/week')
+    const bell = screen.getByRole('button', { name: 'Notifications' })
+    expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
+
+    await act(async () => bell.click())
+    const panel = document.getElementById('notifications-panel')
+    expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
+    expect(within(panel).queryByText(/quota available/i)).not.toBeInTheDocument()
+    expect(within(panel).queryByText(/application pipeline active/i)).not.toBeInTheDocument()
+
+    // Routine credit spend above 25% and adding another non-interviewing app keep the bell quiet.
+    credits = { current_credits: 40, weekly_limit: 60 }
+    applications = [
+      ...applications,
+      { id: 2, job_id: 12, status: 'applied', job_title: 'Product Engineer' },
+    ]
+    act(() => {
+      invalidate(CACHE_KEYS.credits)
+      invalidate(CACHE_KEYS.applications)
+    })
+
+    await waitFor(() => expect(screen.getByText('40')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.bg-error')).not.toBeInTheDocument()
+  })
+
+  it('keys interviewing notices by application_id from the real applications API shape', async () => {
     mockStudentServer({
       credits: { current_credits: 60, weekly_limit: 60 },
-      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+      applications: [
+        { application_id: 101, job_id: 7, is_external: false, status: 'interviewing', job_title: 'API Engineer' },
+      ],
+    })
+    renderLayoutWithPath()
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+    await act(async () => bell.click())
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:101')
+  })
+
+  it('opens CreditsDrawer when clicking the low-credits alert', async () => {
+    mockStudentServer({
+      credits: { current_credits: 10, weekly_limit: 60 },
+      applications: [],
     })
     renderLayoutWithPath()
 
@@ -471,11 +518,8 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const quotaRow = within(panel).getByRole('button', { name: /quota available/i })
-    const successDot = quotaRow.querySelector('span[aria-hidden="true"]')
-    expect(successDot).toHaveClass('bg-success')
-
-    await act(async () => quotaRow.click())
+    const lowCreditsRow = within(panel).getByRole('button', { name: /low credits warning/i })
+    await act(async () => lowCreditsRow.click())
 
     expect(panel).toHaveAttribute('hidden')
     expect(bell).toHaveAttribute('aria-expanded', 'false')
@@ -483,20 +527,27 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(dialog).toHaveTextContent('credits available')
   })
 
-  it('navigates to /student/applications and closes popover when clicking a pipeline alert', async () => {
+  it('lists every interviewing application separately and navigates to /student/applications on click', async () => {
     mockStudentServer({
-      credits: { current_credits: 60, weekly_limit: 60 },
-      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+      credits: { current_credits: 42, weekly_limit: 60 },
+      applications: [
+        { id: 1, job_id: 11, status: 'applied', job_title: 'Backend Engineer' },
+        { id: 2, job_id: 12, status: 'interviewing', job_title: 'Frontend Engineer' },
+        { id: 3, job_id: 13, status: 'Interviewing', job_title: 'Full Stack Developer' },
+      ],
     })
     renderLayoutWithPath('/student/dashboard')
 
-    const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    const pipelineRow = within(panel).getByRole('button', { name: /application pipeline active/i })
-    await act(async () => pipelineRow.click())
+    const interviewRows = within(panel).getAllByRole('button', { name: /interview scheduled/i })
+    expect(interviewRows).toHaveLength(2)
+    expect(interviewRows[0]).toHaveTextContent('Frontend Engineer')
+    expect(interviewRows[1]).toHaveTextContent('Full Stack Developer')
+
+    await act(async () => interviewRows[0].click())
 
     expect(panel).toHaveAttribute('hidden')
     expect(bell).toHaveAttribute('aria-expanded', 'false')
@@ -522,16 +573,18 @@ describe('DashboardLayout — notifications and fallbacks', () => {
   })
 
   it('hides the welcome alert for returning students and when credits fail to load', async () => {
-    // Returning student with loaded credits
+    // Returning student with loaded healthy credits
     mockStudentServer({ credits: { current_credits: 60, weekly_limit: 60 }, applications: [] })
     const first = renderLayoutWithPath()
 
-    const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    await screen.findByText('available · 60/week')
+    const bell = screen.getByRole('button', { name: 'Notifications' })
+    expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
     expect(within(panel).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
+    expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
     first.unmount()
 
     // Credits read fails with 500 — must NOT show onboarding welcome prompt
@@ -548,12 +601,15 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(within(panelAfterError).queryByText(/welcome to careersync/i)).not.toBeInTheDocument()
   })
 
-  it('persists seen state across remounts and re-badges only when notifications change', async () => {
-    let applications = [{ id: 1, job_id: 11, status: 'applied' }]
+  it('persists seen state by stable IDs across remounts and ignores low-credit balance churn', async () => {
+    let credits = { current_credits: 12, weekly_limit: 60 }
+    let applications = [
+      { id: 1, job_id: 11, status: 'interviewing', job_title: 'Frontend Engineer' },
+    ]
     api.get.mockImplementation((url) => {
       if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
       if (url === '/api/credits/balance') {
-        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+        return Promise.resolve({ data: credits })
       }
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({ data: { applications } })
@@ -562,22 +618,24 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     })
 
     const first = renderLayoutWithPath()
-    const bell = screen.getByRole('button', { name: /notifications/i })
-    await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    expect(bell.querySelector('.bg-error')).toBeInTheDocument()
 
-    // Opening the bell marks the current fingerprint seen in localStorage.
+    // Opening the bell marks the current stable fingerprint seen in localStorage.
     await act(async () => bell.click())
     expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
-    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBeTruthy()
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('credits-low|interviewing-status:1')
     first.unmount()
 
-    // Remounting with the same notifications keeps the unread dot hidden.
+    // Spending more credits while still in the low-credit state keeps the dot hidden.
+    credits = { current_credits: 8, weekly_limit: 60 }
+    clearQueryCache()
     const second = renderLayoutWithPath()
-    await screen.findByText(/tracking 1 active job application/i)
-    const secondBell = screen.getByRole('button', { name: /notifications/i })
+    await screen.findByText('8')
+    const secondBell = screen.getByRole('button', { name: 'Notifications' })
     expect(secondBell.querySelector('.bg-error')).not.toBeInTheDocument()
 
-    // A new application changes the fingerprint and restores the unread dot.
+    // A second interviewing application changes the stable fingerprint and restores the unread dot.
     applications = [
       ...applications,
       { id: 2, job_id: 12, status: 'interviewing', job_title: 'Platform Engineer' },
@@ -586,16 +644,19 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     await waitFor(() => expect(secondBell.querySelector('.bg-error')).toBeInTheDocument())
 
-    // Clicking "Mark read" also persists the new fingerprint across remounts.
+    // Clicking "Mark read" persists the updated fingerprint across remounts.
     await act(async () => secondBell.click())
     const markRead = screen.getByRole('button', { name: /mark read/i })
     await act(async () => markRead.click())
     expect(secondBell.querySelector('.bg-error')).not.toBeInTheDocument()
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe(
+      'credits-low|interviewing-status:1|interviewing-status:2'
+    )
     second.unmount()
 
     renderLayoutWithPath()
-    await screen.findByText(/tracking 2 active job applications/i)
-    expect(screen.getByRole('button', { name: /notifications/i }).querySelector('.bg-error')).not.toBeInTheDocument()
+    await screen.findByText(/Platform Engineer/i)
+    expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.bg-error')).not.toBeInTheDocument()
   })
 
   it('falls back to in-memory seen state when localStorage throws', async () => {
@@ -615,8 +676,8 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     })
 
     mockStudentServer({
-      credits: { current_credits: 60, weekly_limit: 60 },
-      applications: [{ id: 1, job_id: 11, status: 'applied' }],
+      credits: { current_credits: 10, weekly_limit: 60 },
+      applications: [],
     })
     renderLayoutWithPath()
 
@@ -905,8 +966,8 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
 
     renderLayoutWithPath('/student/dashboard')
 
-    // 1 derived Quota Available + 1 unread job alert = 2 unread
-    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    // Only the 1 unread job alert counts (passive Quota Available is removed)
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     await act(async () => bell.click())
 
     await waitFor(() =>
@@ -917,7 +978,7 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     const panel = document.getElementById('notifications-panel')
     const alertRow = within(panel).getByRole('button', { name: /new match: frontend engineer/i })
     expect(alertRow).toHaveTextContent('Acme Robotics')
-    expect(within(panel).getByRole('button', { name: /quota available/i })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /quota available/i })).not.toBeInTheDocument()
 
     await act(async () => alertRow.click())
     expect(screen.getByTestId('current-path')).toHaveTextContent('/job/99')
@@ -935,5 +996,439 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     )
     const notifCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/notifications')
     expect(notifCalls).toHaveLength(0)
+  })
+
+  it('renders no heading elements before <main> and keeps the topbar route label as a non-heading <p>', async () => {
+    seedSession(STUDENT)
+    mockStudentServer({ me: STUDENT })
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/student/applications']}>
+        <DashboardLayout>
+          <h1>My Applications</h1>
+        </DashboardLayout>
+      </MemoryRouter>
+    )
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+
+    const main = container.querySelector('main')
+    expect(main).not.toBeNull()
+    const header = container.querySelector('header')
+    expect(header).not.toBeNull()
+    expect(getHeadingOutline(header)).toHaveLength(0)
+
+    const topbarLabel = within(header).getByText('My Applications')
+    expect(topbarLabel.tagName).toBe('P')
+
+    const allHeadings = getHeadingOutline(container)
+    expect(allHeadings.map((h) => h.tag)).toEqual(['h1'])
+    expect(main.contains(allHeadings[0].element)).toBe(true)
+
+  })
+
+  it('exposes region semantics and aria-controls, restores focus on Escape in fallback mode, and skips focus return on /job/:id navigation', async () => {
+    const alerts = [
+      {
+        id: 51,
+        job_id: 108,
+        saved_search_id: 7,
+        title: 'New match: Platform Engineer',
+        body: 'Orbit Systems · remote',
+        is_read: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/notifications') {
+        return Promise.resolve({ data: { notifications: alerts, unread_count: 1 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(bell).toHaveAttribute('aria-controls', 'notifications-panel')
+
+    const panel = document.getElementById('notifications-panel')
+    expect(panel).toHaveAttribute('role', 'region')
+    expect(panel).toHaveAttribute('aria-label', 'Notifications')
+    expect(panel).toHaveAttribute('hidden')
+
+    await act(async () => bell.click())
+    expect(bell).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).not.toHaveAttribute('hidden')
+
+    // Move focus into panel and press Escape -> closes and restores focus to bell
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    markReadBtn.focus()
+    expect(markReadBtn).toHaveFocus()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveAttribute('hidden')
+    expect(bell).toHaveFocus()
+
+    // Reopen and click job alert -> navigates to /job/108 without pulling focus back to bell
+    await act(async () => bell.click())
+    const alertRow = within(panel).getByRole('button', { name: /new match: platform engineer/i })
+    alertRow.focus()
+    await act(async () => alertRow.click())
+
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/job/108')
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(bell).not.toHaveFocus()
+  })
+
+  it('restores focus to the bell on Escape in native popover mode', async () => {
+    const proto = HTMLElement.prototype
+    const openPopovers = new WeakSet()
+    const hadPopover = 'popover' in proto
+    const origPopoverDesc = Object.getOwnPropertyDescriptor(proto, 'popover')
+    const origShow = proto.showPopover
+    const origHide = proto.hidePopover
+    const origToggle = proto.togglePopover
+
+    const dispatchToggle = (el, oldState, newState) => {
+      const event = new Event('toggle')
+      event.oldState = oldState
+      event.newState = newState
+      el.dispatchEvent(event)
+    }
+
+    Object.defineProperty(proto, 'popover', {
+      configurable: true,
+      get() {
+        return this.getAttribute('popover')
+      },
+      set(value) {
+        if (value == null) this.removeAttribute('popover')
+        else this.setAttribute('popover', value)
+      },
+    })
+    proto.showPopover = function showPopover() {
+      if (openPopovers.has(this)) return
+      openPopovers.add(this)
+      dispatchToggle(this, 'closed', 'open')
+    }
+    proto.hidePopover = function hidePopover() {
+      if (!openPopovers.has(this)) return
+      openPopovers.delete(this)
+      dispatchToggle(this, 'open', 'closed')
+    }
+    proto.togglePopover = function togglePopover() {
+      if (openPopovers.has(this)) {
+        this.hidePopover()
+        return false
+      }
+      this.showPopover()
+      return true
+    }
+
+    const onDocumentClick = (event) => {
+      const trigger = event.target?.closest?.('[popovertarget]')
+      if (!trigger) return
+      const targetId = trigger.getAttribute('popovertarget')
+      const target = targetId ? document.getElementById(targetId) : null
+      target?.togglePopover?.()
+    }
+    document.addEventListener('click', onDocumentClick)
+
+    try {
+      mockStudentServer({ credits: { current_credits: 10, weekly_limit: 60 }, applications: [] })
+      renderLayoutWithPath('/student/dashboard')
+
+      const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+      const panel = document.getElementById('notifications-panel')
+
+      expect(bell).toHaveAttribute('popovertarget', 'notifications-panel')
+      expect(bell).toHaveAttribute('aria-controls', 'notifications-panel')
+      expect(panel).toHaveAttribute('popover', 'auto')
+      expect(panel).toHaveAttribute('role', 'region')
+      expect(panel).toHaveAttribute('aria-label', 'Notifications')
+
+      await act(async () => bell.click())
+      expect(bell).toHaveAttribute('aria-expanded', 'true')
+
+      const markReadBtn = within(panel).getByRole('button', { name: /mark read/i, hidden: true })
+      markReadBtn.focus()
+      expect(markReadBtn).toHaveFocus()
+
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+
+      expect(bell).toHaveAttribute('aria-expanded', 'false')
+      expect(bell).toHaveFocus()
+    } finally {
+      document.removeEventListener('click', onDocumentClick)
+      if (hadPopover && origPopoverDesc) {
+        Object.defineProperty(proto, 'popover', origPopoverDesc)
+      } else {
+        delete proto.popover
+      }
+      if (origShow === undefined) delete proto.showPopover
+      else proto.showPopover = origShow
+      if (origHide === undefined) delete proto.hidePopover
+      else proto.hidePopover = origHide
+      if (origToggle === undefined) delete proto.togglePopover
+      else proto.togglePopover = origToggle
+    }
+  })
+})
+
+describe('DashboardLayout — collapsed sidebar portal tooltips (WCAG 1.4.13 / 2.1.1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    mockServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('reveals unclipped portaled tooltips on hover and keyboard focus for all six collapsed controls', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    // Expanded sidebar must not render tooltips
+    const expandedDashboardLink = screen.getByRole('link', { name: /^dashboard$/i })
+    fireEvent.mouseEnter(expandedDashboardLink)
+    fireEvent.focus(expandedDashboardLink)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    fireEvent.mouseLeave(expandedDashboardLink)
+    fireEvent.blur(expandedDashboardLink)
+
+    // Collapse the sidebar
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    const controls = [
+      {
+        el: screen.getByRole('button', { name: /^expand sidebar$/i }),
+        expectedTooltip: 'Expand Sidebar',
+        expectedName: 'Expand sidebar',
+        described: false,
+      },
+      {
+        el: screen.getByRole('link', { name: /^dashboard$/i }),
+        expectedTooltip: 'Dashboard',
+        expectedName: 'Dashboard',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /ai credits/i }),
+        expectedTooltip: '42 available · 60/week',
+        expectedName: 'AI Credits 42',
+        described: true,
+      },
+      {
+        el: screen.getByRole('button', { name: /^help & support$/i }),
+        expectedTooltip: 'Help & Support',
+        expectedName: 'Help & Support',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /^dark theme$/i }),
+        expectedTooltip: 'Dark Theme',
+        expectedName: 'Dark Theme',
+        described: false,
+      },
+      {
+        el: screen.getByRole('button', { name: /^logout$/i }),
+        expectedTooltip: 'Logout',
+        expectedName: 'Logout',
+        described: false,
+      },
+    ]
+
+    for (const { el, expectedTooltip, expectedName, described } of controls) {
+      // Keyboard focus reveals portaled tooltip in document.body
+      fireEvent.focus(el)
+      const tooltip = screen.getByRole('tooltip')
+      expect(tooltip).toHaveTextContent(expectedTooltip)
+      expect(tooltip.parentElement).toBe(document.body)
+      expect(tooltip.className).not.toMatch(/pointer-events-none/)
+      expect(el).toHaveAccessibleName(expectedName)
+
+      if (described) {
+        expect(el).toHaveAttribute('aria-describedby', tooltip.id)
+        expect(el).toHaveAccessibleDescription(expectedTooltip)
+      } else {
+        expect(el).not.toHaveAttribute('aria-describedby')
+      }
+
+      fireEvent.blur(el)
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+      // Pointer hover also reveals the tooltip
+      fireEvent.mouseEnter(el)
+      expect(screen.getByRole('tooltip')).toHaveTextContent(expectedTooltip)
+      fireEvent.mouseLeave(el)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    }
+  })
+
+  it('keeps a collapsed tooltip visible when hovering onto its surface and dismisses on Escape without moving focus', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    vi.useFakeTimers()
+
+    const navLink = screen.getByRole('link', { name: /^recommended jobs$/i })
+    fireEvent.mouseEnter(navLink)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Recommended Jobs')
+
+    // Move pointer from trigger onto tooltip surface -> remains visible
+    fireEvent.mouseLeave(navLink)
+    act(() => {
+      vi.advanceTimersByTime(50)
+    })
+    fireEvent.mouseEnter(tooltip)
+    act(() => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+
+    // Leave tooltip surface -> closes cleanly
+    fireEvent.mouseLeave(tooltip)
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    vi.useRealTimers()
+
+    // Keyboard focus + Escape dismisses tooltip while keeping focus on the control
+    act(() => {
+      navLink.focus()
+    })
+    expect(document.activeElement).toBe(navLink)
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Recommended Jobs')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(navLink)
+  })
+
+  it('repositions or hides open nav tooltips when the primary navigation container scrolls', async () => {
+    renderLayout()
+    await screen.findByText('available · 60/week')
+
+    const collapseButton = screen.getByRole('button', { name: /^collapse sidebar$/i })
+    await act(async () => collapseButton.click())
+
+    const nav = screen.getByRole('navigation', { name: /primary navigation/i })
+    const jobsLink = screen.getByRole('link', { name: /^recommended jobs$/i })
+
+    let linkTop = 180
+    nav.getBoundingClientRect = () => ({
+      top: 120,
+      bottom: 420,
+      left: 0,
+      right: 80,
+      width: 80,
+      height: 300,
+    })
+    jobsLink.getBoundingClientRect = () => ({
+      top: linkTop,
+      bottom: linkTop + 36,
+      left: 16,
+      right: 64,
+      width: 48,
+      height: 36,
+    })
+
+    fireEvent.focus(jobsLink)
+    const initialTop = screen.getByRole('tooltip').style.top
+
+    // Scroll within visible nav bounds -> tooltip repositions
+    linkTop = 240
+    fireEvent.scroll(nav)
+    expect(screen.getByRole('tooltip').style.top).not.toBe(initialTop)
+
+    // Scroll link above nav top -> tooltip hides cleanly
+    linkTop = 70
+    fireEvent.scroll(nav)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+})
+
+describe('DashboardLayout — singular detail route active navigation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearQueryCache()
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    seedSession(STUDENT)
+    mockStudentServer({ credits: { current_credits: 42, weekly_limit: 60 } })
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    vi.restoreAllMocks()
+  })
+
+  it('highlights Recommended Jobs with aria-current="page" on /job/:jobId in desktop sidebar and mobile drawer', async () => {
+    renderLayoutWithPath('/job/123')
+
+    const desktopNav = await screen.findByRole('navigation', { name: /primary navigation/i })
+    const desktopJobsLink = within(desktopNav).getByRole('link', { name: /^recommended jobs$/i })
+    expect(desktopJobsLink).toHaveAttribute('aria-current', 'page')
+    expect(within(desktopNav).getByRole('link', { name: /^learning paths$/i })).not.toHaveAttribute('aria-current')
+
+    const openMenuButton = screen.getByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileNav = within(mobileDrawer).getByRole('navigation', { name: /mobile navigation/i })
+    const mobileJobsLink = within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })
+    expect(mobileJobsLink).toHaveAttribute('aria-current', 'page')
+    expect(within(mobileNav).getByRole('link', { name: /^learning paths$/i })).not.toHaveAttribute('aria-current')
+  })
+
+  it('highlights Learning Paths with aria-current="page" on /dashboard/learning-path/:pathId in desktop sidebar and mobile drawer', async () => {
+    renderLayoutWithPath('/dashboard/learning-path/45')
+
+    const desktopNav = await screen.findByRole('navigation', { name: /primary navigation/i })
+    const desktopPathsLink = within(desktopNav).getByRole('link', { name: /^learning paths$/i })
+    expect(desktopPathsLink).toHaveAttribute('aria-current', 'page')
+    expect(within(desktopNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
+
+    const openMenuButton = screen.getByRole('button', { name: /open navigation menu/i })
+    await act(async () => openMenuButton.click())
+
+    const mobileDrawer = await screen.findByRole('dialog', { name: /navigation menu/i })
+    const mobileNav = within(mobileDrawer).getByRole('navigation', { name: /mobile navigation/i })
+    const mobilePathsLink = within(mobileNav).getByRole('link', { name: /^learning paths$/i })
+    expect(mobilePathsLink).toHaveAttribute('aria-current', 'page')
+    expect(within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
   })
 })

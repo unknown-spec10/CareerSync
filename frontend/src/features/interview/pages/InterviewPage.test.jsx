@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
@@ -44,6 +44,16 @@ const RANKED = [
     matched_skills: [],
     match_strength: 'general',
     why: 'No stack tags matched — this is from the general practice set.',
+  },
+  {
+    id: 'cross-functional-roadmap-conflict',
+    title: 'Resolve a Cross-Functional Roadmap Conflict',
+    difficulty: 'medium',
+    duration_sec: 1800,
+    mode: 'behavioral',
+    matched_skills: ['priorities', 'trade-offs'],
+    match_strength: 'role',
+    why: 'Generalist role — behavioral practice covering priorities, trade offs.',
   },
 ]
 
@@ -140,6 +150,29 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.getAllByText('Design a RAG Pipeline').length).toBeGreaterThan(0)
     expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
     expect(screen.getByText(/Notes, not code/i)).toBeInTheDocument()
+  })
+
+  it('switching to Behavioral (STAR) updates expectations and hides the language picker', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const toggle = await screen.findByRole('button', { name: /Behavioral \(STAR\)/i })
+    await user.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Resolve a Cross-Functional Roadmap Conflict').length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
+    expect(screen.getByText(/One story, on its own clock/i)).toBeInTheDocument()
+    expect(screen.getByText(/STAR follow-up probing/i)).toBeInTheDocument()
+  })
+
+  it('pre-selects behavioral mode and scenario from AI Guru practice link', async () => {
+    renderPage('/dashboard/interview?problem=cross-functional-roadmap-conflict&mode=behavioral')
+
+    const toggle = await screen.findByRole('button', { name: /Behavioral \(STAR\)/i })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Resolve a Cross-Functional Roadmap Conflict').length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
   })
 
   it('offers Resume by default and warns that abandoning forfeits the credits', async () => {
@@ -421,6 +454,248 @@ describe('InterviewPage (role-first lobby)', () => {
     const confirmDialog = screen.getByRole('dialog', { hidden: true })
     await user.click(within(confirmDialog).getByRole('button', { name: /Abandon session/i }))
     expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/abandon')
+    expect(clearLiveSessionDraft).toHaveBeenCalledWith('sess-9')
+  })
+
+  it('guards Start the interview against rapid double-clicks and shows disabled Starting... state', async () => {
+    const user = userEvent.setup()
+    let resolveJoin
+    const joinPromise = new Promise((resolve) => {
+      resolveJoin = resolve
+    })
+    const state = baseState({
+      join: vi.fn(() => joinPromise),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const startBtn = await screen.findByRole('button', { name: 'Start the interview' })
+    await user.click(startBtn)
+
+    const busyBtn = screen.getByRole('button', { name: 'Starting...' })
+    expect(busyBtn).toBeDisabled()
+    expect(busyBtn).toHaveAttribute('aria-busy', 'true')
+
+    // Rapid second click cannot trigger a duplicate join call.
+    await user.click(busyBtn)
+    expect(state.join).toHaveBeenCalledTimes(1)
+
+    resolveJoin({ session_id: 'sess-9' })
+    expect(await screen.findByText('WORKSPACE_MARKER')).toBeInTheDocument()
+  })
+
+  it('blocks silent reuse in the setup footer when a paused or active session exists', async () => {
+    const state = baseState({
+      refreshActive: vi.fn().mockResolvedValue({
+        status: 'paused',
+        session_id: 'sess-paused',
+        problem: { title: 'Rate Limiter' },
+        role: { title: 'Backend Engineer' },
+        mode: 'coding',
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await screen.findByRole('status')
+    expect(screen.queryByRole('button', { name: 'Start the interview' })).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/Finish or abandon your paused/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Resume Rate Limiter/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-paused'
+    )
+    expect(screen.getAllByRole('button', { name: /Abandon & start new/i }).length).toBe(2)
+  })
+
+  it('renders an identical load and /active failure message once while keeping the status retry', async () => {
+    useLiveInterview.mockReturnValue(
+      baseState({
+        role: null,
+        ranked: [],
+        problems: [],
+        history: [],
+        problemsError: 'Service unavailable right now',
+        historyError: 'Service unavailable right now',
+        refreshActive: vi
+          .fn()
+          .mockRejectedValueOnce({
+            response: { status: 500, data: { detail: 'Service unavailable right now' } },
+          })
+          .mockResolvedValueOnce({ status: 'none' }),
+      })
+    )
+    renderPage()
+
+    await screen.findByText(/Service unavailable right now/i)
+    expect(screen.getAllByText(/Service unavailable right now/i)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /Retry status check/i })).toBeInTheDocument()
+  })
+
+  it('keeps Start disabled until the /active resumable check settles', async () => {
+    let resolveActive
+    const pending = new Promise((resolve) => {
+      resolveActive = resolve
+    })
+    const state = baseState({ refreshActive: vi.fn(() => pending) })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const startBtn = await screen.findByRole('button', { name: 'Start the interview' })
+    expect(startBtn).toBeDisabled()
+
+    await act(async () => {
+      resolveActive({ status: 'none' })
+    })
+    expect(startBtn).toBeEnabled()
+  })
+
+  it('blocks Start and offers Retry when the /active check fails', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi
+        .fn()
+        .mockRejectedValueOnce({ response: { status: 503, data: { detail: 'Status check unavailable' } } })
+        .mockResolvedValueOnce({ status: 'none' }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    expect(await screen.findByText(/Status check unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start the interview' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Retry status check/i }))
+    expect(await screen.findByRole('button', { name: 'Start the interview' })).toBeEnabled()
+    expect(state.refreshActive).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not navigate when join reuses an active session; refreshes the banner instead', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'none' })
+        .mockResolvedValueOnce({
+          status: 'active',
+          session_id: 'sess-existing',
+          problem: { title: 'Rate Limiter' },
+          role: { title: 'Backend Engineer' },
+          mode: 'coding',
+        }),
+      join: vi.fn().mockResolvedValue({ status: 'active', session_id: 'sess-existing' }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    expect(state.join).toHaveBeenCalledTimes(1)
+    expect(state.refreshActive).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('WORKSPACE_MARKER')).not.toBeInTheDocument()
+    const banner = await screen.findByRole('status')
+    expect(within(banner).getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-existing'
+    )
+  })
+
+  it.each([404, 409])(
+    'refreshes resumable state and closes the stale abandon modal on HTTP %i',
+    async (status) => {
+      const user = userEvent.setup()
+      const state = baseState({
+        refreshActive: vi
+          .fn()
+          .mockResolvedValueOnce({
+            status: 'active',
+            session_id: 'sess-gone',
+            problem: { title: 'Rate Limiter' },
+            role: { title: 'Backend Engineer' },
+            mode: 'coding',
+          })
+          .mockResolvedValueOnce({ status: 'none' }),
+      })
+      useLiveInterview.mockReturnValue(state)
+      api.post.mockRejectedValueOnce({ response: { status, data: { detail: 'Session already ended' } } })
+      renderPage()
+
+      const banner = await screen.findByRole('status')
+      await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+      const dialog = screen.getByRole('dialog', { hidden: true })
+      await user.click(within(dialog).getByRole('button', { name: /Abandon session/i }))
+
+      await waitFor(() => expect(state.refreshActive).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Start the interview' })).toBeEnabled()
+    }
+  )
+
+  it('keeps Start the interview enabled when an existing resumable session has status created', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi.fn().mockResolvedValue({
+        status: 'created',
+        session_id: 'sess-created',
+        problem: { title: 'Rate Limiter' },
+        role: { title: 'Backend Engineer' },
+        mode: 'coding',
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await screen.findByRole('status')
+    const startBtn = screen.getByRole('button', { name: 'Start the interview' })
+    expect(startBtn).toBeEnabled()
+
+    await user.click(startBtn)
+    expect(state.join).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the abandon modal open with an inline ErrorNotice on failure and allows retry or dismissal', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi.fn().mockResolvedValue({
+        status: 'active',
+        session_id: 'sess-9',
+        problem: { title: 'Design an LRU Cache' },
+        role: { title: 'Backend Engineer' },
+        mode: 'coding',
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    api.post
+      .mockRejectedValueOnce({
+        response: { status: 503, data: { detail: 'Unable to abandon session right now.' } },
+      })
+      .mockResolvedValueOnce({ data: {} })
+
+    renderPage()
+
+    const banner = await screen.findByRole('status')
+    await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+
+    const dialog = screen.getByRole('dialog', { hidden: true })
+    await user.click(within(dialog).getByRole('button', { name: /Abandon session/i }))
+
+    // Modal stays open and shows the API error notice with an enabled retry button.
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Unable to abandon session right now.')
+    expect(clearLiveSessionDraft).not.toHaveBeenCalled()
+    const retryBtn = within(dialog).getByRole('button', { name: /Abandon session/i })
+    expect(retryBtn).toBeEnabled()
+
+    // Closing clears the error when reopened.
+    await user.click(within(dialog).getByRole('button', { name: /Keep session/i }))
+    await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+    const reopenedDialog = screen.getByRole('dialog', { hidden: true })
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
+
+    // Retrying succeeds and clears the local draft.
+    await user.click(within(reopenedDialog).getByRole('button', { name: /Abandon session/i }))
+    expect(api.post).toHaveBeenCalledTimes(2)
     expect(clearLiveSessionDraft).toHaveBeenCalledWith('sess-9')
   })
 })

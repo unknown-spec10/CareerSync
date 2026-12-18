@@ -45,7 +45,7 @@ export const endSession = () => {
  * issued after this point is therefore answered by the new account, and a
  * response that was in flight is discarded rather than adopted.
  */
-export const openSession = (accessToken) => {
+const openSession = (accessToken) => {
   endSession()
   setAuthToken(accessToken)
   api.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`

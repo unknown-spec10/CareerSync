@@ -30,6 +30,7 @@ from ..db import (
     LiveSession,
     LiveSessionEvent,
     LiveTurn,
+    User,
     active_job_criteria,
 )
 from ..routers.deps import rate_limit
@@ -64,7 +65,8 @@ from .limiter import (
     check_live_start_limits,
 )
 from .problems import (
-    DISCUSSION,
+    CODING,
+    PROBLEMS,
     ROLE_CATALOG,
     ROLE_SKILLS_KEY,
     best_problem_for_role,
@@ -303,7 +305,7 @@ def _suggested_slug(applicant, db: DBSession) -> str | None:
 @router.get("/problems")
 def list_problems(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
     job_id: int | None = None,
     role_title: str | None = None,
     role_skills: str | None = None,
@@ -393,9 +395,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     problem = db.get(LiveProblem, data.problem_slug)
     if problem is None:
         raise HTTPException(status_code=404, detail=f"problem '{data.problem_slug}' not found")
-    mode = problem.mode or "coding"
-    if mode == DISCUSSION:
-        # No editor, no runner: the workspace's notes pane speaks "notes".
+    mode = problem.mode or CODING
+    if mode != CODING:
+        # No editor, no runner: non-coding modes use the scratchpad notes pane.
         language = "notes"
     else:
         language = data.language
@@ -532,7 +534,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
 def create_session(
     data: CreateSession,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     applicant = _get_applicant(current_user, db)
     with start_lock(applicant.id):
@@ -543,7 +545,7 @@ def create_session(
 def start_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
@@ -570,7 +572,7 @@ def start_session(
 def pause_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Pause an active session so the countdown clock freezes."""
     applicant = _get_applicant(current_user, db)
@@ -599,7 +601,7 @@ def pause_session(
 def resume_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Resume a paused session and fold the paused interval into paused_total_sec."""
     applicant = _get_applicant(current_user, db)
@@ -654,6 +656,7 @@ def _session_copilot_log(notepad: Notepad) -> list[dict]:
 def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
+    catalog_entry = PROBLEMS.get(session.problem_id)
     return {
         "problem": (
             {
@@ -670,6 +673,11 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         "whiteboard": notepad.whiteboard_state.model_dump(mode="json"),
         "transcript": _session_transcript(db, session),
         "copilot_log": _session_copilot_log(notepad),
+        "reference_solution": (
+            catalog_entry.get("reference_solution")
+            if catalog_entry and (session.mode or "coding") != "behavioral"
+            else None
+        ),
     }
 
 
@@ -703,7 +711,7 @@ def _session_hydration_payload(db: DBSession, session: LiveSession) -> dict:
 @router.get("/active")
 def get_active_session(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Caller's latest CREATED/ACTIVE session with full UI state — the
     reload-resume path (a refresh must not orphan a paid session). Scoped
@@ -727,7 +735,7 @@ def get_active_session(
 def abandon_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Discard an in-progress session without burning an evaluation."""
     applicant = _get_applicant(current_user, db)
@@ -747,7 +755,7 @@ def abandon_session(
 @router.get("/history")
 def get_live_history(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Caller's live sessions, newest first (lobby list)."""
     applicant = _get_applicant(current_user, db)
@@ -818,7 +826,7 @@ def post_events(
     body: EventBatch,
     request: Request,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     applicant = _get_applicant(current_user, db)
     session = get_owned_live_session(session_id, applicant, db)
@@ -873,7 +881,7 @@ def execute_code(
     body: ExecuteRequest,
     request: Request,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Run code via the runner. Phase 1: no runner configured -> 503 before
     any work (the frontend hides Run off the same flag)."""
@@ -885,7 +893,7 @@ def execute_code(
         if session.mode and session.mode != "coding":
             raise HTTPException(
                 status_code=400,
-                detail="Code execution is not available in discussion mode.",
+                detail=f"Code execution is not available in {session.mode} mode.",
             )
         if session.status != "active":
             raise HTTPException(
@@ -974,7 +982,7 @@ def end_session(
     session_id: str,
     body: EndRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Lock the session into EVALUATING. Grading happens inline on the next
     GET /debrief poll — nothing is scheduled after this response."""
@@ -1020,7 +1028,7 @@ def _store_error(db: DBSession, session_id: str, message: str, attempts: int) ->
 def get_debrief(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Poll endpoint. While EVALUATING with attempts left, this request
     itself grades inline (the poll *is* the worker — see debrief.py)."""
@@ -1122,7 +1130,7 @@ def retry_evaluation(
     session_id: str,
     request: Request,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Reset a failed evaluation; the next debrief poll re-grades inline."""
     applicant = _get_applicant(current_user, db)
@@ -1330,7 +1338,7 @@ def _ai_guru_coach(body: AiGuruCoachRequest, db: DBSession, current_user):
 @router.get("/ai-guru")
 def get_ai_guru(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Stored cumulative profile, regenerated on demand when stale (serialized
     per applicant); same contract as the legacy route."""
@@ -1340,7 +1348,7 @@ def get_ai_guru(
 @router.post("/ai-guru/refresh")
 def refresh_ai_guru(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Force-regenerate the caller's AI Guru profile on demand."""
     return _refresh_ai_guru_profile(db, current_user)
@@ -1350,7 +1358,7 @@ def refresh_ai_guru(
 def coach_ai_guru(
     body: AiGuruCoachRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Answer a follow-up coaching question grounded in the caller's AI Guru profile."""
     return _ai_guru_coach(body, db, current_user)
@@ -1360,7 +1368,7 @@ def coach_ai_guru(
 def get_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Full UI hydration state for a specific applicant-owned session by ID."""
     applicant = _get_applicant(current_user, db)
@@ -1379,7 +1387,7 @@ legacy_ai_guru_router = APIRouter(prefix="/api/interview", tags=["Live Interview
 @legacy_ai_guru_router.get("/ai-guru")
 def get_ai_guru_legacy(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Legacy-path alias of GET /api/live-interview/ai-guru (same handler)."""
     return _ai_guru_profile(db, current_user)
@@ -1388,7 +1396,7 @@ def get_ai_guru_legacy(
 @legacy_ai_guru_router.post("/ai-guru/refresh")
 def refresh_ai_guru_legacy(
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Legacy-path alias of POST /api/live-interview/ai-guru/refresh (same handler)."""
     return _refresh_ai_guru_profile(db, current_user)
@@ -1398,7 +1406,7 @@ def refresh_ai_guru_legacy(
 def coach_ai_guru_legacy(
     body: AiGuruCoachRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Legacy-path alias of POST /api/live-interview/ai-guru/coach (same handler)."""
     return _ai_guru_coach(body, db, current_user)

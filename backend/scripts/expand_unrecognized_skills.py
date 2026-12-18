@@ -25,6 +25,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from sqlalchemy import select  # noqa: E402
+
 from app.background_tasks import expand_unrecognized_skills  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal, UnrecognizedSkillQueue  # noqa: E402
@@ -32,14 +34,12 @@ from app.db import SessionLocal, UnrecognizedSkillQueue  # noqa: E402
 
 def read_queue(db) -> list[str]:
     """Return the distinct normalized skills, in first-seen order."""
-    rows = (
-        db.query(UnrecognizedSkillQueue)
-        .order_by(
+    rows = db.scalars(
+        select(UnrecognizedSkillQueue).order_by(
             UnrecognizedSkillQueue.first_seen_at,
             UnrecognizedSkillQueue.skill_normalized,
         )
-        .all()
-    )
+    ).all()
     return [row.skill_normalized for row in rows]
 
 

@@ -330,6 +330,13 @@ def test_problems_listing_suggests_from_resume_without_gating(env):
         "rag-pipeline-architecture",
         "realtime-dashboard-architecture",
         "production-latency-incident",
+        # Behavioral (STAR) scenarios share the bank too.
+        "cross-functional-roadmap-conflict",
+        "leading-under-ambiguity",
+        "recovering-from-a-failure",
+        "resolving-team-conflict",
+        "prioritizing-competing-deadlines",
+        "mentoring-and-raising-the-bar",
     }
     assert body["execution_enabled"] is False
     # Mid-level record + "Cache" skill -> the medium LRU problem.
@@ -988,7 +995,7 @@ def test_problems_returns_the_role_and_ranked_reasons(env):
     assert top["matched_skills"]
     assert "role" in top["why"].lower()
     # Every returned problem carries its mode, so the lobby can split the bank.
-    assert {p["mode"] for p in body["problems"]} == {"coding", "discussion"}
+    assert {p["mode"] for p in body["problems"]} == {"coding", "discussion", "behavioral"}
 
 
 def test_manual_role_ranks_the_bank_for_that_role(env):
@@ -1369,11 +1376,11 @@ def test_list_problems_projects_scalar_columns_only(env):
             assert col not in lowered, f"Unexpected blob column {col!r} in SQL: {sql}"
 
     body = resp.json()
-    assert len(body["problems"]) == 17
+    assert len(body["problems"]) == 23
     for item in body["problems"]:
         assert set(item.keys()) == {"id", "title", "difficulty", "duration_sec", "mode"}
-        assert item["mode"] in {"coding", "discussion"}
-    assert len(body["ranked"]) == 17
+        assert item["mode"] in {"coding", "discussion", "behavioral"}
+    assert len(body["ranked"]) == 23
 
 
 def test_live_history_projects_scalar_columns_and_preserves_edge_cases(env):
@@ -1505,7 +1512,7 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         ],
     }
     problem_ids = [row.id for row in db.query(LiveProblem.id).order_by(LiveProblem.id).all()]
-    assert len(problem_ids) == 17
+    assert len(problem_ids) == 23
 
     # Seed 55 sessions to verify the 50-row limit alongside large notepad payloads.
     for i in range(55):
@@ -1568,7 +1575,7 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         for p in db.query(LiveProblem).order_by(LiveProblem.id).all()
     }
     actual_problems = env["client"].get("/api/live-interview/problems").json()["problems"]
-    assert len(actual_problems) == 17
+    assert len(actual_problems) == 23
     assert {p["id"]: p for p in actual_problems} == expected_problems_by_id
 
     # Benchmark full-entity vs projected scalar queries on fresh sessions.
@@ -2133,3 +2140,202 @@ def test_discussion_whiteboard_lifecycle_and_guardrails(env, monkeypatch):
         "element_count": 4,
     }
     assert seen_prompts and "Webhook API -> Retry Queue" in seen_prompts[0]
+
+
+def test_behavioral_session_uses_notes_blocks_runner_and_copilot_and_scores_star(env, monkeypatch):
+    client = env["client"]
+    created = client.post(
+        "/api/live-interview/sessions",
+        json={
+            "problem_slug": "cross-functional-roadmap-conflict",
+            "language": "python",
+            "role_title": "Product Manager",
+        },
+    )
+    assert created.status_code == 200, created.text
+    created_body = created.json()
+    assert created_body["mode"] == "behavioral"
+    assert created_body["language"] == "notes"
+    sid = created_body["session_id"]
+
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+
+    # Both code execution and AI copilot must stay blocked with mode-accurate 400 messages.
+    exec_resp = client.post(
+        f"/api/live-interview/{sid}/execute",
+        json={"language": "python", "code": "print(1)"},
+    )
+    assert exec_resp.status_code == 400
+    assert exec_resp.json()["detail"] == "Code execution is not available in behavioral mode."
+
+    copilot_resp = client.post(
+        f"/api/live-interview/{sid}/copilot",
+        json={"prompt": "Write my answer", "current_code": ""},
+    )
+    assert copilot_resp.status_code == 400
+    assert copilot_resp.json()["detail"] == "The AI assistant is not available in behavioral mode."
+
+    ended = client.post(
+        f"/api/live-interview/{sid}/end",
+        json={"final_code": "Situation: Q3 roadmap clash.\nResult: Shipped on time."},
+    )
+    assert ended.status_code == 200, ended.text
+
+    behavioral_payload = {
+        "executive_summary": "Clear STAR structure with strong stakeholder alignment.",
+        "rubric": {
+            "story_structure_star": {"score": 4.5, "max": 5, "summary": "Well-structured STAR."},
+            "ownership_impact": {"score": 4.0, "max": 5, "summary": "Clear personal actions."},
+            "reflection_growth": {"score": 4.0, "max": 5, "summary": "Candid reflection."},
+            "communication": {"score": 4.5, "max": 5, "summary": "Concise delivery."},
+        },
+        "key_moments": [
+            {
+                "id": "m1",
+                "timestamp": "03:15",
+                "headline": "Aligned engineering and design",
+                "code_diff": "",
+                "note": "Explained trade-off criteria clearly.",
+            }
+        ],
+        "study_plan": [{"title": "Quantify baselines", "detail": "State pre-change metrics."}],
+    }
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **kwargs: {"content": json.dumps(behavioral_payload)},
+    )
+    debrief_resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert debrief_resp.status_code == 200, debrief_resp.text
+    body = debrief_resp.json()
+    assert body["status"] == "READY"
+    assert body["mode"] == "behavioral"
+    assert set(body["rubric"].keys()) == {
+        "story_structure_star",
+        "ownership_impact",
+        "reflection_growth",
+        "communication",
+    }
+
+
+def test_reference_solution_hidden_until_debrief_ready_and_present_on_reopen(env, monkeypatch):
+    client = env["client"]
+    created = _create(client, slug="rate-limiter", language="python")
+    assert created.status_code == 200, created.text
+    assert "reference_solution" not in created.json()
+    sid = created.json()["session_id"]
+
+    # Active hydration and NOT_ENDED debrief must never leak reference solutions.
+    for path in (
+        "/api/live-interview/active",
+        f"/api/live-interview/{sid}",
+        f"/api/live-interview/{sid}/debrief",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, resp.text
+        assert "reference_solution" not in resp.json()
+
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert "reference_solution" not in client.get(f"/api/live-interview/{sid}/debrief").json()
+
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert "reference_solution" not in client.get(f"/api/live-interview/{sid}/debrief").json()
+
+    assert client.post(f"/api/live-interview/{sid}/resume").status_code == 200
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/end",
+            json={"final_code": "class RateLimiter:\n    pass\n"},
+        ).status_code
+        == 200
+    )
+
+    grading_calls = 0
+    coding_payload = {
+        "executive_summary": "Good baseline, optimize per-call cleanup.",
+        "rubric": {
+            "problem_solving": {"score": 4, "max": 5, "summary": "Sound logic."},
+            "code_quality": {"score": 3.5, "max": 5, "summary": "Clean code."},
+            "communication": {"score": 4, "max": 5, "summary": "Clear."},
+            "ai_collaboration": {"score": 4, "max": 5, "summary": "Used hints well."},
+        },
+        "key_moments": [
+            {
+                "id": "m1",
+                "timestamp": "00:10",
+                "headline": "Outlined sliding window",
+                "code_diff": "",
+                "note": "Explained cutoff eviction.",
+            }
+        ],
+        "study_plan": [{"title": "Sliding windows", "detail": "Practice deque eviction."}],
+    }
+
+    def fake_debrief(**_kwargs):
+        nonlocal grading_calls
+        grading_calls += 1
+        return {"content": json.dumps(coding_payload)}
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fake_debrief)
+    first = client.get(f"/api/live-interview/{sid}/debrief")
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["status"] == "READY"
+    ref = first_body["reference_solution"]
+    assert ref is not None
+    assert ref["time_complexity"] == "O(1) amortized"
+    assert ref["space_complexity"]
+    assert ref["summary"]
+    assert ref["edge_cases"]
+    assert ref["guide_markdown"]
+    assert set(ref["code"]) == {"python", "javascript", "cpp"}
+    assert "class RateLimiter" in ref["code"]["python"]
+    assert grading_calls == 1
+
+    # Reopening a previously completed READY debrief serves reference_solution without re-grading.
+    reopened = client.get(f"/api/live-interview/{sid}/debrief")
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "READY"
+    assert reopened.json()["reference_solution"] == ref
+    assert grading_calls == 1
+
+
+def test_discussion_debrief_returns_model_architecture_reference(env, monkeypatch):
+    client = env["client"]
+    sid = _started_session(env, slug="notification-webhook-system", language="notes")
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/end",
+            json={"final_code": "Outbox -> Kafka -> Delivery workers with DLQ."},
+        ).status_code
+        == 200
+    )
+
+    discussion_payload = {
+        "executive_summary": "Solid webhook architecture.",
+        "rubric": {
+            "problem_framing": {"score": 4, "max": 5, "summary": "Clear scope."},
+            "architecture_depth": {"score": 4, "max": 5, "summary": "Good components."},
+            "tradeoffs_edge_cases": {"score": 4, "max": 5, "summary": "Addressed retries."},
+            "communication": {"score": 4.5, "max": 5, "summary": "Structured."},
+        },
+        "key_moments": [],
+        "study_plan": [{"title": "Tenant isolation", "detail": "Review circuit breakers."}],
+    }
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(discussion_payload)},
+    )
+    resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "READY"
+    ref = body["reference_solution"]
+    assert ref is not None
+    assert ref["code"] == {}
+    assert ref["summary"]
+    assert "HMAC-SHA256" in ref["guide_markdown"]

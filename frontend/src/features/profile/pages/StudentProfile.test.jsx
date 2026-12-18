@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -1437,5 +1438,42 @@ describe('StudentProfile', () => {
         api.get.mock.calls.filter(([url]) => url.startsWith('/api/recommendations/'))
       ).toHaveLength(2)
     })
+  })
+
+  it('maintains sequential heading levels across header, sidebar, and all six profile sections', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await screen.findByRole('heading', { level: 3, name: /ats resume grader/i })
+
+    const viewOutline = expectSequentialHeadings(container)
+    expect(viewOutline.some((h) => h.level === 2 && h.text === 'Personal Information')).toBe(true)
+    expect(viewOutline.some((h) => h.level === 2 && h.text === 'Security & Account')).toBe(true)
+    expect(viewOutline.some((h) => h.level === 3 && h.text === 'Change Password')).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await screen.findByRole('heading', { level: 2, name: /quick-start profile setup/i })
+    expectSequentialHeadings(container)
+
+  })
+
+  it('keeps the personal email read-only with a Manage in Security link and restores pending email on reload', async () => {
+    meResponse = {
+      ...me,
+      pending_email: 'ada.personal@gmail.com',
+      is_verified: true,
+    }
+
+    renderPage()
+
+    const emailInput = await screen.findByDisplayValue('ada@example.com')
+    expect(emailInput).toBeDisabled()
+
+    const manageLink = screen.getByRole('link', { name: /manage in security/i })
+    expect(manageLink).toHaveAttribute('href', '#change-email')
+
+    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+    expect(screen.getByText('ada.personal@gmail.com')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cancel request/i })).toBeInTheDocument()
   })
 })
