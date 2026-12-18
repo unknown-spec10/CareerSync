@@ -651,11 +651,6 @@ def _load_taxonomy_bundle() -> _TaxonomyBundle:
     return bundle
 
 
-def _load_taxonomy() -> dict[str, str]:
-    """Canonical name-lower → display name. Mirrors the offline fuzzy matcher."""
-    return _load_taxonomy_bundle().display_map
-
-
 def _skill_in_text(
     canonical_lower: str,
     text: str,

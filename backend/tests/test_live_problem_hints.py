@@ -32,7 +32,6 @@ from app.live_interview.problems import (  # noqa: E402
     ROLE_FAMILIES,
     best_problem_for_role,
     infer_families,
-    match_problem_slug,
     problem_in_band,
     rank_problems,
     recommended_mode,
@@ -83,10 +82,17 @@ def test_no_tag_match_falls_back_to_the_canonical_order():
 
 def test_matching_is_whole_token_not_substring():
     # "therapist" contains "api" as a substring; no tag equals it.
-    assert match_problem_slug("Rapid Application Therapist") is None
+    assert (
+        best_problem_for_role(
+            {"title": "Rapid Application Therapist", "skills": ["Rapid Application Therapist"]}
+        )
+        is None
+    )
     assert best_problem_for_role({"title": "Rapid Application Therapist"}) is None
     # A whole token does fire, through the family alias.
-    assert match_problem_slug("API Gateway Engineer") in {"rate-limiter", "lru-cache"}
+    assert best_problem_for_role(
+        {"title": "API Gateway Engineer", "skills": ["API Gateway Engineer"]}
+    ) in {"rate-limiter", "lru-cache"}
 
 
 def test_family_inference_reads_titles_and_skills():
@@ -170,8 +176,7 @@ def test_every_problem_sits_in_a_served_band():
 
 
 def test_empty_or_garbage_role_matches_nothing():
-    assert match_problem_slug("") is None
-    assert match_problem_slug(None) is None
-    assert match_problem_slug("!!! ...") is None
+    assert best_problem_for_role({"title": "", "skills": [""]}) is None
+    assert best_problem_for_role({"title": "!!! ...", "skills": ["!!! ..."]}) is None
     assert best_problem_for_role({}) is None
     assert best_problem_for_role(None) is None
