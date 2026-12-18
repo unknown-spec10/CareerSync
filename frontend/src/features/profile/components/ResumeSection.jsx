@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
@@ -112,6 +113,7 @@ export default function ResumeSection({
   }, [resumeLibrary?.resumes, hasResumeFile, resumeData])
 
   const atCap = libraryItems.length >= maxResumes
+  const isPreviewPanelOpen = Boolean(preview?.data?.showPreview && preview.data.previewUrl)
 
   const resumeBanner = (() => {
     if (statusMessage) {
@@ -278,6 +280,7 @@ export default function ResumeSection({
         <div className="space-y-6">
           {/* Resume Library List */}
           <div>
+            <Disclosure open={isPreviewPanelOpen}>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-muted">
                 Resume Library ({libraryItems.length} of {maxResumes})
@@ -390,8 +393,8 @@ export default function ResumeSection({
                             </button>
                           )}
 
-                          <button
-                            type="button"
+                          <DisclosureTrigger
+                            expanded={Boolean(isPreviewActive)}
                             onClick={() => preview.toggle(item.id)}
                             disabled={preview.loading}
                             aria-busy={preview.loading && isPreviewActive}
@@ -405,7 +408,7 @@ export default function ResumeSection({
                                   ? 'Preparing…'
                                   : 'View Preview'}
                             </span>
-                          </button>
+                          </DisclosureTrigger>
 
                           <a
                             href={resumeDownloadUrl(item.id)}
@@ -497,15 +500,14 @@ export default function ResumeSection({
               </p>
             )}
 
-            {preview?.data?.showPreview && preview.data.previewUrl && (
-              <div className="app-reveal mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs">
-                <iframe
-                  src={preview.data.previewUrl}
-                  className="w-full h-[600px] border-none bg-surface-sunken"
-                  title="Resume Preview"
-                />
-              </div>
-            )}
+            <DisclosurePanel className="app-reveal mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs">
+              <iframe
+                src={preview?.data?.previewUrl}
+                className="w-full h-[600px] border-none bg-surface-sunken"
+                title="Resume Preview"
+              />
+            </DisclosurePanel>
+            </Disclosure>
           </div>
 
           {/* Master Profile ATS Score Card Sub-section */}

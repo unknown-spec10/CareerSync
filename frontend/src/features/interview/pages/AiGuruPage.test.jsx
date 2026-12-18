@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AiGuruPage from './AiGuruPage'
@@ -158,8 +158,9 @@ describe('AiGuruPage — layout and naming contract', () => {
       question: 'How do I avoid rushing edge cases?',
       history: [],
     })
+    const log = screen.getByRole('log', { name: 'AI Guru conversation' })
     expect(
-      await screen.findByText(/Pause for 60 seconds to verify boundary inputs/i)
+      await within(log).findByText(/Pause for 60 seconds to verify boundary inputs/i)
     ).toBeInTheDocument()
   })
 })

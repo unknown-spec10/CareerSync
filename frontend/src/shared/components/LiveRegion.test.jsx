@@ -61,4 +61,17 @@ describe('LiveRegion', () => {
     })
     expect(status).toHaveTextContent('Showing 2 results.')
   })
+
+  it('uses role="alert" and aria-live="assertive" when politeness="assertive" is passed', () => {
+    const { rerender } = render(<LiveRegion message="" politeness="assertive" />)
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveAttribute('aria-live', 'assertive')
+    expect(alert).toHaveAttribute('aria-atomic', 'true')
+    expect(alert).toHaveClass('sr-only')
+    expect(alert).toHaveTextContent('')
+
+    rerender(<LiveRegion message="5 minutes remaining in the interview." politeness="assertive" />)
+    expect(alert).toHaveTextContent('5 minutes remaining in the interview.')
+  })
 })

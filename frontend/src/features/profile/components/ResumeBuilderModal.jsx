@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { AlertTriangle, Check, FileText, Loader2, SlidersHorizontal, Sparkles } from 'lucide-react'
+import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
 import Modal from '../../../shared/components/Modal'
 import { PDF_TEMPLATES } from '../utils/resumeTemplates'
 
@@ -214,22 +215,18 @@ export default function ResumeBuilderModal({
 
         {/* Optional per-version tailoring overrides */}
         <div className="rounded-card border border-hairline bg-surface-sunken/60 p-3.5">
-          <button
-            type="button"
-            onClick={() => setShowTailor((prev) => !prev)}
-            className="flex w-full items-center justify-between text-caption font-semibold text-ink"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-              Tailor this PDF version (optional)
-            </span>
-            <span className="text-[11px] font-medium text-primary-600 dark:text-primary-400">
-              {showTailor ? 'Hide overrides' : 'Customize summary & skills'}
-            </span>
-          </button>
+          <Disclosure open={showTailor} onOpenChange={setShowTailor}>
+            <DisclosureTrigger className="flex w-full items-center justify-between text-caption font-semibold text-ink">
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                Tailor this PDF version (optional)
+              </span>
+              <span className="text-[11px] font-medium text-primary-600 dark:text-primary-400">
+                {showTailor ? 'Hide overrides' : 'Customize summary & skills'}
+              </span>
+            </DisclosureTrigger>
 
-          {showTailor && (
-            <div className="mt-3 space-y-3 border-t border-hairline pt-3">
+            <DisclosurePanel className="mt-3 space-y-3 border-t border-hairline pt-3">
               <p className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary-500" aria-hidden="true" />
                 Overrides apply only to this generated PDF and keep your master profile untouched.
@@ -262,8 +259,8 @@ export default function ResumeBuilderModal({
                   className="app-input w-full text-caption"
                 />
               </div>
-            </div>
-          )}
+            </DisclosurePanel>
+          </Disclosure>
         </div>
       </form>
     </Modal>
