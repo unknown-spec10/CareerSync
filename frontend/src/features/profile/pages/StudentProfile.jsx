@@ -84,6 +84,8 @@ export default function StudentProfile() {
     profile,
     accountActive,
     userEmail,
+    pendingEmail,
+    isVerified,
     hasPassword,
     resumeData,
     recommendations,
@@ -717,7 +719,10 @@ export default function StudentProfile() {
             <SecuritySection
               accountActive={accountActive}
               userEmail={userEmail || profile.email}
+              pendingEmail={pendingEmail}
+              isVerified={isVerified}
               hasPassword={hasPassword}
+              onRefreshProfile={overview.refreshProfile}
               toast={toast}
             />
           </div>
