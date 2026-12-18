@@ -2,6 +2,7 @@ import { useId } from 'react'
 import { AlertTriangle, Award, CheckCircle, FileText, Pencil, Sparkles } from 'lucide-react'
 import CircularGauge from '../../../shared/components/CircularGauge'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import Heading from '../../../shared/components/Heading'
 import { getSuggestionTarget } from '../utils/resumeTemplates'
 
 const BREAKDOWN_LABELS = {
@@ -57,14 +58,15 @@ export default function ScorecardSection({
         <div className="mb-8 p-6 rounded-panel border border-hairline">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline min-w-0">
             <div>
-              <h4
+              <Heading
+                level={3}
                 ref={headingRef}
                 tabIndex={-1}
                 className="text-title text-ink flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               >
                 <Award className="w-5 h-5 text-warning-ink" aria-hidden="true" />
                 ATS Resume Grader
-              </h4>
+              </Heading>
               <p className="text-caption text-ink-muted mt-1">Checks your resume&apos;s keywords, structure, and ATS readability.</p>
             </div>
             {/* Selector. The option labels are long job titles, so the select
@@ -151,10 +153,10 @@ export default function ScorecardSection({
                 {scorecard.suggestions && scorecard.suggestions.length > 0 && (
                   <div className="mt-4 pt-4 border-t border-hairline">
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <h5 className="app-label flex items-center gap-1.5">
+                      <Heading level={4} className="app-label flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-primary-500 dark:text-primary-400" aria-hidden="true" />
                         Improvement Checklist
-                      </h5>
+                      </Heading>
                       {onExportTailoredPdf && (
                         <button
                           type="button"

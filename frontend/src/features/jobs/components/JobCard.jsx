@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { checkSkillMatch, normalizeMatchScore } from '../../../shared/utils/skillMatch'
 import JobDescription from './JobDescription'
+import Heading from '../../../shared/components/Heading'
 
 // One chip language for the card. Metadata (location, work type, experience,
 // CGPA) and skills share the same two tones: a neutral chip, and a "matched"
@@ -47,7 +48,8 @@ const JobCard = React.memo(({
   onApply,
   onOpenDetails,
   onToggleSave,
-  onDismiss
+  onDismiss,
+  headingLevel = 2,
 }) => {
   const handleOpenDetails = () => {
     onOpenDetails(job)
@@ -114,14 +116,14 @@ const JobCard = React.memo(({
           )}
         </div>
         <div className="min-w-0">
-          <h3 className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
+          <Heading level={headingLevel} className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
             <Link
               to={`/job/${job.id}`}
               className="hover:text-primary-600 dark:hover:text-primary-400 hover:underline underline-offset-2 transition-colors focus-visible:rounded-sm"
             >
               {job.title}
             </Link>
-          </h3>
+          </Heading>
           <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
         </div>
       </div>

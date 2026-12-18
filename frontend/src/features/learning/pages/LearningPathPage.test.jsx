@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import LearningPathPage from './LearningPathPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -453,5 +454,28 @@ describe('LearningPathPage — honest media CTA contract', () => {
     expect(
       await screen.findByRole('heading', { name: 'System Design & SQL Interview Prep' })
     ).toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels from h1 to h2 sections and h3 step titles', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 1,
+        title: 'SQL Mastery Roadmap',
+        status: 'active',
+        progress_percentage: 25,
+        completed_items: [],
+        recommended_courses: [{ title: 'Advanced SQL Indexing', description: 'B-trees and query plans' }],
+        recommended_projects: [{ title: 'Build a Mini Query Planner', description: 'Hands-on project' }],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: { sql: 'high' },
+      },
+    })
+
+    const { container } = renderPath('1')
+    await screen.findByRole('heading', { level: 3, name: 'Advanced SQL Indexing' })
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text.includes('Learning Journey'))).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Build a Mini Query Planner')).toBe(true)
   })
 })

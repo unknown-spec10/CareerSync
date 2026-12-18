@@ -12,6 +12,7 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Modal from '../../../shared/components/Modal'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
@@ -479,9 +480,9 @@ export default function MyApplicationsPage() {
 
             {/* Recent Activity */}
             <div>
-              <h3 className="app-section-title mb-4">
+              <Heading level={2} variant="section" className="mb-4">
                 Recent Activity
-              </h3>
+              </Heading>
               <div className="surface-card overflow-hidden">
                 {loading ? (
                   <div className="divide-y divide-hairline">
@@ -555,10 +556,10 @@ export default function MyApplicationsPage() {
 
             {/* Upcoming Interviews */}
             <div className="app-reveal surface-card p-5" style={{ '--reveal-delay': '100ms' }}>
-              <h3 className="font-semibold text-ink mb-4 flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-ink mb-4 flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-primary-600 dark:text-primary-400" />
                 Upcoming Interviews
-              </h3>
+              </Heading>
               {loading ? (
                 <div className="space-y-4 animate-pulse">
                   {[0, 1].map(i => (
@@ -589,9 +590,9 @@ export default function MyApplicationsPage() {
                           <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
                         </div>
                         <div className="min-w-0">
-                          <h4 className="text-caption font-semibold text-ink truncate">
+                          <Heading level={3} className="text-caption font-semibold text-ink truncate">
                             {app.job_title || app.title}
-                          </h4>
+                          </Heading>
                           <p className="text-caption text-ink-muted truncate">
                             {app.company}
                             {interviewLabel ? ` • ${interviewLabel}` : ''}
@@ -612,10 +613,10 @@ export default function MyApplicationsPage() {
 
             {/* AI Coach Activity / Recommended Actions */}
             <div className="app-reveal surface-card p-5" style={{ '--reveal-delay': '200ms' }}>
-              <h3 className="font-semibold text-ink mb-4 flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-ink mb-4 flex items-center gap-2">
                 <Zap className="w-4 h-4 text-primary-600 dark:text-primary-400" />
                 Recommended Actions
-              </h3>
+              </Heading>
               <ul className="space-y-2">
                 {[
                   { Icon: BrainCircuit, label: 'Practice for technical round', to: '/dashboard/interview' },
@@ -640,9 +641,9 @@ export default function MyApplicationsPage() {
 
             {/* Quick stats */}
             <div className="app-reveal rounded-panel bg-primary-800 p-5 shadow-soft-sm text-white" style={{ '--reveal-delay': '300ms' }}>
-              <h3 className="font-semibold mb-3 flex items-center gap-2">
+              <Heading level={2} className="font-semibold mb-3 flex items-center gap-2">
                 <Briefcase className="w-4 h-4" /> Application Summary
-              </h3>
+              </Heading>
               {loading ? (
                 <div className="space-y-2 animate-pulse">
                   {[0, 1, 2].map(i => <div key={i} className="h-4 bg-primary-700/50 rounded-card" />)}

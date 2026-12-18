@@ -114,6 +114,19 @@ export default [
           selector: 'TemplateElement[value.raw=/(^|\\s)opacity-80(\\s|$)/]',
           message: 'opacity-80 dimming degrades semantic ink contrast in light mode — use semantic ink tokens and font-size/weight hierarchy instead.',
         },
+        // WCAG 2.2 SC 1.3.1 / Technique G141 heading hierarchy guardrails:
+        // .app-section-title styles major page sections (h2). Applying it to
+        // h3-h6 usually indicates a skipped heading level. Modal content
+        // sections sitting under Modal.jsx's h2 title may use a documented
+        // `// eslint-disable-next-line no-restricted-syntax`.
+        {
+          selector: 'JSXOpeningElement[name.name=/^h[3-6]$/] JSXAttribute[name.name="className"] Literal[value=/(^|\\s)app-section-title(\\s|$)/]',
+          message: 'Do not apply .app-section-title to h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^h[3-6]$/] JSXAttribute[name.name="className"] TemplateElement[value.raw=/(^|\\s)app-section-title(\\s|$)/]',
+          message: 'Do not apply .app-section-title to h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
+        },
       ],
     },
   },

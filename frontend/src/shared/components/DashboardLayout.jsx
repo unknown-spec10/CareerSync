@@ -778,9 +778,9 @@ export default function DashboardLayout({ children }) {
               >
                 <Menu className="w-6 h-6" />
               </button>
-              <h2 className="truncate font-display text-title font-bold capitalize tracking-[-0.02em] text-ink">
+              <p className="truncate font-display text-title font-bold capitalize tracking-[-0.02em] text-ink">
                 {headerTitleFor(location.pathname)}
-              </h2>
+              </p>
             </div>
 
             {/* Right Header Controls */}

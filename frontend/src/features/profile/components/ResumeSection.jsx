@@ -20,6 +20,7 @@ import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
+import Heading from '../../../shared/components/Heading'
 import { resumeDownloadUrl } from '../../../shared/api/endpoints'
 import ScorecardSection from './ScorecardSection'
 
@@ -220,7 +221,7 @@ export default function ResumeSection({
           <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
             <FileText className="w-4 h-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
           </div>
-          <h3 className="app-section-title">Resume</h3>
+          <Heading level={2} variant="section">Resume</Heading>
         </div>
         {hasParsedResume && (
           <div className="flex flex-wrap items-center gap-2">
@@ -279,9 +280,9 @@ export default function ResumeSection({
           {/* Resume Library List */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-muted">
+              <Heading level={3} className="text-caption font-semibold uppercase tracking-wide text-ink-muted">
                 Resume Library ({libraryItems.length} of {maxResumes})
-              </h4>
+              </Heading>
               {atCap && (
                 <span className="text-caption text-warning-ink font-medium">
                   Library full — remove a resume to add another
@@ -361,9 +362,9 @@ export default function ResumeSection({
                               </form>
                             ) : (
                               <div className="flex flex-wrap items-center gap-2">
-                                <h5 className="text-body font-semibold text-ink break-words">
+                                <Heading level={4} className="text-body font-semibold text-ink break-words">
                                   {item.label || item.file_name}
-                                </h5>
+                                </Heading>
                                 {item.is_primary && (
                                   <span className="inline-flex items-center rounded-pill bg-primary-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
                                     Primary
@@ -464,7 +465,7 @@ export default function ResumeSection({
                     />
                   </div>
                   <div>
-                    <h4 className="text-caption font-semibold text-ink">No resume file attached</h4>
+                    <Heading level={3} className="text-caption font-semibold text-ink">No resume file attached</Heading>
                     <p className="text-caption text-ink-muted mt-0.5">
                       Generate an ATS-ready PDF directly from your CareerSync profile or upload an external PDF, DOCX, or TXT file.
                     </p>
@@ -526,7 +527,7 @@ export default function ResumeSection({
 
               {(editing || resumeData?.summary) && (
                 <div id="resume-summary" className="scroll-mt-24">
-                  <h4 className="font-bold text-ink mb-2">Summary</h4>
+                  <Heading level={3} variant="subsection" className="mb-2">Summary</Heading>
                   {editing && onSummaryChange ? (
                     <textarea
                       rows={3}

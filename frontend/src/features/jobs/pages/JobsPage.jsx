@@ -970,7 +970,7 @@ export default function JobsPage() {
                   ? 'Try adjusting your filters or clearing them to broaden results.'
                   : 'Check back soon for new openings.'
             }
-            titleAs="h3"
+            titleAs="h2"
             className="surface-card mt-10 p-10 text-center"
             iconClassName="w-12 h-12 text-ink-subtle mx-auto mb-3"
             titleClassName="app-section-title"
@@ -1119,6 +1119,7 @@ export default function JobsPage() {
                           <p className="app-label text-primary-600 dark:text-primary-400">
                             Recommendation Insights
                           </p>
+                          {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                           <h3 className="app-section-title mt-1">Why this job is recommended</h3>
                         </div>
 
@@ -1325,6 +1326,7 @@ export default function JobsPage() {
 
                 {selectedJob.description && (
                   <div className="surface-card p-5">
+                    {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
                       <JobDescription>{selectedJob.description}</JobDescription>
@@ -1333,6 +1335,7 @@ export default function JobsPage() {
                 )}
 
                 <div className="surface-card p-5">
+                  {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                   <h3 className="app-section-title mb-3">Next Steps</h3>
                   <div className={`grid grid-cols-1 ${isStudent ? 'sm:grid-cols-2' : ''} gap-3`}>
                     {isStudent && (

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Briefcase, Pencil, Plus, Trash2 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import Heading from '../../../shared/components/Heading'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import DateRangeFields from './DateRangeFields'
 import {
@@ -131,7 +132,7 @@ export default function ExperienceSection({
           <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
             <Briefcase className="w-5 h-5 text-primary-600 dark:text-primary-400" />
           </div>
-          <h3 className="app-section-title">Experience</h3>
+          <Heading level={2} variant="section">Experience</Heading>
         </div>
         {editing && (
           <button
@@ -158,7 +159,7 @@ export default function ExperienceSection({
                 className="rounded-card border border-hairline p-4 flex items-start justify-between gap-4"
               >
                 <div className="min-w-0">
-                  <h4 className="font-bold text-ink">{exp.title}</h4>
+                  <Heading level={3} variant="subsection">{exp.title}</Heading>
                   <p className="text-caption text-ink">{exp.company}</p>
                   {dates && <p className="text-caption text-ink-muted">{dates}</p>}
                   {exp.description && (

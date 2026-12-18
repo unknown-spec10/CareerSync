@@ -5,6 +5,7 @@ import {
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
+import Heading from '../../../shared/components/Heading'
 
 /**
  * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
@@ -230,7 +231,7 @@ function ApplicationCard({
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CompanyLogo company={app.company || app.company_name} />
             <div className="min-w-0 flex-1">
-              <h4 className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
+              <Heading level={3} className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
                 {hasJobId ? (
                   <Link
                     to={`/job/${app.job_id}`}
@@ -241,7 +242,7 @@ function ApplicationCard({
                 ) : (
                   roleTitle
                 )}
-              </h4>
+              </Heading>
               <p className="text-caption text-ink-muted truncate" title={app.company || app.company_name}>
                 {app.company || app.company_name || 'Company not listed'}
               </p>
@@ -452,10 +453,10 @@ export default function ApplicationTracker({
           >
             {/* Column Header */}
             <div className="flex items-center justify-between pb-3 border-b border-hairline">
-              <h3 className="font-semibold text-caption text-ink flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-caption text-ink flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-pill ${lane.dotClass}`} />
                 {lane.label}
-              </h3>
+              </Heading>
               <StatusBadge
                 size="sm"
                 tone={lane.tone}
