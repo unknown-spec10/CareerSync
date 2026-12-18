@@ -20,6 +20,7 @@ import ApplicationTracker, {
   groupApplicationsByLane,
   mapStatusToColumn,
 } from '../components/ApplicationTracker'
+import ApplicationFormFields from '../components/ApplicationFormFields'
 
 const SOURCE_FILTERS = [
   { id: 'all', label: 'All' },
@@ -701,118 +702,19 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
-        <form id="add-external-job-form" onSubmit={handleCreateExternal} className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-job-title" className="text-caption font-medium text-ink">
-                Job Title
-              </label>
-              <input
-                id="ext-job-title"
-                type="text"
-                required
-                maxLength={255}
-                value={externalForm.external_title}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_title: e.target.value }))}
-                placeholder="e.g. Software Engineer"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-company" className="text-caption font-medium text-ink">
-                Company
-              </label>
-              <input
-                id="ext-company"
-                type="text"
-                required
-                maxLength={255}
-                value={externalForm.external_company}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_company: e.target.value }))}
-                placeholder="e.g. Stripe"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-stage" className="text-caption font-medium text-ink">
-                Stage
-              </label>
-              <select
-                id="ext-stage"
-                value={externalForm.status}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, status: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              >
-                <option value="applied">Applied</option>
-                <option value="interviewing">Interviewing</option>
-                <option value="offered">Offered</option>
-                <option value="rejected">Rejected</option>
-                <option value="withdrawn">Closed (Withdrawn)</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-interview-date" className="text-caption font-medium text-ink">
-                Interview Date
-              </label>
-              <input
-                id="ext-interview-date"
-                type="date"
-                value={externalForm.interview_date}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, interview_date: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-salary" className="text-caption font-medium text-ink">
-                Salary Range
-              </label>
-              <input
-                id="ext-salary"
-                type="text"
-                maxLength={120}
-                value={externalForm.salary_range}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, salary_range: e.target.value }))}
-                placeholder="e.g. $135k - $155k"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="ext-url" className="text-caption font-medium text-ink">
-                External Job URL
-              </label>
-              <input
-                id="ext-url"
-                type="url"
-                maxLength={1000}
-                value={externalForm.external_url}
-                onChange={(e) => setExternalForm((prev) => ({ ...prev, external_url: e.target.value }))}
-                placeholder="https://company.com/careers"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="ext-notes" className="text-caption font-medium text-ink">
-              Student Notes
-            </label>
-            <textarea
-              id="ext-notes"
-              rows={3}
-              maxLength={5000}
-              value={externalForm.student_notes}
-              onChange={(e) => setExternalForm((prev) => ({ ...prev, student_notes: e.target.value }))}
-              placeholder="Interview prep topics, recruiter contact, or key requirements..."
-              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-            />
-          </div>
-        </form>
+        <ApplicationFormFields
+          formId="add-external-job-form"
+          idPrefix="ext"
+          values={externalForm}
+          onFieldChange={(field, value) => setExternalForm((prev) => ({ ...prev, [field]: value }))}
+          onSubmit={handleCreateExternal}
+          showExternalFields
+          placeholders={{
+            title: 'e.g. Software Engineer',
+            company: 'e.g. Stripe',
+            notes: 'Interview prep topics, recruiter contact, or key requirements...',
+          }}
+        />
       </Modal>
 
       {/* Application Details & Notes Modal */}
@@ -860,130 +762,19 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
-        <form id="application-details-form" onSubmit={handleSaveDetails} className="flex flex-col gap-4">
-          {detailIsExternal && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-job-title" className="text-caption font-medium text-ink">
-                  Job Title
-                </label>
-                <input
-                  id="detail-job-title"
-                  type="text"
-                  required
-                  maxLength={255}
-                  value={detailForm.external_title}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_title: e.target.value }))}
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-company" className="text-caption font-medium text-ink">
-                  Company
-                </label>
-                <input
-                  id="detail-company"
-                  type="text"
-                  required
-                  maxLength={255}
-                  value={detailForm.external_company}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_company: e.target.value }))}
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-stage" className="text-caption font-medium text-ink">
-                Stage
-              </label>
-              <select
-                id="detail-stage"
-                value={detailForm.status}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, status: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              >
-                {detailNormalizedStatus === 'accepted' && <option value="accepted">Accepted</option>}
-                {detailNormalizedStatus === 'declined' && <option value="declined">Offer declined</option>}
-                {detailNormalizedStatus === 'under_review' && (
-                  <option value="under_review">Under review</option>
-                )}
-                {detailNormalizedStatus === 'shortlisted' && (
-                  <option value="shortlisted">Shortlisted</option>
-                )}
-                <option value="applied">Applied</option>
-                <option value="interviewing">Interviewing</option>
-                <option value="offered">Offered</option>
-                <option value="rejected">Rejected</option>
-                <option value="withdrawn" disabled={detailIsTerminalForWithdraw}>
-                  Closed (Withdrawn)
-                </option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-interview-date" className="text-caption font-medium text-ink">
-                Interview Date
-              </label>
-              <input
-                id="detail-interview-date"
-                type="date"
-                value={detailForm.interview_date}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, interview_date: e.target.value }))}
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-          </div>
-
-          <div className={`grid grid-cols-1 gap-4 ${detailIsExternal ? 'sm:grid-cols-2' : ''}`}>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="detail-salary" className="text-caption font-medium text-ink">
-                Salary Range
-              </label>
-              <input
-                id="detail-salary"
-                type="text"
-                maxLength={120}
-                value={detailForm.salary_range}
-                onChange={(e) => setDetailForm((prev) => ({ ...prev, salary_range: e.target.value }))}
-                placeholder="e.g. $135k - $155k"
-                className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-              />
-            </div>
-            {detailIsExternal && (
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor="detail-url" className="text-caption font-medium text-ink">
-                  External Job URL
-                </label>
-                <input
-                  id="detail-url"
-                  type="url"
-                  maxLength={1000}
-                  value={detailForm.external_url}
-                  onChange={(e) => setDetailForm((prev) => ({ ...prev, external_url: e.target.value }))}
-                  placeholder="https://company.com/careers"
-                  className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="detail-notes" className="text-caption font-medium text-ink">
-              Student Notes
-            </label>
-            <textarea
-              id="detail-notes"
-              rows={3}
-              maxLength={5000}
-              value={detailForm.student_notes}
-              onChange={(e) => setDetailForm((prev) => ({ ...prev, student_notes: e.target.value }))}
-              placeholder="Focus areas, interview feedback, or follow-up tasks..."
-              className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
-            />
-          </div>
-        </form>
+        <ApplicationFormFields
+          formId="application-details-form"
+          idPrefix="detail"
+          values={detailForm}
+          onFieldChange={(field, value) => setDetailForm((prev) => ({ ...prev, [field]: value }))}
+          onSubmit={handleSaveDetails}
+          showExternalFields={detailIsExternal}
+          readOnlyStatus={detailNormalizedStatus}
+          disableWithdrawn={detailIsTerminalForWithdraw}
+          placeholders={{
+            notes: 'Focus areas, interview feedback, or follow-up tasks...',
+          }}
+        />
       </Modal>
 
       <ConfirmDialog
