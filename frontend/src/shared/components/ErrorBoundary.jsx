@@ -1,6 +1,7 @@
 import React from 'react'
 import { AlertTriangle, RefreshCw, Home, Bug, Mail, CheckCircle2 } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
+import { copyTextToClipboard } from '../utils/clipboard'
 import { getDashboardPath } from '../utils/navigation'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../utils/support'
 
@@ -108,39 +109,11 @@ class ErrorBoundary extends React.Component {
     )
   }
 
-  copyText = async (text) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-
-    // Clipboard API unavailable (older browsers, non-secure context): fall
-    // back to a temporary selection. Never throws to the caller.
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    try {
-      return typeof document.execCommand === 'function' && document.execCommand('copy')
-    } finally {
-      document.body.removeChild(area)
-    }
-  }
-
   handleReportError = async () => {
     const diagnostics = this.buildDiagnostics()
     console.log('Error Report:', diagnostics)
 
-    let copied = false
-    try {
-      copied = await this.copyText(diagnostics)
-    } catch {
-      copied = false
-    }
-
+    const copied = await copyTextToClipboard(diagnostics)
     this.setState({ reportStatus: copied ? 'copied' : 'failed' })
   }
 
