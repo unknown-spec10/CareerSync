@@ -10,6 +10,7 @@ import {
   ChevronDown,
 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import Tabs, { Tab, TabList } from '../../../shared/components/Tabs'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
 function formatSearchCriteria(search) {
@@ -46,6 +47,8 @@ export default function FilterBar({
   onApplySavedSearch = null,
   onToggleSavedSearchAlerts = null,
   onDeleteSavedSearch = null,
+  tabIdPrefix = 'jobs-recommendations',
+  resultsPanelId = 'jobs-results-panel',
 }) {
   const isSavedTab = Boolean(filters.saved_only)
   const toolbarRef = useRef(null)
@@ -108,38 +111,39 @@ export default function FilterBar({
         }`}
       >
         {showApplicantFeatures && (
-          <div
-            role="tablist"
-            aria-label="Filter saved recommendations"
-            className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
+          <Tabs
+            value={isSavedTab ? 'saved' : 'all'}
+            onChange={(nextTab) => updateFilter('saved_only', nextTab === 'saved')}
+            idPrefix={tabIdPrefix}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!isSavedTab}
-              onClick={() => updateFilter('saved_only', false)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                !isSavedTab
-                  ? 'bg-primary-600 text-white shadow-soft-xs'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
+            <TabList
+              aria-label="Filter saved recommendations"
+              className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
             >
-              All Matches
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isSavedTab}
-              onClick={() => updateFilter('saved_only', true)}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                isSavedTab
-                  ? 'bg-primary-600 text-white shadow-soft-xs'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              Saved ({savedCount})
-            </button>
-          </div>
+              <Tab
+                value="all"
+                controls={resultsPanelId}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  !isSavedTab
+                    ? 'bg-primary-600 text-white shadow-soft-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                All Matches
+              </Tab>
+              <Tab
+                value="saved"
+                controls={resultsPanelId}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  isSavedTab
+                    ? 'bg-primary-600 text-white shadow-soft-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Saved ({savedCount})
+              </Tab>
+            </TabList>
+          </Tabs>
         )}
         {/* Keyword search: covers titles, companies, descriptions AND skills
             (merged union of the old `q` + `skills` fields). Full width on its

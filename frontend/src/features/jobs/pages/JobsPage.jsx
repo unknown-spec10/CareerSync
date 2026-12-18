@@ -871,6 +871,8 @@ export default function JobsPage() {
           onApplySavedSearch={handleApplySavedSearch}
           onToggleSavedSearchAlerts={handleToggleSavedSearchAlerts}
           onDeleteSavedSearch={handleDeleteSavedSearch}
+          tabIdPrefix="jobs-recommendations"
+          resultsPanelId="jobs-results-panel"
         />
 
         <LiveRegion message={jobsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
@@ -902,6 +904,17 @@ export default function JobsPage() {
           <ErrorNotice className="mb-4" message={fetchError} onRetry={retryFetch} />
         )}
 
+        <div
+          id="jobs-results-panel"
+          role={isPersonalizedMode ? 'tabpanel' : undefined}
+          aria-labelledby={
+            isPersonalizedMode
+              ? filters.saved_only
+                ? 'jobs-recommendations-saved-tab'
+                : 'jobs-recommendations-all-tab'
+              : undefined
+          }
+        >
         {/* scroll-mt keeps anchored/programmatic scrolls clear of the
             sticky header + FilterBar so the first row never clips underneath. */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scroll-mt-24 pt-1">
@@ -987,6 +1000,7 @@ export default function JobsPage() {
             ) : null}
           />
         )}
+        </div>
       </div>
 
       {selectedJob && (

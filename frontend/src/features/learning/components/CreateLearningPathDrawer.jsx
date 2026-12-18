@@ -5,6 +5,8 @@ import api from '../../../shared/api/api'
 import { loadCredits } from '../../../shared/api/queries'
 import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 
@@ -179,6 +181,20 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
 
   const selectedJob = savedJobs.find((j) => j.id === selectedJobId) || null
 
+  const handleModeChange = (nextMode) => {
+    setMode(nextMode)
+    setSubmitError('')
+    setIsCreditError(false)
+    idempotencyKeyRef.current = null
+  }
+
+  const handleSelectJob = (jobId) => {
+    setSelectedJobId(jobId)
+    setSubmitError('')
+    setIsCreditError(false)
+    idempotencyKeyRef.current = null
+  }
+
   const handleSubmit = async () => {
     if (submitInFlightRef.current) return
     setSubmitError('')
@@ -286,52 +302,39 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
 
         {/* Drawer Body */}
         <div className="flex-1 space-y-6 overflow-y-auto px-6 py-6">
-          {/* Segmented Mode Control */}
-          <div
-            role="tablist"
-            aria-label="Creation Mode"
-            className="grid grid-cols-2 gap-1 rounded-panel bg-surface-sunken p-1"
+          <Tabs
+            value={mode}
+            onChange={handleModeChange}
+            idPrefix="create-learning-path-mode"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'manual'}
-              onClick={() => {
-                setMode('manual')
-                setSubmitError('')
-                setIsCreditError(false)
-                idempotencyKeyRef.current = null
-              }}
-              className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
-                mode === 'manual'
-                  ? 'bg-surface-raised text-ink shadow-sm'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
+            {/* Segmented Mode Control */}
+            <TabList
+              aria-label="Creation Mode"
+              className="grid grid-cols-2 gap-1 rounded-panel bg-surface-sunken p-1"
             >
-              Role &amp; Skills
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'job'}
-              onClick={() => {
-                setMode('job')
-                setSubmitError('')
-                setIsCreditError(false)
-                idempotencyKeyRef.current = null
-              }}
-              className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
-                mode === 'job'
-                  ? 'bg-surface-raised text-ink shadow-sm'
-                  : 'text-ink-muted hover:text-ink'
-              }`}
-            >
-              From a Saved Job
-            </button>
-          </div>
+              <Tab
+                value="manual"
+                className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
+                  mode === 'manual'
+                    ? 'bg-surface-raised text-ink shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Role &amp; Skills
+              </Tab>
+              <Tab
+                value="job"
+                className={`rounded-card px-3 py-2 text-caption font-semibold transition-all ${
+                  mode === 'job'
+                    ? 'bg-surface-raised text-ink shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                From a Saved Job
+              </Tab>
+            </TabList>
 
-          {mode === 'manual' ? (
-            <>
+            <TabPanel value="manual" className="space-y-6">
               {/* Target Role */}
               <div>
                 <p className="mb-2.5 block text-caption font-semibold text-ink">Target Role</p>
@@ -471,10 +474,10 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                   </div>
                 )}
               </div>
-            </>
-          ) : (
-            /* Saved Job Mode */
-            <div className="space-y-3">
+            </TabPanel>
+
+            {/* Saved Job Mode */}
+            <TabPanel value="job" className="space-y-3">
               <p className="text-caption text-ink-muted">
                 Choose a saved job to automatically turn its missing required skills into a targeted study plan.
               </p>
@@ -501,7 +504,12 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                   </Link>
                 </div>
               ) : (
-                <div className="space-y-2.5" role="radiogroup" aria-label="Saved jobs">
+                <RadioCardGroup
+                  label="Saved jobs"
+                  value={selectedJobId}
+                  onChange={handleSelectJob}
+                  className="space-y-2.5"
+                >
                   {savedJobs.map((job) => {
                     const isMatched = job.missingSkills.length === 0
                     const selected = !isMatched && selectedJobId === job.id
@@ -511,23 +519,14 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                       job.missingSkills.length - visibleMissing.length
                     )
                     return (
-                      <button
+                      <RadioCard
                         key={job.id}
-                        type="button"
-                        role="radio"
+                        value={job.id}
+                        checked={selected}
                         disabled={isMatched}
-                        aria-disabled={isMatched}
-                        aria-checked={selected}
-                        onClick={() => {
-                          if (isMatched) return
-                          setSelectedJobId(job.id)
-                          setSubmitError('')
-                          setIsCreditError(false)
-                          idempotencyKeyRef.current = null
-                        }}
                         className={`w-full rounded-card border p-3.5 text-left transition-colors ${
                           isMatched
-                            ? 'cursor-not-allowed border-hairline bg-surface-sunken/70 opacity-75'
+                            ? 'border-hairline bg-surface-sunken/70 opacity-75'
                             : selected
                               ? 'border-2 border-primary-600 bg-primary-50/70 dark:border-primary-400 dark:bg-primary-500/10'
                               : 'border-hairline bg-surface-raised hover:border-hairline-strong'
@@ -578,13 +577,13 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                             </>
                           )}
                         </div>
-                      </button>
+                      </RadioCard>
                     )
                   })}
-                </div>
+                </RadioCardGroup>
               )}
-            </div>
-          )}
+            </TabPanel>
+          </Tabs>
 
           {submitError && (
             <ErrorNotice

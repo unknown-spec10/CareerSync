@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
+import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import Markdown from './Markdown'
 import {
   buildDebriefMarkdown,
@@ -206,38 +207,29 @@ export default function Debrief({
           </div>
         </header>
 
-        <div className="mb-6 border-b border-hairline">
-          <div role="tablist" aria-label="Debrief sections" className="flex items-center gap-8">
-            {tabs.map((tab) => {
-              const selected = activeTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  id={`debrief-tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`debrief-panel-${tab.id}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`-mb-px border-b-2 pb-3 text-caption font-semibold transition-colors ${
-                    selected
-                      ? 'border-primary-600 text-primary-600 dark:border-primary-400 dark:text-primary-400'
-                      : 'border-transparent text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
+        <Tabs value={activeTab} onChange={setActiveTab} idPrefix="debrief">
+          <div className="mb-6 border-b border-hairline">
+            <TabList aria-label="Debrief sections" className="flex items-center gap-8">
+              {tabs.map((tab) => {
+                const selected = activeTab === tab.id
+                return (
+                  <Tab
+                    key={tab.id}
+                    value={tab.id}
+                    className={`-mb-px border-b-2 pb-3 text-caption font-semibold transition-colors ${
+                      selected
+                        ? 'border-primary-600 text-primary-600 dark:border-primary-400 dark:text-primary-400'
+                        : 'border-transparent text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {tab.label}
+                  </Tab>
+                )
+              })}
+            </TabList>
           </div>
-        </div>
 
-        {activeTab === 'overview' && (
-          <div
-            id="debrief-panel-overview"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-overview"
-          >
+          <TabPanel value="overview">
             {scored.length > 0 && (
               <section aria-labelledby="rubric-heading" className="surface-card p-6 md:p-8 mb-8">
                 <h2 id="rubric-heading" className="app-section-title mb-6">
@@ -377,14 +369,10 @@ export default function Debrief({
                 </ol>
               </section>
             )}
-          </div>
-        )}
+          </TabPanel>
 
-        {activeTab === 'transcript' && (
-          <section
-            id="debrief-panel-transcript"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-transcript"
+          <TabPanel
+            value="transcript"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-col gap-4 border-b border-hairline pb-5 sm:flex-row sm:items-center sm:justify-between">
@@ -469,14 +457,10 @@ export default function Debrief({
                 })}
               </div>
             )}
-          </section>
-        )}
+          </TabPanel>
 
-        {activeTab === 'code' && (
-          <section
-            id="debrief-panel-code"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-code"
+          <TabPanel
+            value="code"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
@@ -556,14 +540,10 @@ export default function Debrief({
                 <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
               </Suspense>
             )}
-          </section>
-        )}
+          </TabPanel>
 
-        {activeTab === 'copilot' && (
-          <section
-            id="debrief-panel-copilot"
-            role="tabpanel"
-            aria-labelledby="debrief-tab-copilot"
+          <TabPanel
+            value="copilot"
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
@@ -619,8 +599,8 @@ export default function Debrief({
                 ))}
               </ol>
             )}
-          </section>
-        )}
+          </TabPanel>
+        </Tabs>
       </div>
     </div>
   )
