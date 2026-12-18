@@ -936,4 +936,163 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     const notifCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/notifications')
     expect(notifCalls).toHaveLength(0)
   })
+
+  it('exposes region semantics and aria-controls, restores focus on Escape in fallback mode, and skips focus return on /job/:id navigation', async () => {
+    const alerts = [
+      {
+        id: 51,
+        job_id: 108,
+        saved_search_id: 7,
+        title: 'New match: Platform Engineer',
+        body: 'Orbit Systems · remote',
+        is_read: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/notifications') {
+        return Promise.resolve({ data: { notifications: alerts, unread_count: 1 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(bell).toHaveAttribute('aria-controls', 'notifications-panel')
+
+    const panel = document.getElementById('notifications-panel')
+    expect(panel).toHaveAttribute('role', 'region')
+    expect(panel).toHaveAttribute('aria-label', 'Notifications')
+    expect(panel).toHaveAttribute('hidden')
+
+    await act(async () => bell.click())
+    expect(bell).toHaveAttribute('aria-expanded', 'true')
+    expect(panel).not.toHaveAttribute('hidden')
+
+    // Move focus into panel and press Escape -> closes and restores focus to bell
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    markReadBtn.focus()
+    expect(markReadBtn).toHaveFocus()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveAttribute('hidden')
+    expect(bell).toHaveFocus()
+
+    // Reopen and click job alert -> navigates to /job/108 without pulling focus back to bell
+    await act(async () => bell.click())
+    const alertRow = within(panel).getByRole('button', { name: /new match: platform engineer/i })
+    alertRow.focus()
+    await act(async () => alertRow.click())
+
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/job/108')
+    expect(bell).toHaveAttribute('aria-expanded', 'false')
+    expect(bell).not.toHaveFocus()
+  })
+
+  it('restores focus to the bell on Escape in native popover mode', async () => {
+    const proto = HTMLElement.prototype
+    const openPopovers = new WeakSet()
+    const hadPopover = 'popover' in proto
+    const origPopoverDesc = Object.getOwnPropertyDescriptor(proto, 'popover')
+    const origShow = proto.showPopover
+    const origHide = proto.hidePopover
+    const origToggle = proto.togglePopover
+
+    const dispatchToggle = (el, oldState, newState) => {
+      const event = new Event('toggle')
+      event.oldState = oldState
+      event.newState = newState
+      el.dispatchEvent(event)
+    }
+
+    Object.defineProperty(proto, 'popover', {
+      configurable: true,
+      get() {
+        return this.getAttribute('popover')
+      },
+      set(value) {
+        if (value == null) this.removeAttribute('popover')
+        else this.setAttribute('popover', value)
+      },
+    })
+    proto.showPopover = function showPopover() {
+      if (openPopovers.has(this)) return
+      openPopovers.add(this)
+      dispatchToggle(this, 'closed', 'open')
+    }
+    proto.hidePopover = function hidePopover() {
+      if (!openPopovers.has(this)) return
+      openPopovers.delete(this)
+      dispatchToggle(this, 'open', 'closed')
+    }
+    proto.togglePopover = function togglePopover() {
+      if (openPopovers.has(this)) {
+        this.hidePopover()
+        return false
+      }
+      this.showPopover()
+      return true
+    }
+
+    const onDocumentClick = (event) => {
+      const trigger = event.target?.closest?.('[popovertarget]')
+      if (!trigger) return
+      const targetId = trigger.getAttribute('popovertarget')
+      const target = targetId ? document.getElementById(targetId) : null
+      target?.togglePopover?.()
+    }
+    document.addEventListener('click', onDocumentClick)
+
+    try {
+      mockStudentServer({ credits: { current_credits: 60, weekly_limit: 60 }, applications: [] })
+      renderLayoutWithPath('/student/dashboard')
+
+      const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+      const panel = document.getElementById('notifications-panel')
+
+      expect(bell).toHaveAttribute('popovertarget', 'notifications-panel')
+      expect(bell).toHaveAttribute('aria-controls', 'notifications-panel')
+      expect(panel).toHaveAttribute('popover', 'auto')
+      expect(panel).toHaveAttribute('role', 'region')
+      expect(panel).toHaveAttribute('aria-label', 'Notifications')
+
+      await act(async () => bell.click())
+      expect(bell).toHaveAttribute('aria-expanded', 'true')
+
+      const markReadBtn = within(panel).getByRole('button', { name: /mark read/i, hidden: true })
+      markReadBtn.focus()
+      expect(markReadBtn).toHaveFocus()
+
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+
+      expect(bell).toHaveAttribute('aria-expanded', 'false')
+      expect(bell).toHaveFocus()
+    } finally {
+      document.removeEventListener('click', onDocumentClick)
+      if (hadPopover && origPopoverDesc) {
+        Object.defineProperty(proto, 'popover', origPopoverDesc)
+      } else {
+        delete proto.popover
+      }
+      if (origShow === undefined) delete proto.showPopover
+      else proto.showPopover = origShow
+      if (origHide === undefined) delete proto.hidePopover
+      else proto.hidePopover = origHide
+      if (origToggle === undefined) delete proto.togglePopover
+      else proto.togglePopover = origToggle
+    }
+  })
 })

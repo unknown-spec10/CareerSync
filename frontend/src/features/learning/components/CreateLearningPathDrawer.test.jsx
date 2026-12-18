@@ -340,4 +340,83 @@ describe('CreateLearningPathDrawer', () => {
     const key3 = api.post.mock.calls[2][1].idempotency_key
     expect(key3).not.toBe(key1)
   })
+
+  it('uses native <dialog class="app-drawer"> via showModal(), closes via close() on unmount, and blocks Escape/backdrop while submitting', async () => {
+    const proto = window.HTMLDialogElement?.prototype
+    const origShowModal = proto?.showModal
+    const origClose = proto?.close
+    const showModalSpy = vi.fn(function showModal() {
+      this.setAttribute('open', '')
+    })
+    const closeSpy = vi.fn(function close() {
+      if (!this.open) return
+      this.open = false
+      this.dispatchEvent(new Event('close'))
+    })
+    if (proto) {
+      proto.showModal = showModalSpy
+      proto.close = closeSpy
+    }
+
+    try {
+      api.get.mockResolvedValue(CREDITS_RESPONSE)
+      let resolvePost
+      api.post.mockImplementationOnce(() => new Promise((res) => { resolvePost = res }))
+
+      const onClose = vi.fn()
+      const user = userEvent.setup()
+      const { rerenderDrawer } = renderDrawer({ isOpen: true, onClose })
+
+      const dialog = screen.getByRole('dialog', { name: 'Create Learning Path' })
+      expect(dialog.tagName).toBe('DIALOG')
+      expect(dialog).toHaveClass('app-drawer')
+      expect(dialog).toHaveAttribute('closedby', 'any')
+      expect(dialog).not.toHaveAttribute('aria-modal')
+      expect(showModalSpy).toHaveBeenCalledTimes(1)
+
+      // Start a generation request so submitting=true blocks all dismissal paths.
+      await user.type(screen.getByLabelText(/add a skill/i), 'SQL{Enter}')
+      await user.click(screen.getByRole('button', { name: /generate learning path/i }))
+
+      await waitFor(() => expect(dialog).toHaveAttribute('closedby', 'none'))
+      expect(screen.getByRole('button', { name: 'Close drawer' })).toBeDisabled()
+
+      const cancelEvent = new Event('cancel', { cancelable: true })
+      dialog.dispatchEvent(cancelEvent)
+      expect(cancelEvent.defaultPrevented).toBe(true)
+
+      await user.keyboard('{Escape}')
+      await user.click(dialog)
+      expect(onClose).not.toHaveBeenCalled()
+
+      // Finish the request so the drawer closes and calls dialog.close() before unmounting.
+      resolvePost({ data: { path_id: 144, already_exists: false } })
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+
+      rerenderDrawer({ isOpen: false, onClose })
+      expect(closeSpy).toHaveBeenCalled()
+    } finally {
+      if (proto) {
+        if (origShowModal === undefined) delete proto.showModal
+        else proto.showModal = origShowModal
+        if (origClose === undefined) delete proto.close
+        else proto.close = origClose
+      }
+    }
+  })
+
+  it('closes on Escape and backdrop click when idle in fallback mode', async () => {
+    api.get.mockResolvedValue(CREDITS_RESPONSE)
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+
+    renderDrawer({ isOpen: true, onClose })
+    const dialog = screen.getByRole('dialog', { name: 'Create Learning Path' })
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await user.click(dialog)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
 })
