@@ -13,17 +13,25 @@ from ..api_deps import get_db
 from ..auth import (
     require_role,
 )
+from ..config import API_MESSAGES, CREDIT_CONFIG
+from ..core.credit_service import CreditService, InsufficientCreditsError, commit_credits
+from ..core.llm_router import llm_router
 from ..core.time import utcnow
 from ..db import (
     AuditLog,
+    Employer,
     Job,
     JobApplication,
+    LLMParsedRecord,
     Upload,
     UserFeedback,
     active_job_criteria,
 )
 from ..db.helpers import latest_applicant_for_user, primary_active_resume_for_applicant
+from ..resume import profile_view
 from ..schemas import (
+    CoverLetterGenerateRequest,
+    CoverLetterGenerateResponse,
     ExternalJobApplicationCreate,
     JobApplicationCreate,
     JobApplicationResponse,
@@ -32,6 +40,129 @@ from ..schemas import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+_MAX_COVER_LETTER_LENGTH = 5000
+
+_TONE_INSTRUCTIONS = {
+    "professional": "Use a polished, confident, and formal business tone.",
+    "enthusiastic": "Use a warm, energetic, and genuinely excited tone while remaining professional.",
+    "concise": "Use a direct, crisp, high-signal tone with zero fluff.",
+}
+
+_LENGTH_SPECS = {
+    "short": ("2 short paragraphs (~120-160 words)", 450),
+    "medium": ("3 well-structured paragraphs (~220-280 words)", 700),
+    "detailed": ("4 thorough paragraphs (~340-420 words)", 1000),
+}
+
+
+def _extract_job_skills(raw_skills: object) -> list[str]:
+    if not isinstance(raw_skills, list):
+        return []
+    names: list[str] = []
+    for entry in raw_skills:
+        raw = entry.get("name", "") if isinstance(entry, dict) else str(entry or "")
+        cleaned = str(raw).strip()
+        if cleaned:
+            names.append(cleaned)
+    return names[:12]
+
+
+def _build_cover_letter_messages(
+    *,
+    applicant_name: str,
+    parsed_record: LLMParsedRecord,
+    role_title: str,
+    company_name: str,
+    role_description: str | None,
+    required_skills: list[str],
+    tone: str,
+    length: str,
+) -> list[dict[str, str]]:
+    personal = profile_view.personal(parsed_record)
+    candidate_name = str(personal.get("name") or applicant_name or "Candidate").strip()
+    skills = profile_view.skills(parsed_record)[:15]
+    experience_lines: list[str] = []
+    for entry in profile_view.experience(parsed_record)[:3]:
+        title = str(entry.get("title") or "").strip()
+        company = str(entry.get("company") or "").strip()
+        responsibilities = entry.get("responsibilities")
+        summary = ""
+        if isinstance(responsibilities, list):
+            summary = "; ".join(str(r).strip() for r in responsibilities[:2] if str(r).strip())
+        elif isinstance(responsibilities, str):
+            summary = responsibilities.strip()[:220]
+        header = " at ".join(part for part in (title, company) if part)
+        if header:
+            experience_lines.append(f"- {header}{f': {summary}' if summary else ''}")
+
+    project_lines: list[str] = []
+    for entry in profile_view.projects(parsed_record)[:2]:
+        name = str(entry.get("name") or "").strip()
+        desc = str(entry.get("description") or "").strip()[:180]
+        if name:
+            project_lines.append(f"- {name}{f': {desc}' if desc else ''}")
+
+    education_lines: list[str] = []
+    for entry in profile_view.education(parsed_record)[:2]:
+        degree = str(entry.get("degree") or "").strip()
+        institution = str(entry.get("institution") or entry.get("school") or "").strip()
+        line = ", ".join(part for part in (degree, institution) if part)
+        if line:
+            education_lines.append(f"- {line}")
+
+    length_guidance, _ = _LENGTH_SPECS[length]
+    tone_guidance = _TONE_INSTRUCTIONS[tone]
+
+    profile_sections = [f"Candidate Name: {candidate_name}"]
+    if skills:
+        profile_sections.append(f"Skills: {', '.join(skills)}")
+    if experience_lines:
+        profile_sections.append("Experience:\n" + "\n".join(experience_lines))
+    if project_lines:
+        profile_sections.append("Projects:\n" + "\n".join(project_lines))
+    if education_lines:
+        profile_sections.append("Education:\n" + "\n".join(education_lines))
+
+    role_sections = [f"Target Role: {role_title}", f"Company: {company_name}"]
+    if required_skills:
+        role_sections.append(f"Required Skills: {', '.join(required_skills)}")
+    if role_description:
+        role_sections.append(f"Job Description:\n{role_description[:2500]}")
+
+    system_prompt = (
+        "You are an expert career coach drafting tailored cover letters for students and early-career "
+        "applicants. Write plain text only (no markdown headings, no bullet lists, no code fences, "
+        "no placeholder brackets like [Date] or [Company]). Ground every claim strictly in the "
+        "candidate's provided resume data—never invent metrics, employers, or credentials. "
+        f"{tone_guidance} Target length: {length_guidance}. Keep the entire letter well under "
+        f"{_MAX_COVER_LETTER_LENGTH} characters."
+    )
+    user_prompt = (
+        "Draft a tailored cover letter with a natural greeting and sign-off using the candidate's "
+        "name.\n\n"
+        + "\n\n".join(role_sections)
+        + "\n\nCandidate Profile:\n"
+        + "\n".join(profile_sections)
+    )
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
+def _clean_generated_cover_letter(raw: str) -> str:
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    if len(text) > _MAX_COVER_LETTER_LENGTH:
+        text = text[:_MAX_COVER_LETTER_LENGTH].rstrip()
+    return text
 
 
 # ============================================================
@@ -193,6 +324,7 @@ def create_external_job_application(
         salary_range=payload.salary_range,
         interview_date=payload.interview_date,
         student_notes=payload.student_notes,
+        cover_letter=payload.cover_letter,
         status=payload.status,
         applied_at=now,
         updated_at=now,
@@ -237,3 +369,113 @@ def create_external_job_application(
         "resume_label": None,
         "resume_filename": None,
     }
+
+
+@router.post("/api/student/cover-letter/generate", response_model=CoverLetterGenerateResponse)
+def generate_cover_letter(
+    payload: CoverLetterGenerateRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(require_role("student")),
+):
+    """Generate a tailored AI cover letter from the student's parsed resume and target role."""
+    applicant = latest_applicant_for_user(db, current_user.id)
+    if not applicant:
+        raise HTTPException(status_code=404, detail="Please upload your resume first")
+
+    parsed_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+    ).first()
+    if not parsed_record:
+        raise HTTPException(status_code=400, detail=API_MESSAGES["NO_PARSED_DATA"])
+
+    role_title: str
+    company_name: str
+    role_description: str | None = None
+    required_skills: list[str] = []
+
+    if payload.job_id is not None:
+        row = db.execute(
+            select(Job, Employer)
+            .outerjoin(Employer, Job.employer_id == Employer.id)
+            .where(Job.id == payload.job_id, *active_job_criteria(utcnow()))
+        ).first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Job not found or not available")
+        job, employer = row
+        role_title = (job.title or "").strip() or "the open role"
+        company_name = (
+            (employer.company_name or "").strip() if employer is not None else ""
+        ) or "the hiring team"
+        role_description = job.description
+        required_skills = _extract_job_skills(job.required_skills)
+    else:
+        role_title = payload.job_title or ""
+        company_name = payload.company_name or ""
+        role_description = payload.job_description
+
+    cost = CREDIT_CONFIG.get("COVER_LETTER_GENERATION_COST", 2)
+    credit_service = CreditService(db)
+    can_proceed, reason, _context = credit_service.check_eligibility(
+        applicant.id,
+        "cover_letter_generation",
+        custom_cost=cost,
+    )
+    commit_credits(db, context=f"cover letter eligibility for applicant {applicant.id}")
+    if not can_proceed:
+        raise HTTPException(status_code=402, detail=reason)
+
+    messages = _build_cover_letter_messages(
+        applicant_name=applicant.display_name or getattr(current_user, "name", "") or "",
+        parsed_record=parsed_record,
+        role_title=role_title,
+        company_name=company_name,
+        role_description=role_description,
+        required_skills=required_skills,
+        tone=payload.tone,
+        length=payload.length,
+    )
+    _, max_tokens = _LENGTH_SPECS[payload.length]
+
+    try:
+        with credit_service.charge_for_attempt(
+            applicant.id,
+            "cover_letter_generation",
+            cost,
+            description=f"AI cover letter draft for {role_title} at {company_name}",
+            reference_id=payload.job_id,
+            reference_type="job" if payload.job_id is not None else "external_job",
+        ) as spend_tx:
+            llm_result = llm_router.generate_chat_completion(
+                messages=messages,
+                capability="chat",
+                temperature=0.6,
+                max_tokens=max_tokens,
+                timeout=45,
+            )
+            draft = _clean_generated_cover_letter(str(llm_result.get("content") or ""))
+            if not draft:
+                raise RuntimeError("AI provider returned an empty cover letter draft")
+            credits_remaining = int(getattr(spend_tx, "balance_after", 0) or 0)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=402, detail=exc.reason or str(exc)) from exc
+    except Exception as exc:
+        logger.warning(
+            "AI cover letter generation failed for applicant %s: %s",
+            applicant.id,
+            exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AI cover letter service is temporarily unavailable. "
+                "Your credits were not charged; please try again or edit manually."
+            ),
+        ) from exc
+
+    return CoverLetterGenerateResponse(
+        cover_letter=draft,
+        tone=payload.tone,
+        length=payload.length,
+        credits_charged=cost,
+        credits_remaining=credits_remaining,
+    )

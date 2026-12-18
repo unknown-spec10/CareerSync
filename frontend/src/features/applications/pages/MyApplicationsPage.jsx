@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef } from 'react'
 import {
-  Briefcase, Calendar, CheckCircle, XCircle,
+  Briefcase, Calendar, Check, CheckCircle, Copy, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
   Zap, User, TrendingUp, Search, Plus, Trash2
 } from 'lucide-react'
@@ -11,6 +11,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
@@ -35,6 +36,7 @@ const EMPTY_EXTERNAL_FORM = {
   salary_range: '',
   external_url: '',
   student_notes: '',
+  cover_letter: '',
 }
 
 function toDateInputValue(value) {
@@ -103,6 +105,7 @@ export default function MyApplicationsPage() {
   const [detailTarget, setDetailTarget] = useState(null)
   const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
   const [savingDetails, setSavingDetails] = useState(false)
+  const [copiedInternalCoverLetter, setCopiedInternalCoverLetter] = useState(false)
 
   // Delete external application confirmation dialog state.
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -266,6 +269,7 @@ export default function MyApplicationsPage() {
         salary_range: externalForm.salary_range.trim() || null,
         external_url: externalForm.external_url.trim() || null,
         student_notes: externalForm.student_notes.trim() || null,
+        cover_letter: externalForm.cover_letter.trim() || null,
       })
       toast.success('External job application added.')
       setAddModalOpen(false)
@@ -289,6 +293,7 @@ export default function MyApplicationsPage() {
           ? 'under_review'
           : normalized
     setDetailTarget(app)
+    setCopiedInternalCoverLetter(false)
     setDetailForm({
       external_title: app.job_title || app.title || '',
       external_company: app.company || app.company_name || '',
@@ -297,6 +302,7 @@ export default function MyApplicationsPage() {
       salary_range: app.salary_range || '',
       external_url: app.external_url || '',
       student_notes: app.student_notes || '',
+      cover_letter: app.cover_letter || '',
     })
   }
 
@@ -328,6 +334,7 @@ export default function MyApplicationsPage() {
       payload.external_title = title
       payload.external_company = company
       payload.external_url = detailForm.external_url.trim() || null
+      payload.cover_letter = detailForm.cover_letter.trim() || null
     }
 
     setSavingDetails(true)
@@ -679,6 +686,7 @@ export default function MyApplicationsPage() {
         }}
         title="Add External Job"
         size="md"
+        className="!max-w-[660px]"
         closeOnOverlayClick={!creatingExternal}
         footer={
           <div className="flex items-center justify-end gap-3">
@@ -812,6 +820,17 @@ export default function MyApplicationsPage() {
               className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
             />
           </div>
+
+          <CoverLetterComposer
+            showJobDescriptionInput
+            jobTitle={externalForm.external_title}
+            companyName={externalForm.external_company}
+            value={externalForm.cover_letter}
+            onChange={(val) => setExternalForm((prev) => ({ ...prev, cover_letter: val }))}
+            disabled={creatingExternal}
+            rows={5}
+            helperText="Draft, refine, and copy your cover letter for the external career portal, then save it with this application."
+          />
         </form>
       </Modal>
 
@@ -823,6 +842,7 @@ export default function MyApplicationsPage() {
         }}
         title={`Application Details — ${detailTarget?.company || detailTarget?.job_title || 'Application'}`}
         size="md"
+        className="!max-w-[660px]"
         closeOnOverlayClick={!savingDetails && !deletingExternal}
         footer={
           <div className="flex items-center justify-between gap-3">
@@ -983,6 +1003,50 @@ export default function MyApplicationsPage() {
               className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40"
             />
           </div>
+
+          {detailIsExternal ? (
+            <CoverLetterComposer
+              showJobDescriptionInput
+              jobTitle={detailForm.external_title}
+              companyName={detailForm.external_company}
+              value={detailForm.cover_letter}
+              onChange={(val) => setDetailForm((prev) => ({ ...prev, cover_letter: val }))}
+              disabled={savingDetails || deletingExternal}
+              rows={5}
+            />
+          ) : detailTarget?.cover_letter ? (
+            <div className="space-y-2 rounded-card border border-hairline bg-surface-sunken p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-caption font-medium text-ink">Submitted Cover Letter</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard?.writeText(detailTarget.cover_letter)
+                      setCopiedInternalCoverLetter(true)
+                      setTimeout(() => setCopiedInternalCoverLetter(false), 1500)
+                    } catch {
+                      toast.error('Could not copy cover letter to clipboard.')
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2.5 py-1 text-xs font-medium text-ink hov-surface cursor-pointer"
+                >
+                  {copiedInternalCoverLetter ? (
+                    <Check className="h-3.5 w-3.5 text-success-ink" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  )}
+                  <span>{copiedInternalCoverLetter ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <p className="whitespace-pre-wrap break-words text-caption text-ink-muted">
+                {detailTarget.cover_letter}
+              </p>
+              <p className="text-xs text-ink-subtle">
+                Submitted cover letters are locked so your employer record stays accurate.
+              </p>
+            </div>
+          ) : null}
         </form>
       </Modal>
 

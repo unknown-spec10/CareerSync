@@ -1144,8 +1144,15 @@ def update_student_job_application(
     fields_set = payload.model_fields_set
     is_external = application.job_id is None
 
-    external_only_fields = {"external_title", "external_company", "external_url"}
+    external_only_fields = {"external_title", "external_company", "external_url", "cover_letter"}
     if not is_external and (fields_set & external_only_fields):
+        if "cover_letter" in fields_set and not (
+            fields_set & {"external_title", "external_company", "external_url"}
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Cover letter cannot be edited on submitted internal applications",
+            )
         raise HTTPException(
             status_code=400,
             detail="External job metadata can only be edited on external applications",
@@ -1176,6 +1183,8 @@ def update_student_job_application(
             application.external_company = payload.external_company
         if "external_url" in fields_set:
             application.external_url = payload.external_url
+        if "cover_letter" in fields_set:
+            application.cover_letter = payload.cover_letter
 
     application.updated_at = utcnow()  # type: ignore
 

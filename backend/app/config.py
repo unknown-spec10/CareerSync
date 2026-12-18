@@ -422,6 +422,7 @@ CREDIT_CONFIG = {
     "LIVE_INTERVIEW_COST": 10,  # 1 live (Cadence-engine) session = 10 credits, flat
     "LEARNING_PATH_GENERATION_COST": 10,  # 1 learning path generation = 10 credits
     "RECOMMENDATION_REFRESH_COST": 5,  # Refreshing recommendations within cooldown = 5 credits
+    "COVER_LETTER_GENERATION_COST": 2,  # 1 AI cover letter draft = 2 credits
     "RECOMMENDATION_REFRESH_COOLDOWN_HOURS": 24,  # Cooldown between free refreshes
     # Credit limits
     "DEFAULT_WEEKLY_CREDITS": 60,  # 60 credits per week

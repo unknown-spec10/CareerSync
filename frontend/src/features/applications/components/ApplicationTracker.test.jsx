@@ -435,4 +435,48 @@ describe('ApplicationTracker — status-change boundary', () => {
     await userEvent.click(within(interviewing).getByRole('button', { name: /details & notes/i }))
     expect(onOpenDetails).toHaveBeenCalledWith(mixed[0])
   })
+
+  it('shows Copy on expanded cover letters for all roles and Edit only on external roles', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+    const onOpenDetails = vi.fn()
+    const appsWithLetters = [
+      {
+        application_id: 301,
+        job_id: null,
+        is_external: true,
+        job_title: 'Product Engineer',
+        company: 'Linear',
+        status: 'applied',
+        cover_letter: 'External cover letter text.',
+      },
+      {
+        application_id: 302,
+        job_id: 55,
+        is_external: false,
+        job_title: 'Backend Intern',
+        company: 'Stripe',
+        status: 'interviewing',
+        cover_letter: 'Submitted internal cover letter.',
+      },
+    ]
+
+    renderTracker({ applications: appsWithLetters, onOpenDetails })
+
+    const applied = lane('Applied')
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    expect(within(applied).getByText('External cover letter text.')).toBeInTheDocument()
+    await userEvent.click(within(applied).getByRole('button', { name: /^copy$/i }))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('External cover letter text.')
+    await userEvent.click(within(applied).getByRole('button', { name: /^edit$/i }))
+    expect(onOpenDetails).toHaveBeenCalledWith(appsWithLetters[0])
+
+    const interviewing = lane('Interviewing')
+    await userEvent.click(within(interviewing).getByRole('button', { name: /view cover letter/i }))
+    expect(within(interviewing).getByText('Submitted internal cover letter.')).toBeInTheDocument()
+    expect(within(interviewing).getByRole('button', { name: /^copy$/i })).toBeInTheDocument()
+    expect(within(interviewing).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+  })
 })

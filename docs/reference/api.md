@@ -76,6 +76,7 @@ silently drift.
 |---|---|---|---|
 | `POST` | `/api/jobs/{job_id}/apply` | `apply_to_job` | user |
 | `POST` | `/api/student/applications/external` | `create_external_job_application` | user |
+| `POST` | `/api/student/cover-letter/generate` | `generate_cover_letter` | user |
 
 ## Credits
 
@@ -190,4 +191,4 @@ silently drift.
 
 ---
 
-**110 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**111 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

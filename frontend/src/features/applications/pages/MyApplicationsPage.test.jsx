@@ -607,6 +607,7 @@ describe('MyApplicationsPage — board layout contract', () => {
         salary_range: '$140k - $160k',
         external_url: 'https://stripe.com/jobs',
         student_notes: 'Review API design',
+        cover_letter: null,
       })
     )
 
@@ -668,6 +669,7 @@ describe('MyApplicationsPage — board layout contract', () => {
         external_title: 'Software Engineer',
         external_company: 'Linear',
         external_url: 'https://linear.app/careers',
+        cover_letter: null,
       })
     )
 
