@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Cod
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import { getApiError } from '../../../shared/utils/apiError'
 import CopilotPanel from './CopilotPanel'
@@ -49,26 +50,49 @@ const InterviewClock = memo(function InterviewClock({
     [subscribeClock, getRemainingSec, fallbackRemainingSec]
   )
   const remainingSec = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  const warn = remainingSec <= 300
-  if (paused) {
-    return (
-      <div
-        role="status"
-        className="inline-flex items-center gap-xs rounded-md border border-warning/40 bg-warning/10 px-2.5 py-0.5"
-      >
-        <span className="font-mono text-body font-medium tabular-nums text-warning-ink">
-          {mmss(remainingSec)}
-        </span>
-        <span className="font-body text-caption font-medium text-warning-ink">Paused</span>
-      </div>
-    )
-  }
+  const warn = typeof remainingSec === 'number' && remainingSec <= 300
+  const isLowTime = typeof remainingSec === 'number' && remainingSec > 0 && remainingSec <= 300
+  const wasLowTimeRef = useRef(false)
+  const [lowTimeAnnouncement, setLowTimeAnnouncement] = useState('')
+
+  useEffect(() => {
+    if (isLowTime && !wasLowTimeRef.current) {
+      setLowTimeAnnouncement('5 minutes remaining in the interview.')
+    } else if (!isLowTime && typeof remainingSec === 'number' && remainingSec > 300) {
+      setLowTimeAnnouncement('')
+    }
+    wasLowTimeRef.current = isLowTime
+  }, [isLowTime, remainingSec])
+
   return (
-    <div className="flex items-center gap-xs">
-      <span className={`font-mono text-title tabular-nums transition-colors ${warn ? 'text-warning-ink' : 'text-ink'}`}>
-        {mmss(remainingSec)}
-      </span>
-    </div>
+    <>
+      <LiveRegion message={lowTimeAnnouncement} politeness="assertive" />
+      {paused ? (
+        <div
+          role="status"
+          className="inline-flex items-center gap-xs rounded-md border border-warning/40 bg-warning/10 px-2.5 py-0.5"
+        >
+          <span className="font-mono text-body font-medium tabular-nums text-warning-ink">
+            {mmss(remainingSec)}
+          </span>
+          <span className="font-body text-caption font-medium text-warning-ink">Paused</span>
+        </div>
+      ) : warn ? (
+        <div className="inline-flex items-center gap-xs rounded-md border border-warning/40 bg-warning/10 px-2.5 py-0.5">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-ink" aria-hidden="true" />
+          <span className="font-mono text-body font-medium tabular-nums text-warning-ink">
+            {mmss(remainingSec)}
+          </span>
+          <span className="font-body text-caption font-medium text-warning-ink">Low time</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-xs">
+          <span className="font-mono text-title tabular-nums transition-colors text-ink">
+            {mmss(remainingSec)}
+          </span>
+        </div>
+      )}
+    </>
   )
 })
 

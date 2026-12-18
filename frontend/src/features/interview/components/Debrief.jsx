@@ -1,6 +1,8 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import LiveRegion from '../../../shared/components/LiveRegion'
+import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import Markdown from './Markdown'
 import {
   buildDebriefMarkdown,
@@ -106,6 +108,16 @@ export default function Debrief({
         )
       })
   }, [searchQuery, transcript])
+
+  const trimmedSearch = searchQuery.trim()
+  const transcriptCountLabel = trimmedSearch
+    ? `${filteredTurns.length} matching`
+    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'}`
+  const transcriptLiveMessage = trimmedSearch
+    ? filteredTurns.length === 0
+      ? `No transcript turns match "${trimmedSearch}".`
+      : `${filteredTurns.length} ${filteredTurns.length === 1 ? 'turn' : 'turns'} matching "${trimmedSearch}".`
+    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'} in transcript.`
 
   useEffect(() => {
     if (activeTab !== 'transcript' || pendingScrollRef.current === null) return
@@ -401,10 +413,9 @@ export default function Debrief({
                   />
                 </div>
                 <span className="text-caption text-ink-muted tabular-nums">
-                  {searchQuery.trim()
-                    ? `${filteredTurns.length} matching`
-                    : `${transcript.length} ${transcript.length === 1 ? 'turn' : 'turns'}`}
+                  {transcriptCountLabel}
                 </span>
+                <LiveRegion message={transcriptLiveMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
               </div>
             </div>
 

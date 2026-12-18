@@ -522,8 +522,10 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(await screen.findByRole('tab', { name: /AI Assistant/i }))
     expect(screen.getByText('COPILOT_PANEL')).toBeInTheDocument()
 
-    const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('Could not pause the interview. Please try again.')
+    const alert = screen
+      .getAllByRole('alert')
+      .find((el) => el.textContent.includes('Could not pause the interview. Please try again.'))
+    expect(alert).toBeDefined()
 
     await user.click(screen.getByRole('button', { name: 'Dismiss session error' }))
     expect(setPauseError).toHaveBeenCalledWith('')
