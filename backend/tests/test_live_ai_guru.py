@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.time import utcnow  # noqa: E402
-from app.db import Applicant, Base, LiveProblem, LiveSession, User  # noqa: E402
+from app.db import Applicant, Base, LiveProblem, LiveSession, LLMParsedRecord, User  # noqa: E402
 from app.live_interview import ai_guru as ai_guru_module  # noqa: E402
 
 BOGUS_PROFILE = {
@@ -116,3 +116,65 @@ def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
     stored = db.query(Applicant).filter_by(user_id=1).first().candidate_profile
     assert stored["sessions_count"] == 2
     assert stored["generated_from_session_id"] == newest.id
+
+
+def test_answer_ai_guru_question_grounds_pre_mock_candidate_in_parsed_resume(db, monkeypatch):
+    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized={
+                "personal": {"name": "Asha Rao"},
+                "experience": [
+                    {
+                        "title": "Backend Engineer",
+                        "company": "Acme",
+                        "start_date": "2023-01",
+                        "end_date": "present",
+                    }
+                ],
+                "skills": ["Python", "FastAPI", "PostgreSQL"],
+                "projects": [{"name": "Distributed Task Queue"}],
+            },
+        )
+    )
+    db.commit()
+
+    captured = {}
+
+    def _fake_chat(**kwargs):
+        captured["messages"] = kwargs["messages"]
+        return {"content": "- Review PostgreSQL indexing and FastAPI async patterns."}
+
+    monkeypatch.setattr(ai_guru_module.llm_router, "is_chat_available", lambda: True)
+    monkeypatch.setattr(ai_guru_module.llm_router, "generate_chat_completion", _fake_chat)
+
+    answer = ai_guru_module.answer_ai_guru_question(applicant.id, db, "What should I review first?")
+
+    assert answer == "- Review PostgreSQL indexing and FastAPI async patterns."
+    system_prompt = captured["messages"][0]["content"]
+    assert "CANDIDATE RESUME CONTEXT:" in system_prompt
+    assert '"has_resume": true' in system_prompt
+    assert "Backend Developer" in system_prompt
+    assert "PostgreSQL" in system_prompt
+    assert "Distributed Task Queue" in system_prompt
+
+
+def test_answer_ai_guru_question_handles_missing_resume_and_no_mock_sessions(db, monkeypatch):
+    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    captured = {}
+
+    def _fake_chat(**kwargs):
+        captured["messages"] = kwargs["messages"]
+        return {"content": "Start by uploading your resume or trying a 45-minute mock session."}
+
+    monkeypatch.setattr(ai_guru_module.llm_router, "is_chat_available", lambda: True)
+    monkeypatch.setattr(ai_guru_module.llm_router, "generate_chat_completion", _fake_chat)
+
+    answer = ai_guru_module.answer_ai_guru_question(applicant.id, db, "How should I start?")
+
+    assert answer is not None
+    system_prompt = captured["messages"][0]["content"]
+    assert '"has_resume": false' in system_prompt
+    assert '"skills": []' in system_prompt

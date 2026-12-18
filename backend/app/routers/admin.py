@@ -25,6 +25,7 @@ from ..api_deps import get_db
 from ..auth import require_role
 from ..core.time import utcnow
 from ..db import (
+    AiGuruCoachMessage,
     Applicant,
     ApplicantEmbedding,
     AuditLog,
@@ -94,6 +95,7 @@ _DEPENDENT_ROW_LABELS = (
     ("uploads", "upload", "uploads"),
     ("interviews", "interview session", "interview_sessions"),
     ("live_interviews", "live interview session", "live_sessions"),
+    ("ai_guru_coach_messages", "AI Guru coaching message", "ai_guru_coach_messages"),
     ("learning_paths", "learning path", "learning_paths"),
     ("parsed_records", "parsed resume record", "llm_parsed_records"),
     ("applicant_embeddings", "applicant embedding", "applicant_embeddings"),
@@ -166,6 +168,14 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
                 select(func.count())
                 .select_from(LiveSession)
                 .where(LiveSession.applicant_id == applicant_id)
+            )
+            or 0
+        )
+        counts["ai_guru_coach_messages"] = (
+            db.scalar(
+                select(func.count())
+                .select_from(AiGuruCoachMessage)
+                .where(AiGuruCoachMessage.applicant_id == applicant_id)
             )
             or 0
         )

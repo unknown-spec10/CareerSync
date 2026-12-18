@@ -166,11 +166,15 @@ silently drift.
 |---|---|---|---|
 | `GET` | `/api/interview/ai-guru` | `get_ai_guru_legacy` | user |
 | `POST` | `/api/interview/ai-guru/coach` | `coach_ai_guru_legacy` | user |
+| `DELETE` | `/api/interview/ai-guru/coach/messages` | `clear_ai_guru_coach_messages_legacy` | user |
+| `GET` | `/api/interview/ai-guru/coach/messages` | `list_ai_guru_coach_messages_legacy` | user |
 | `POST` | `/api/interview/ai-guru/refresh` | `refresh_ai_guru_legacy` | user |
 | `POST` | `/api/interview/transcribe` | `transcribe_audio` | user |
 | `GET` | `/api/live-interview/active` | `get_active_session` | user |
 | `GET` | `/api/live-interview/ai-guru` | `get_ai_guru` | user |
 | `POST` | `/api/live-interview/ai-guru/coach` | `coach_ai_guru` | user |
+| `DELETE` | `/api/live-interview/ai-guru/coach/messages` | `clear_ai_guru_coach_messages` | user |
+| `GET` | `/api/live-interview/ai-guru/coach/messages` | `list_ai_guru_coach_messages` | user |
 | `POST` | `/api/live-interview/ai-guru/refresh` | `refresh_ai_guru` | user |
 | `GET` | `/api/live-interview/history` | `get_live_history` | user |
 | `GET` | `/api/live-interview/problems` | `list_problems` | user |
@@ -190,4 +194,4 @@ silently drift.
 
 ---
 
-**110 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**114 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

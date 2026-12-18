@@ -15,7 +15,7 @@ import datetime
 import uuid
 from typing import Any, Optional
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.time import utcnow
@@ -150,3 +150,22 @@ class LiveDebrief(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
     session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="debrief")
+
+
+class AiGuruCoachMessage(Base):
+    """One persisted turn in a candidate's AI Guru coaching thread."""
+
+    __tablename__ = "ai_guru_coach_messages"
+    __table_args__ = (Index("ix_ai_guru_coach_messages_applicant_id_id", "applicant_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    applicant_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("applicants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)  # user | assistant
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+    applicant: Mapped["Applicant"] = relationship(
+        "Applicant", back_populates="ai_guru_coach_messages"
+    )

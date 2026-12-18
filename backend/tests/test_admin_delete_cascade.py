@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from app.auth import get_current_user  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
 from app.db import (  # noqa: E402
+    AiGuruCoachMessage,
     Applicant,
     ApplicantEmbedding,
     AuditLog,
@@ -244,6 +245,11 @@ def _seed_student_activity(env):
                 status="ready",
                 overall_score=0.5,
             ),
+            AiGuruCoachMessage(
+                applicant_id=applicant_id,
+                role="user",
+                text="How should I prepare?",
+            ),
             LearningPath(applicant_id=applicant_id, job_id=job_id, skill_gaps={"python": "weak"}),
             LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}),
             ApplicantEmbedding(applicant_id=applicant_id),
@@ -287,6 +293,7 @@ def _seed_student_activity(env):
         "uploads": 1,
         "interviews": 1,
         "live_interviews": 1,
+        "ai_guru_coach_messages": 1,
         "learning_paths": 1,
         "parsed_records": 1,
         "applicant_embeddings": 1,
@@ -318,6 +325,9 @@ def _dependent_counts(db, applicant_id, user_id):
         .count(),
         "live_interviews": db.query(LiveSession)
         .filter(LiveSession.applicant_id == applicant_id)
+        .count(),
+        "ai_guru_coach_messages": db.query(AiGuruCoachMessage)
+        .filter(AiGuruCoachMessage.applicant_id == applicant_id)
         .count(),
         "learning_paths": db.query(LearningPath)
         .filter(LearningPath.applicant_id == applicant_id)
