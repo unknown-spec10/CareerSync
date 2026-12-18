@@ -12,6 +12,7 @@ import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
 import ErrorBoundary from './ErrorBoundary'
 import HelpSupportModal from './HelpSupportModal'
+import Tooltip from './Tooltip'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
@@ -57,8 +58,16 @@ function StudentWalletCard({
   collapsed = false,
   onClick,
 }) {
+  const walletTooltip = credits
+    ? `${currentCredits} available · ${limitCredits}/week`
+    : 'AI credits'
+
   return (
-    <div className={collapsed ? 'relative group/wallet' : undefined}>
+    <Tooltip
+      content={walletTooltip}
+      disabled={!collapsed}
+      describeTrigger={Boolean(credits)}
+    >
       <button
         type="button"
         onClick={onClick}
@@ -107,13 +116,7 @@ function StudentWalletCard({
           </p>
         )}
       </button>
-
-      {collapsed && (
-        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-          {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
-        </div>
-      )}
-    </div>
+    </Tooltip>
   )
 }
 
@@ -579,20 +582,17 @@ export default function DashboardLayout({ children }) {
               CareerSync AI
             </span>
           </div>
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!collapsed}
- className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
-          >
-            {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                Expand Sidebar
-              </div>
-            )}
-          </button>
+          <Tooltip content="Expand Sidebar" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={toggleCollapse}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!collapsed}
+              className="p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
+            >
+              {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
+            </button>
+          </Tooltip>
         </div>
 
         {/* User Card — for students this is the way into Profile settings. */}
@@ -653,26 +653,22 @@ export default function DashboardLayout({ children }) {
                   const Icon = link.icon
                   const active = isNavLinkActive(link)
                   return (
-                    <Link
-                      key={link.to}
-                      to={link.to}
-                      aria-current={active ? 'page' : undefined}
-                      className={`relative group flex items-center py-2 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
-                        active
-                          ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
-                          : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                      } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-                    >
-                      <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                      <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
-                        {link.label}
-                      </span>
-                      {collapsed && (
-                        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                    <Tooltip key={link.to} content={link.label} disabled={!collapsed}>
+                      <Link
+                        to={link.to}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex items-center py-2 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
+                          active
+                            ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
+                            : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                        } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+                      >
+                        <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
+                        <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
                           {link.label}
-                        </div>
-                      )}
-                    </Link>
+                        </span>
+                      </Link>
+                    </Tooltip>
                   )
                 })}
               </div>
@@ -697,65 +693,56 @@ export default function DashboardLayout({ children }) {
 
         {/* Footer actions */}
         <div className="pt-md border-t border-hairline space-y-1">
-          <button
-            type="button"
-            onClick={() => setHelpOpen(true)}
-            aria-haspopup="dialog"
-            className={`relative group/help w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
-            <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-              Help &amp; Support
-            </span>
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/help:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+          <Tooltip content="Help & Support" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-haspopup="dialog"
+              className={`w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
+              <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                 Help &amp; Support
-              </div>
-            )}
-          </button>
+              </span>
+            </button>
+          </Tooltip>
 
-          <button type="button"
-            onClick={toggleTheme}
- className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            {theme === 'light' ? (
-              <>
-                <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-                  Dark Theme
-                </span>
-              </>
-            ) : (
-              <>
-                <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-                  Light Theme
-                </span>
-              </>
-            )}
-            
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
-              </div>
-            )}
-          </button>
+          <Tooltip content={theme === 'light' ? 'Dark Theme' : 'Light Theme'} disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
+                  <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                    Dark Theme
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
+                  <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                    Light Theme
+                  </span>
+                </>
+              )}
+            </button>
+          </Tooltip>
           
-          <button type="button"
-            onClick={handleLogout}
- className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
-            <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-              Logout
-            </span>
-            
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+          <Tooltip content="Logout" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className={`w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
+              <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                 Logout
-              </div>
-            )}
-          </button>
+              </span>
+            </button>
+          </Tooltip>
         </div>
       </aside>
 
