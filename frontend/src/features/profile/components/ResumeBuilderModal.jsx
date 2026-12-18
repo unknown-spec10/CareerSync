@@ -1,13 +1,16 @@
 import { useEffect, useId, useState } from 'react'
 import { AlertTriangle, Check, FileText, Loader2, SlidersHorizontal, Sparkles } from 'lucide-react'
 import Modal from '../../../shared/components/Modal'
+import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import { PDF_TEMPLATES } from '../utils/resumeTemplates'
+
+const EMPTY_SKILLS = []
 
 export default function ResumeBuilderModal({
   isOpen,
   onClose,
   profileSummary = '',
-  profileSkills = [],
+  profileSkills = EMPTY_SKILLS,
   defaultLabel = '',
   generating = false,
   atCap = false,
@@ -152,19 +155,23 @@ export default function ResumeBuilderModal({
 
         {/* Template Picker */}
         <div>
-          <span className="app-label mb-2 block">Choose ATS Template</span>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="ATS Resume Template">
+          <span className="app-label mb-2 block" aria-hidden="true">Choose ATS Template</span>
+          <RadioCardGroup
+            label="ATS Resume Template"
+            value={template}
+            onChange={handleTemplateSelect}
+            disabled={generating}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+          >
             {PDF_TEMPLATES.map((item) => {
               const selected = template === item.id
               return (
-                <button
+                <RadioCard
                   key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => handleTemplateSelect(item.id)}
-                  disabled={generating}
-                  className={`text-left rounded-card border p-3 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+                  value={item.id}
+                  className={`text-left rounded-card border p-3 transition-colors ${
+                    generating ? 'opacity-60 ' : ''
+                  }${
                     selected
                       ? 'border-primary-500 bg-primary-500/[0.06]'
                       : 'border-hairline bg-surface-raised hover:border-primary-500/40'
@@ -177,10 +184,10 @@ export default function ResumeBuilderModal({
                     )}
                   </div>
                   <p className="mt-1 text-[11px] leading-snug text-ink-muted">{item.description}</p>
-                </button>
+                </RadioCard>
               )
             })}
-          </div>
+          </RadioCardGroup>
         </div>
 
         {/* Version Label */}

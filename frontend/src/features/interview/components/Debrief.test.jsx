@@ -385,5 +385,53 @@ describe('Debrief', () => {
     expect(document.getElementById(unlabeledDescribedById)).toHaveTextContent(
       'Unlabeled diagram (1 element)'
     )
+
+  })
+
+  it('supports roving tabIndex, ARIA panel linkage, and Arrow/Home/End navigation across debrief tabs', async () => {
+    const user = userEvent.setup()
+    render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+
+    expect(screen.getByRole('tablist', { name: 'Debrief sections' })).toBeInTheDocument()
+
+    const overviewTab = screen.getByRole('tab', { name: 'Overview' })
+    const transcriptTab = screen.getByRole('tab', { name: 'Transcript' })
+    const codeTab = screen.getByRole('tab', { name: 'Submitted code' })
+    const copilotTab = screen.getByRole('tab', { name: 'AI Assistant' })
+
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true')
+    expect(overviewTab).toHaveAttribute('tabindex', '0')
+    expect(overviewTab).toHaveAttribute('aria-controls', 'debrief-overview-panel')
+    expect(transcriptTab).toHaveAttribute('tabindex', '-1')
+    expect(codeTab).toHaveAttribute('tabindex', '-1')
+    expect(copilotTab).toHaveAttribute('tabindex', '-1')
+
+    const initialPanel = screen.getByRole('tabpanel')
+    expect(initialPanel).toHaveAttribute('id', 'debrief-overview-panel')
+    expect(initialPanel).toHaveAttribute('aria-labelledby', overviewTab.getAttribute('id'))
+
+    overviewTab.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(transcriptTab).toHaveFocus()
+    expect(transcriptTab).toHaveAttribute('aria-selected', 'true')
+    expect(transcriptTab).toHaveAttribute('tabindex', '0')
+    expect(overviewTab).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-transcript-panel')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', transcriptTab.getAttribute('id'))
+
+    await user.keyboard('{End}')
+    expect(copilotTab).toHaveFocus()
+    expect(copilotTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-copilot-panel')
+
+    await user.keyboard('{ArrowLeft}')
+    expect(codeTab).toHaveFocus()
+    expect(codeTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-code-panel')
+
+    await user.keyboard('{Home}')
+    expect(overviewTab).toHaveFocus()
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'debrief-overview-panel')
   })
 })

@@ -1646,6 +1646,49 @@ describe('JobsPage — job listing & application contract', () => {
     })
   })
 
+  it('wires FilterBar saved recommendations tabs with roving tabIndex, arrow keys, and linked job results tabpanel', async () => {
+    const user = userEvent.setup()
+    renderJobs()
+
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+    expect(screen.getByRole('tablist', { name: 'Filter saved recommendations' })).toBeInTheDocument()
+    const allTab = screen.getByRole('tab', { name: 'All Matches' })
+    const savedTab = screen.getByRole('tab', { name: /saved \(0\)/i })
+
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+    expect(allTab).toHaveAttribute('tabindex', '0')
+    expect(allTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
+    expect(savedTab).toHaveAttribute('aria-selected', 'false')
+    expect(savedTab).toHaveAttribute('tabindex', '-1')
+    expect(savedTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
+
+    const panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveAttribute('id', 'jobs-results-panel')
+    expect(panel).toHaveAttribute('aria-labelledby', allTab.getAttribute('id'))
+
+    allTab.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(savedTab).toHaveFocus()
+    expect(savedTab).toHaveAttribute('aria-selected', 'true')
+    expect(savedTab).toHaveAttribute('tabindex', '0')
+    expect(allTab).toHaveAttribute('tabindex', '-1')
+    expect(panel).toHaveAttribute('aria-labelledby', savedTab.getAttribute('id'))
+
+    await user.keyboard('{Home}')
+    expect(allTab).toHaveFocus()
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+    expect(panel).toHaveAttribute('aria-labelledby', allTab.getAttribute('id'))
+
+    await user.keyboard('{End}')
+    expect(savedTab).toHaveFocus()
+    expect(savedTab).toHaveAttribute('aria-selected', 'true')
+
+    await user.keyboard('{ArrowLeft}')
+    expect(allTab).toHaveFocus()
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('dismisses a job optimistically and restores it when Undo is clicked in the toast', async () => {
     api.patch
       .mockResolvedValueOnce({
