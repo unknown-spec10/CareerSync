@@ -45,7 +45,7 @@ const NOTIFICATION_DOT_COLORS = {
 }
 
 function notificationFingerprint(list) {
-  return list.map((item) => `${item.id}:${item.body}`).join('|')
+  return list.map((item) => item.id).join('|')
 }
 
 function StudentWalletCard({
@@ -350,7 +350,7 @@ export default function DashboardLayout({ children }) {
       })
     }
 
-    // Credits Notification
+    // Credits Notification: alert only when balance drops below the low-credit threshold.
     if (creditsLoaded) {
       const pct = creditLimit > 0 ? (creditBalance / creditLimit) * 100 : 0
       if (pct < 25) {
@@ -361,37 +361,22 @@ export default function DashboardLayout({ children }) {
           type: 'warning',
           action: 'credits',
         })
-      } else {
-        derivedList.push({
-          id: 'credits-good',
-          title: 'Quota Available',
-          body: `You have ${creditBalance} credits available for mock practice.`,
-          type: 'success',
-          action: 'credits',
-        })
       }
     }
 
-    if (apps.length > 0) {
+    const interviewingApps = apps.filter(
+      (a) => a.status?.toLowerCase() === 'interviewing'
+    )
+    interviewingApps.forEach((interviewing, index) => {
+      const appKey = interviewing.id ?? interviewing.job_id ?? index
       derivedList.push({
-        id: 'apps-count',
-        title: 'Application Pipeline Active',
-        body: `You are currently tracking ${apps.length} active job applications.`,
-        type: 'info',
+        id: `interviewing-status:${appKey}`,
+        title: 'Interview Scheduled',
+        body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
+        type: 'interview',
         action: 'applications',
       })
-
-      const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
-      if (interviewing) {
-        derivedList.push({
-          id: 'interviewing-status',
-          title: 'Interview Scheduled',
-          body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-          type: 'interview',
-          action: 'applications',
-        })
-      }
-    }
+    })
 
     const alertList = serverJobAlerts.map((alert) => ({
       id: `job-alert-${alert.id}`,
@@ -503,7 +488,7 @@ export default function DashboardLayout({ children }) {
           {
             label: 'Job search',
             links: [
-              { to: '/jobs', label: 'Recommended Jobs', icon: Briefcase },
+              { to: '/jobs', matchPrefixes: ['/job/'], label: 'Recommended Jobs', icon: Briefcase },
               { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
             ],
           },
@@ -512,7 +497,7 @@ export default function DashboardLayout({ children }) {
             links: [
               { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
               { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
-              { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
+              { to: '/dashboard/learning-paths', matchPrefixes: ['/dashboard/learning-path/'], label: 'Learning Paths', icon: BookOpen },
             ],
           },
         ]
@@ -536,7 +521,11 @@ export default function DashboardLayout({ children }) {
   const isNavLinkActive = (link) => (
     (location.pathname + location.search) === link.to
     || (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1]))
-    || (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
+    || (!link.to.includes('?tab=') && (
+      location.pathname === link.to
+      || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))
+      || Boolean(link.matchPrefixes?.some((prefix) => location.pathname.startsWith(prefix)))
+    ))
   )
 
   // Dynamic styling variables for credit wallet

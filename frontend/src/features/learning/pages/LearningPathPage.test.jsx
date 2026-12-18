@@ -16,6 +16,7 @@ function renderPath(pathId = 'lp-1') {
     <MemoryRouter initialEntries={[`/dashboard/learning-path/${pathId}`]}>
       <Routes>
         <Route path="/dashboard/learning-path/:pathId" element={<LearningPathPage />} />
+        <Route path="/dashboard/learning-paths" element={<div>LEARNING_PATHS_LIST</div>} />
         <Route path="/dashboard/interview" element={<div>INTERVIEW_SETUP</div>} />
       </Routes>
     </MemoryRouter>
@@ -477,5 +478,47 @@ describe('LearningPathPage — honest media CTA contract', () => {
     const outline = expectSequentialHeadings(container)
     expect(outline.some((h) => h.level === 2 && h.text.includes('Learning Journey'))).toBe(true)
     expect(outline.some((h) => h.level === 3 && h.text === 'Build a Mini Query Planner')).toBe(true)
+
+  })
+
+  it('routes both top and footer Back to Learning Paths buttons directly to /dashboard/learning-paths', async () => {
+    const user = userEvent.setup()
+    const pathPayload = {
+      data: {
+        id: 45,
+        title: 'Frontend Systems Mastery',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: [],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    }
+
+    // Top back button on a fresh tab with no prior browser history
+    api.get.mockResolvedValueOnce(pathPayload)
+    const first = renderPath('45')
+    await screen.findByRole('heading', { name: 'Frontend Systems Mastery' })
+
+    const backButtons = screen.getAllByRole('button', { name: 'Back to Learning Paths' })
+    expect(backButtons).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /^go back$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^back to dashboard$/i })).not.toBeInTheDocument()
+
+    await user.click(backButtons[0])
+    expect(await screen.findByText('LEARNING_PATHS_LIST')).toBeInTheDocument()
+    first.unmount()
+
+    // Footer back button also navigates directly to /dashboard/learning-paths
+    api.get.mockResolvedValueOnce(pathPayload)
+    renderPath('45')
+    await screen.findByRole('heading', { name: 'Frontend Systems Mastery' })
+
+    const footerBackButtons = screen.getAllByRole('button', { name: 'Back to Learning Paths' })
+    await user.click(footerBackButtons[1])
+    expect(await screen.findByText('LEARNING_PATHS_LIST')).toBeInTheDocument()
   })
 })

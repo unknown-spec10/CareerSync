@@ -267,11 +267,11 @@ const LearningPathPage = () => {
         <section className="mb-8">
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => navigate('/dashboard/learning-paths')}
             className="mb-4 inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted transition-colors hover:text-ink"
           >
             <ArrowLeft size={16} aria-hidden="true" />
-            Go Back
+            Back to Learning Paths
           </button>
           <p className="eyebrow mb-1.5">Learning</p>
 
@@ -632,10 +632,10 @@ const LearningPathPage = () => {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => navigate('/dashboard')}
+              onClick={() => navigate('/dashboard/learning-paths')}
               className="app-btn-primary"
             >
-              Back to Dashboard
+              Back to Learning Paths
             </button>
             {learningPath?.status !== 'completed' && (
               <button
