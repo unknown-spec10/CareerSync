@@ -9,6 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import delete, func, select
+
 from app.auth import get_password_hash
 from app.core.time import utcnow
 from app.db import (  # noqa: E402
@@ -1703,37 +1705,37 @@ def clear_database(db):
     logger.info("Purging existing database tables...")
 
     # 1. Purge dependency relations
-    db.query(JobRecommendation).delete()
-    db.query(JobApplication).delete()
-    db.query(UserFeedback).delete()
+    db.execute(delete(JobRecommendation))
+    db.execute(delete(JobApplication))
+    db.execute(delete(UserFeedback))
 
     # 2. Purge embeddings indexes
-    db.query(JobEmbedding).delete()
-    db.query(JobEmbeddingsCache).delete()
-    db.query(JobMetadata).delete()
-    db.query(ApplicantEmbedding).delete()
+    db.execute(delete(JobEmbedding))
+    db.execute(delete(JobEmbeddingsCache))
+    db.execute(delete(JobMetadata))
+    db.execute(delete(ApplicantEmbedding))
 
     # 3. Purge ancillary tables
-    db.query(LearningPath).delete()
-    db.query(HumanReview).delete()
-    db.query(Upload).delete()
-    db.query(LLMParsedRecord).delete()
+    db.execute(delete(LearningPath))
+    db.execute(delete(HumanReview))
+    db.execute(delete(Upload))
+    db.execute(delete(LLMParsedRecord))
 
     # 4. Purge mock interview tables
-    db.query(InterviewAnswer).delete()
-    db.query(InterviewQuestion).delete()
-    db.query(InterviewSession).delete()
+    db.execute(delete(InterviewAnswer))
+    db.execute(delete(InterviewQuestion))
+    db.execute(delete(InterviewSession))
 
     # 5. Purge credit system tables
-    db.query(CreditTransaction).delete()
-    db.query(CreditUsageStats).delete()
-    db.query(CreditAccount).delete()
+    db.execute(delete(CreditTransaction))
+    db.execute(delete(CreditUsageStats))
+    db.execute(delete(CreditAccount))
 
     # 6. Purge primary entities
-    db.query(Job).delete()
-    db.query(Applicant).delete()
-    db.query(Employer).delete()
-    db.query(User).delete()
+    db.execute(delete(Job))
+    db.execute(delete(Applicant))
+    db.execute(delete(Employer))
+    db.execute(delete(User))
 
     db.commit()
     logger.info("✓ Database purge completed successfully.")
@@ -1993,11 +1995,19 @@ def main():
         seed_applications_and_run_recommender(db, applicants, jobs)
 
         logger.info("\n================ SEED COMPLETE ================")
-        logger.info(f"Students (Applicants): {db.query(Applicant).count()}")
-        logger.info(f"Employers (Recruiters): {db.query(Employer).count()}")
-        logger.info(f"Jobs (Approved): {db.query(Job).count()}")
-        logger.info(f"Job Recommendations: {db.query(JobRecommendation).count()}")
-        logger.info(f"Job Applications: {db.query(JobApplication).count()}")
+        logger.info(
+            f"Students (Applicants): {db.scalar(select(func.count()).select_from(Applicant))}"
+        )
+        logger.info(
+            f"Employers (Recruiters): {db.scalar(select(func.count()).select_from(Employer))}"
+        )
+        logger.info(f"Jobs (Approved): {db.scalar(select(func.count()).select_from(Job))}")
+        logger.info(
+            f"Job Recommendations: {db.scalar(select(func.count()).select_from(JobRecommendation))}"
+        )
+        logger.info(
+            f"Job Applications: {db.scalar(select(func.count()).select_from(JobApplication))}"
+        )
         logger.info("===============================================")
     finally:
         db.close()

@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import func, select  # noqa: E402
+
 from app.db import (  # noqa: E402
     Applicant,
     Employer,
@@ -21,19 +23,21 @@ def main():
     db = SessionLocal()
     try:
         print("COUNTS")
-        print(f"Users: {db.query(User).count()}")
-        print(f"Students: {db.query(Applicant).count()}")
-        print(f"Recruiters: {db.query(Employer).count()}")
-        print(f"Jobs: {db.query(Job).count()}")
-        print(f"Job Recommendations: {db.query(JobRecommendation).count()}")
-        print(f"Job Applications: {db.query(JobApplication).count()}")
+        print(f"Users: {db.scalar(select(func.count()).select_from(User))}")
+        print(f"Students: {db.scalar(select(func.count()).select_from(Applicant))}")
+        print(f"Recruiters: {db.scalar(select(func.count()).select_from(Employer))}")
+        print(f"Jobs: {db.scalar(select(func.count()).select_from(Job))}")
+        print(
+            f"Job Recommendations: {db.scalar(select(func.count()).select_from(JobRecommendation))}"
+        )
+        print(f"Job Applications: {db.scalar(select(func.count()).select_from(JobApplication))}")
 
         print("\nSAMPLE JOBS")
-        for job in db.query(Job).limit(5).all():
+        for job in db.scalars(select(Job).limit(5)).all():
             print(f"- {job.title} | {job.location_city} | status={job.status}")
 
         print("\nSAMPLE RECOMMENDATIONS")
-        for rec in db.query(JobRecommendation).limit(5).all():
+        for rec in db.scalars(select(JobRecommendation).limit(5)).all():
             print(f"- applicant={rec.applicant_id} job={rec.job_id} score={rec.score}")
     finally:
         db.close()
