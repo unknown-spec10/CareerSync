@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle, Download, Lock, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle, Download, Info, Lock, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -30,10 +30,23 @@ function parseExportFilename(disposition) {
 export default function SecuritySection({
   accountActive,
   userEmail = '',
+  pendingEmail = '',
+  isVerified = true,
   hasPassword = true,
+  onRefreshProfile,
   toast,
 }) {
   const navigate = useNavigate()
+  const [activePendingEmail, setActivePendingEmail] = useState(pendingEmail || '')
+  const [newEmail, setNewEmail] = useState('')
+  const [emailChangePassword, setEmailChangePassword] = useState('')
+  const [emailChangeConfirmCurrent, setEmailChangeConfirmCurrent] = useState('')
+  const [verificationCode, setVerificationCode] = useState('')
+  const [emailChangeError, setEmailChangeError] = useState('')
+  const [requestingEmailChange, setRequestingEmailChange] = useState(false)
+  const [confirmingEmailChange, setConfirmingEmailChange] = useState(false)
+  const [resendingEmailCode, setResendingEmailCode] = useState(false)
+  const [cancellingEmailChange, setCancellingEmailChange] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
   // The change-password form owns its failure inline. A wrong current password
   // is a form error, never a session expiry, so it is rendered here and not as
@@ -61,6 +74,128 @@ export default function SecuritySection({
   const changingPasswordRef = useRef(false)
   const exportingDataRef = useRef(false)
   const deletingAccountRef = useRef(false)
+  const emailChangeActionRef = useRef(false)
+
+  useEffect(() => {
+    setActivePendingEmail(pendingEmail || '')
+  }, [pendingEmail])
+
+  const handleRequestEmailChange = async (e) => {
+    e.preventDefault()
+    if (emailChangeActionRef.current) return
+    const trimmedNewEmail = newEmail.trim()
+    if (!trimmedNewEmail || !trimmedNewEmail.includes('@')) {
+      setEmailChangeError('Please enter a valid new email address')
+      return
+    }
+    if (hasPassword && !emailChangePassword) {
+      setEmailChangeError('Please enter your current password to confirm')
+      return
+    }
+    if (!hasPassword && !emailChangeConfirmCurrent.trim()) {
+      setEmailChangeError('Please enter your current email address to confirm')
+      return
+    }
+
+    emailChangeActionRef.current = true
+    setRequestingEmailChange(true)
+    setEmailChangeError('')
+    try {
+      const payload = hasPassword
+        ? { new_email: trimmedNewEmail, current_password: emailChangePassword }
+        : {
+            new_email: trimmedNewEmail,
+            confirm_current_email: emailChangeConfirmCurrent.trim(),
+          }
+      const response = await api.post('/api/auth/email-change/request', payload)
+      const nextPending = response?.data?.pending_email || trimmedNewEmail.toLowerCase()
+      setActivePendingEmail(nextPending)
+      setNewEmail('')
+      setEmailChangePassword('')
+      setEmailChangeConfirmCurrent('')
+      setVerificationCode('')
+      if (typeof onRefreshProfile === 'function') {
+        void onRefreshProfile()
+      }
+      toast.success(`Verification code sent to ${nextPending}`)
+    } catch (err) {
+      logApiFailure('Error requesting email change:', err)
+      setEmailChangeError(getApiError(err, 'Failed to request email change'))
+    } finally {
+      emailChangeActionRef.current = false
+      setRequestingEmailChange(false)
+    }
+  }
+
+  const handleConfirmEmailChange = async (e) => {
+    e.preventDefault()
+    if (emailChangeActionRef.current) return
+    const trimmedCode = verificationCode.trim()
+    if (!trimmedCode) {
+      setEmailChangeError('Please enter the 6-digit verification code')
+      return
+    }
+
+    emailChangeActionRef.current = true
+    setConfirmingEmailChange(true)
+    setEmailChangeError('')
+    try {
+      const response = await api.post('/api/auth/email-change/confirm', {
+        code: trimmedCode,
+      })
+      const message =
+        response?.data?.message ||
+        'Email address updated. Please sign in again with your new email.'
+      setVerificationCode('')
+      logout()
+      navigate('/login', { state: { message } })
+    } catch (err) {
+      logApiFailure('Error confirming email change:', err)
+      setEmailChangeError(getApiError(err, 'Failed to confirm email change'))
+    } finally {
+      emailChangeActionRef.current = false
+      setConfirmingEmailChange(false)
+    }
+  }
+
+  const handleResendEmailCode = async () => {
+    if (emailChangeActionRef.current) return
+    emailChangeActionRef.current = true
+    setResendingEmailCode(true)
+    setEmailChangeError('')
+    try {
+      await api.post('/api/auth/email-change/resend')
+      toast.success(`Verification code resent to ${activePendingEmail}`)
+    } catch (err) {
+      logApiFailure('Error resending email change code:', err)
+      setEmailChangeError(getApiError(err, 'Failed to resend verification code'))
+    } finally {
+      emailChangeActionRef.current = false
+      setResendingEmailCode(false)
+    }
+  }
+
+  const handleCancelEmailChange = async () => {
+    if (emailChangeActionRef.current) return
+    emailChangeActionRef.current = true
+    setCancellingEmailChange(true)
+    setEmailChangeError('')
+    try {
+      await api.delete('/api/auth/email-change')
+      setActivePendingEmail('')
+      setVerificationCode('')
+      if (typeof onRefreshProfile === 'function') {
+        void onRefreshProfile()
+      }
+      toast.success('Pending email change request cancelled')
+    } catch (err) {
+      logApiFailure('Error cancelling email change:', err)
+      setEmailChangeError(getApiError(err, 'Failed to cancel email change request'))
+    } finally {
+      emailChangeActionRef.current = false
+      setCancellingEmailChange(false)
+    }
+  }
 
   const handleChangePassword = async (e) => {
     e.preventDefault()
@@ -230,7 +365,7 @@ export default function SecuritySection({
 
   return (
     <>
-      <section id="security" className="surface-card p-8">
+      <section id="security" className="surface-card p-8 scroll-mt-24">
         <div className="flex items-center gap-3 mb-8">
           <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
             <Lock className="w-5 h-5 text-primary-600 dark:text-primary-400" />
@@ -249,6 +384,199 @@ export default function SecuritySection({
               </div>
               <CheckCircle className={`w-8 h-8 ${accountActive ? 'text-success-ink' : 'text-error-ink'}`} />
             </div>
+          </div>
+
+          {/* Change Email Address */}
+          <div id="change-email" className="p-6 rounded-card border border-hairline scroll-mt-24">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-hairline">
+              <h4 className="font-bold text-ink">Change Email Address</h4>
+              {userEmail && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-caption text-ink-muted">
+                    Current Email:{' '}
+                    <strong className="font-semibold text-ink">{userEmail}</strong>
+                  </span>
+                  {isVerified && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-pill text-caption font-semibold bg-success/15 text-success-ink">
+                      Verified
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {activePendingEmail ? (
+              <div className="mt-5 space-y-5">
+                <div className="rounded-card border border-primary-500/20 bg-primary-500/10 p-4 flex items-start gap-3">
+                  <Info
+                    className="w-5 h-5 text-primary-600 dark:text-primary-400 mt-0.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="text-body text-ink">
+                    Verification code sent to{' '}
+                    <strong className="font-semibold text-primary-700 dark:text-primary-300">
+                      {activePendingEmail}
+                    </strong>
+                    . Enter the 6-digit code within 15 minutes to switch your account email.
+                  </p>
+                </div>
+
+                <form onSubmit={handleConfirmEmailChange} noValidate className="space-y-4">
+                  <div className="max-w-sm">
+                    <label
+                      htmlFor="email-change-verification-code"
+                      className="app-label block mb-1.5"
+                    >
+                      Verification Code
+                    </label>
+                    <input
+                      id="email-change-verification-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      placeholder="Enter 6-digit code"
+                      value={verificationCode}
+                      onChange={(e) => {
+                        setVerificationCode(e.target.value)
+                        if (emailChangeError) setEmailChangeError('')
+                      }}
+                      className={fieldClass}
+                    />
+                  </div>
+
+                  {emailChangeError && (
+                    <p
+                      role="alert"
+                      className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+                    >
+                      {emailChangeError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="submit"
+                      disabled={
+                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                      }
+                      aria-busy={confirmingEmailChange}
+                      className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      {confirmingEmailChange ? 'Confirming…' : 'Confirm Email Change'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResendEmailCode}
+                      disabled={
+                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                      }
+                      aria-busy={resendingEmailCode}
+                      className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {resendingEmailCode ? 'Sending…' : 'Resend Code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelEmailChange}
+                      disabled={
+                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                      }
+                      aria-busy={cancellingEmailChange}
+                      className="px-3 py-2.5 rounded-card text-body font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-500/10 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {cancellingEmailChange ? 'Cancelling…' : 'Cancel Request'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            ) : (
+              <form onSubmit={handleRequestEmailChange} noValidate className="mt-5 space-y-4">
+                <p className="text-caption text-ink-muted">
+                  Update the email address you use for sign-in, password recovery, and account
+                  security notices. Your current email stays active until you verify the new
+                  inbox.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="new-email-address" className="app-label block mb-1.5">
+                      New Email Address
+                    </label>
+                    <input
+                      id="new-email-address"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="Enter new email address"
+                      value={newEmail}
+                      onChange={(e) => {
+                        setNewEmail(e.target.value)
+                        if (emailChangeError) setEmailChangeError('')
+                      }}
+                      className={fieldClass}
+                    />
+                  </div>
+
+                  {hasPassword ? (
+                    <PasswordInput
+                      id="email-change-account-password"
+                      label="Account Password"
+                      autoComplete="current-password"
+                      placeholder="Enter current password"
+                      value={emailChangePassword}
+                      onChange={(e) => {
+                        setEmailChangePassword(e.target.value)
+                        if (emailChangeError) setEmailChangeError('')
+                      }}
+                      className={`${fieldClass} pr-10`}
+                      showLabel="Show account password"
+                      hideLabel="Hide account password"
+                    />
+                  ) : (
+                    <div>
+                      <label
+                        htmlFor="email-change-confirm-current-email"
+                        className="app-label block mb-1.5"
+                      >
+                        Confirm Current Email
+                      </label>
+                      <input
+                        id="email-change-confirm-current-email"
+                        type="email"
+                        autoComplete="email"
+                        placeholder={userEmail || 'Enter your current email'}
+                        value={emailChangeConfirmCurrent}
+                        onChange={(e) => {
+                          setEmailChangeConfirmCurrent(e.target.value)
+                          if (emailChangeError) setEmailChangeError('')
+                        }}
+                        className={fieldClass}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {emailChangeError && (
+                  <p
+                    role="alert"
+                    className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+                  >
+                    {emailChangeError}
+                  </p>
+                )}
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={requestingEmailChange}
+                    aria-busy={requestingEmailChange}
+                    className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    {requestingEmailChange ? 'Sending Code…' : 'Send Verification Code'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           {/* Change Password */}

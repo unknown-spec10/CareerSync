@@ -256,6 +256,8 @@ class Settings(BaseSettings):
     # Email verification codes (blank = code defaults: 6 digits / 30 minutes).
     VERIFICATION_CODE_LENGTH: int = 6
     VERIFICATION_CODE_TTL_MINUTES: int = 30
+    # Primary email-change verification codes expire after 15 minutes.
+    EMAIL_CHANGE_CODE_TTL_MINUTES: int = 15
     # Password-reset codes are higher-risk (6 digits, account takeover): shorter
     # validity than email-verification codes.
     PASSWORD_RESET_CODE_TTL_MINUTES: int = 10

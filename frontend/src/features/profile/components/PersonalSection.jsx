@@ -30,7 +30,15 @@ export default function PersonalSection({ profile, editing, onChange }) {
           />
         </div>
         <div>
-          <label htmlFor="personal-email" className="app-label block mb-2">Email Address</label>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label htmlFor="personal-email" className="app-label">Email Address</label>
+            <a
+              href="#change-email"
+              className="text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+            >
+              Manage in Security
+            </a>
+          </div>
           <input
             id="personal-email"
             type="email"

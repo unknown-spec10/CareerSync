@@ -242,6 +242,106 @@ def send_account_deletion_scheduled_email(
     return True
 
 
+def send_email_change_code_email(
+    to_email: str, code: str, user_name: str, ttl_minutes: int | None = None
+) -> bool:
+    """Send a 6-digit verification code to a user's pending new email address."""
+    safe_name = _html.escape(user_name or "there")
+    ttl_min = ttl_minutes or settings.EMAIL_CHANGE_CODE_TTL_MINUTES or 15
+
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #022448;">Verify your new email address</h2>
+                <p>Hello {safe_name},</p>
+                <p>Use the 6-digit verification code below in Security &amp; Account to switch your CareerSync primary email address:</p>
+                <div style="text-align: center; margin: 30px 0;">
+                    <div style="display: inline-block; padding: 14px 24px; font-size: 24px; letter-spacing: 6px; font-weight: 700; background: #eff4ff; border-radius: 8px; border: 1px solid #c4c6cf;">
+                        {code}
+                    </div>
+                </div>
+                <p style="color: #666; font-size: 14px;">This code expires in {ttl_min} minutes.</p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">If you did not request this email change, you can safely ignore this message.</p>
+            </div>
+        </body>
+    </html>
+    """
+
+    text = f"""
+    Verify your new CareerSync email address
+
+    Hello {user_name or "there"},
+
+    Use the 6-digit verification code below in Security & Account to switch your CareerSync primary email address:
+
+    {code}
+
+    This code expires in {ttl_min} minutes.
+
+    If you did not request this email change, you can safely ignore this message.
+    """
+
+    if not _send(
+        "Verify your new CareerSync email address",
+        html,
+        to_email=to_email,
+        text=text,
+        what="email change verification code",
+    ):
+        return False
+
+    logger.info("Email change verification code sent to %s", to_email)
+    return True
+
+
+def send_email_change_notice_email(to_email: str, new_email: str, user_name: str) -> bool:
+    """Send a security notice to the current email address when an email change is requested."""
+    safe_name = _html.escape(user_name or "there")
+    safe_new_email = _html.escape(new_email)
+
+    html = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                <h2 style="color: #022448;">Email change requested</h2>
+                <p>Hello {safe_name},</p>
+                <p>We received a request to change the primary email address on your CareerSync account to <strong>{safe_new_email}</strong>.</p>
+                <p>Your current email address will remain active until the 6-digit verification code sent to the new inbox is confirmed.</p>
+                <p style="color: #dc2626; font-size: 14px; font-weight: 600;">If you did not request this change, sign in to CareerSync, cancel the pending request in Security &amp; Account, and change your password immediately.</p>
+                <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;">
+                <p style="color: #999; font-size: 12px;">CareerSync Account Security</p>
+            </div>
+        </body>
+    </html>
+    """
+
+    text = f"""
+    Email change requested
+
+    Hello {user_name or "there"},
+
+    We received a request to change the primary email address on your CareerSync account to {new_email}.
+
+    Your current email address will remain active until the 6-digit verification code sent to the new inbox is confirmed.
+
+    If you did not request this change, sign in to CareerSync, cancel the pending request in Security & Account, and change your password immediately.
+    """
+
+    if not _send(
+        "Security notice: CareerSync email change requested",
+        html,
+        to_email=to_email,
+        text=text,
+        what="email change security notice",
+    ):
+        return False
+
+    logger.info("Email change security notice sent to %s", to_email)
+    return True
+
+
 def is_code_expired(created_at: datetime, ttl_minutes: int = 30) -> bool:
     """Check if verification code has expired"""
     expiry_time = created_at + timedelta(minutes=ttl_minutes)

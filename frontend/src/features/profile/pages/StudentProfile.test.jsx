@@ -1438,4 +1438,24 @@ describe('StudentProfile', () => {
       ).toHaveLength(2)
     })
   })
+
+  it('keeps the personal email read-only with a Manage in Security link and restores pending email on reload', async () => {
+    meResponse = {
+      ...me,
+      pending_email: 'ada.personal@gmail.com',
+      is_verified: true,
+    }
+
+    renderPage()
+
+    const emailInput = await screen.findByDisplayValue('ada@example.com')
+    expect(emailInput).toBeDisabled()
+
+    const manageLink = screen.getByRole('link', { name: /manage in security/i })
+    expect(manageLink).toHaveAttribute('href', '#change-email')
+
+    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+    expect(screen.getByText('ada.personal@gmail.com')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cancel request/i })).toBeInTheDocument()
+  })
 })

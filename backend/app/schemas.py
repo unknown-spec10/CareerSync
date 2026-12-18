@@ -39,6 +39,7 @@ class VerifyCodeRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
+    pending_email: str | None = None
     name: str | None
     phone: str | None = None
     profile_picture_url: str | None = None
@@ -49,6 +50,24 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class EmailChangeRequest(BaseModel):
+    """Request to start a verified primary email change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    new_email: str = Field(..., min_length=3, max_length=255)
+    current_password: str | None = Field(default=None, max_length=256)
+    confirm_current_email: str | None = Field(default=None, max_length=255)
+
+
+class EmailChangeConfirmRequest(BaseModel):
+    """6-digit verification code confirming a pending primary email change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., min_length=1, max_length=16)
 
 
 class UserRegisterResponse(UserResponse):
