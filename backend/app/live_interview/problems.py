@@ -31,7 +31,8 @@ BANK_DIR = Path(__file__).parent / "bank"
 
 CODING = "coding"
 DISCUSSION = "discussion"
-MODES = (CODING, DISCUSSION)
+BEHAVIORAL = "behavioral"
+MODES = (CODING, DISCUSSION, BEHAVIORAL)
 
 
 def _read(relative: Path) -> str:
@@ -43,7 +44,7 @@ def _read(relative: Path) -> str:
         raise FileNotFoundError(
             f"problem bank file missing: {path} — every registry slug must ship "
             "the files its mode declares (coding: statement + starters + harnesses; "
-            "discussion: statement only)"
+            "discussion/behavioral: statement only)"
         ) from None
 
 
@@ -199,6 +200,83 @@ _REGISTRY: dict[str, ProblemSpec] = {
         DISCUSSION,
         ("sre", "platform", "backend", "generalist"),
         ("debugging", "observability", "databases", "caching", "incident-response", "networking"),
+    ),
+    # Behavioral (STAR) scenarios: same phase machine, no editor, no runner, no whiteboard.
+    "cross-functional-roadmap-conflict": ProblemSpec(
+        "Resolve a Cross-Functional Roadmap Conflict",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "fullstack", "backend", "frontend", "platform"),
+        (
+            "conflict-resolution",
+            "stakeholder-alignment",
+            "influence",
+            "priorities",
+            "trade-offs",
+            "communication",
+        ),
+    ),
+    "leading-under-ambiguity": ProblemSpec(
+        "Lead a High-Stakes Initiative Under Ambiguity",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "backend", "platform", "ml", "data"),
+        (
+            "leadership",
+            "ownership",
+            "prioritization",
+            "ambiguity",
+            "decision-making",
+            "requirements",
+        ),
+    ),
+    "recovering-from-a-failure": ProblemSpec(
+        "Recover from a Major Project or Production Failure",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("sre", "platform", "backend", "generalist", "data"),
+        (
+            "failure-recovery",
+            "accountability",
+            "ownership",
+            "reflection",
+            "postmortem",
+            "resilience",
+        ),
+    ),
+    "resolving-team-conflict": ProblemSpec(
+        "Navigate a Disagreement with a Teammate or Manager",
+        "easy",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "frontend", "fullstack", "backend"),
+        ("conflict", "communication", "collaboration", "empathy", "feedback", "negotiation"),
+    ),
+    "prioritizing-competing-deadlines": ProblemSpec(
+        "Prioritize Competing Deadlines with Limited Resources",
+        "easy",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "data", "frontend", "fullstack", "ml"),
+        (
+            "prioritization",
+            "priorities",
+            "trade-offs",
+            "time-management",
+            "requirements",
+            "execution",
+        ),
+    ),
+    "mentoring-and-raising-the-bar": ProblemSpec(
+        "Mentor a Teammate and Raise the Team's Bar",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("backend", "frontend", "fullstack", "platform", "generalist"),
+        ("mentoring", "coaching", "leadership", "growth", "feedback", "teamwork"),
     ),
 }
 
@@ -555,7 +633,16 @@ def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
         if score:
             reason = ", ".join(_humanize(s) for s in matched_skills)
             family_label = matched_families[0] if matched_families else ""
-            if reason and family_label:
+            if spec.mode == BEHAVIORAL:
+                if reason and family_label:
+                    why = (
+                        f"{family_label.capitalize()} role — behavioral practice covering {reason}."
+                    )
+                elif reason:
+                    why = f"Behavioral practice covering {reason}."
+                else:
+                    why = f"{family_label.capitalize()} role — STAR behavioral practice for this track."
+            elif reason and family_label:
                 why = f"{family_label.capitalize()} role — its stack includes {reason}."
             elif reason:
                 why = f"Its stack includes {reason}."
@@ -588,13 +675,17 @@ def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
 def recommended_mode(role: dict | None) -> str:
     """The mode the lobby should preselect for a role.
 
-    A role that maps to no engineering family (a product, design or analyst
-    role, or a free-text title we cannot place) is better served by the spoken
-    system-design conversation than by a coding screen.
+    Engineering roles default to coding. Non-engineering roles with explicit
+    system-design stack tags default to discussion; all other non-engineering
+    roles (Product Manager, Design, Analyst, or no role) default to behavioral.
     """
-    families, _skills = _role_view(role)
+    families, skill_tokens = _role_view(role)
     engineering = {"backend", "frontend", "fullstack", "data", "ml", "platform", "sre"}
-    return CODING if families & engineering else DISCUSSION
+    if families & engineering:
+        return CODING
+    if skill_tokens and any(row["matched_skills"] for row in rank_problems(role, mode=DISCUSSION)):
+        return DISCUSSION
+    return BEHAVIORAL
 
 
 def best_problem_for_role(role: dict | None, *, mode: str = CODING) -> str | None:

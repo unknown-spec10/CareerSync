@@ -155,7 +155,7 @@ def _prepare_copilot_request(db: DBSession, current_user, session_id: str, body:
     if session.mode and session.mode != "coding":
         raise HTTPException(
             status_code=400,
-            detail="The AI assistant is not available in discussion mode.",
+            detail=f"The AI assistant is not available in {session.mode} mode.",
         )
     if session.status != "active":
         raise HTTPException(

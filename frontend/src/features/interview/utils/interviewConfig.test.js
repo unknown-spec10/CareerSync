@@ -20,7 +20,7 @@ describe('interviewConfig', () => {
   })
 
   it('derives VALID_MODES and VALID_LANGS from canonical lists', () => {
-    expect(VALID_MODES).toEqual(new Set(['coding', 'discussion']))
+    expect(VALID_MODES).toEqual(new Set(['coding', 'discussion', 'behavioral']))
     expect(VALID_LANGS).toEqual(new Set(['python', 'javascript', 'cpp']))
     expect([...VALID_MODES]).toEqual(Object.keys(MODE_LABEL))
     expect([...VALID_LANGS]).toEqual(LANGS.map((l) => l.value))
@@ -30,6 +30,7 @@ describe('interviewConfig', () => {
     expect(MODE_LABEL).toEqual({
       coding: 'Coding interview',
       discussion: 'System design & discussion',
+      behavioral: 'Behavioral (STAR)',
     })
     expect(LANG_LABEL).toEqual({
       python: 'Python 3',

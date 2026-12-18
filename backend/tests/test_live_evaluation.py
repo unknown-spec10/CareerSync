@@ -300,3 +300,57 @@ def test_overall_score_uses_the_mode_rubric():
     # The discussion mapping sees only the shared "communication" key here, so
     # the coding form is not silently scored as a discussion result.
     assert overall_score(_discussion_payload(), mode="discussion") == pytest.approx(0.6)
+
+
+def _behavioral_payload(**overrides):
+    base = {
+        "executive_summary": "Clear STAR story with strong personal ownership and measurable impact.",
+        "rubric": {
+            name: {"score": 4, "max": 5, "summary": "Grounded in concrete transcript examples."}
+            for name in (
+                "story_structure_star",
+                "ownership_impact",
+                "reflection_growth",
+                "communication",
+            )
+        },
+        "key_moments": [
+            {
+                "id": "m1",
+                "timestamp": "04:30",
+                "headline": "Clarified personal ownership",
+                "code_diff": "",
+                "note": "Moved from 'we' to specific actions they led.",
+            }
+        ],
+        "study_plan": [{"title": "Quantify outcomes", "detail": "Lead with baseline metrics."}],
+    }
+    base.update(overrides)
+    return DebriefPayload(**base)
+
+
+def test_behavioral_rubric_grounding_and_overall_score():
+    ctx = {
+        "total_runs": 0,
+        "best_passed": 0,
+        "total_cases": 0,
+        "copilot_calls": 0,
+        "ai_pasted_count": 0,
+    }
+    payload = _behavioral_payload()
+    assert check_hard_facts(payload, ctx, execution_enabled=True, mode="behavioral") == []
+    assert overall_score(payload, mode="behavioral") == pytest.approx(0.8)
+
+    # Coding/execution/copilot checks must not trigger on behavioral mode.
+    with_coding_phrases = _behavioral_payload(
+        executive_summary="All tests passed and the candidate used the AI assistant."
+    )
+    assert (
+        check_hard_facts(with_coding_phrases, ctx, execution_enabled=True, mode="behavioral") == []
+    )
+
+    # Missing required STAR categories must still fail grounding.
+    missing = check_hard_facts(_debrief_payload(), ctx, mode="behavioral")
+    assert any("story_structure_star" in issue for issue in missing)
+    assert any("ownership_impact" in issue for issue in missing)
+    assert any("reflection_growth" in issue for issue in missing)

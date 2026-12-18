@@ -59,6 +59,8 @@ export default function Debrief({
   const whiteboardSummaryId = useId()
 
   const isDiscussion = mode === 'discussion'
+  const isBehavioral = mode === 'behavioral'
+  const isNonCoding = isDiscussion || isBehavioral
   const transcript = useMemo(
     () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
     [debrief.transcript]
@@ -172,8 +174,8 @@ export default function Debrief({
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'transcript', label: 'Transcript' },
-    { id: 'code', label: isDiscussion ? 'Design notes' : 'Submitted code' },
-    ...(!isDiscussion || copilotLog.length > 0
+    { id: 'code', label: isBehavioral ? 'Story notes' : isDiscussion ? 'Design notes' : 'Submitted code' },
+    ...(!isNonCoding || copilotLog.length > 0
       ? [{ id: 'copilot', label: 'AI Assistant' }]
       : []),
   ]
@@ -484,9 +486,9 @@ export default function Debrief({
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-hairline pb-5">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="app-section-title">
-                  {isDiscussion ? 'Design notes' : 'Submitted code'}
+                  {isBehavioral ? 'Story notes' : isDiscussion ? 'Design notes' : 'Submitted code'}
                 </h2>
-                {!isDiscussion && debrief.language && (
+                {!isNonCoding && debrief.language && (
                   <span className="rounded-pill border border-hairline bg-surface-sunken px-2.5 py-0.5 font-mono text-caption text-ink-muted">
                     {LANG_LABEL[debrief.language] || debrief.language}
                   </span>
@@ -503,12 +505,12 @@ export default function Debrief({
                   ) : (
                     <Copy size={15} aria-hidden="true" />
                   )}
-                  <span>{copied ? 'Copied' : isDiscussion ? 'Copy notes' : 'Copy code'}</span>
+                  <span>{copied ? 'Copied' : isNonCoding ? 'Copy notes' : 'Copy code'}</span>
                 </button>
               )}
             </div>
 
-            {isDiscussion ? (
+            {isNonCoding ? (
               <div className="flex flex-col gap-6">
                 {hasWhiteboard && (
                   <div className="flex flex-col gap-3">
@@ -555,7 +557,9 @@ export default function Debrief({
                   </div>
                 ) : (
                   <p className="text-body text-ink-muted">
-                    No design notes were saved for this session.
+                    {isBehavioral
+                      ? 'No story notes were saved for this session.'
+                      : 'No design notes were saved for this session.'}
                   </p>
                 )}
               </div>

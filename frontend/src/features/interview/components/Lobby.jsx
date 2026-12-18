@@ -28,6 +28,7 @@ const SESSION_STATE = {
 const MODES = [
   { id: 'coding', label: 'Coding', icon: Code2 },
   { id: 'discussion', label: 'System design & discussion', icon: PenLine },
+  { id: 'behavioral', label: 'Behavioral (STAR)', icon: MessageSquare },
 ]
 
 const EXPECTATIONS = {
@@ -73,6 +74,28 @@ const EXPECTATIONS = {
       icon: ClipboardCheck,
       title: 'A debrief worth acting on',
       body: 'Framing, architecture depth and trade-offs, plus a study path. Grading runs when you open the debrief.',
+    },
+  ],
+  behavioral: [
+    {
+      icon: Scale,
+      title: 'One story, on its own clock',
+      body: '30-minute spoken behavioral round, no code editor.',
+    },
+    {
+      icon: MessageSquare,
+      title: 'STAR follow-up probing',
+      body: 'Interviewer drills into your specific actions and measurable outcomes.',
+    },
+    {
+      icon: PenLine,
+      title: 'Structured scratchpad',
+      body: 'Jot Situation, Task, Action, and Result notes saved to your debrief.',
+    },
+    {
+      icon: ClipboardCheck,
+      title: 'A debrief worth acting on',
+      body: 'STAR structure, ownership, reflection, and communication rubric scores.',
     },
   ],
 }
@@ -344,7 +367,7 @@ export default function Lobby({
 
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
-  const discussion = mode === 'discussion'
+  const isCoding = mode === 'coding'
   const hasBlockingResumable =
     resumable?.status === 'active' || resumable?.status === 'paused'
   // Problem and history reads can fail together; show the shared failure once.
@@ -474,8 +497,8 @@ export default function Lobby({
           Live interview
         </h1>
         <p className="app-page-subtitle">
-          Pick the role you are interviewing for, then rehearse it: a coding round against the
-          clock, or a spoken system-design discussion. Same interviewer, same debrief.
+          Pick the role you are interviewing for, then rehearse it: coding, system design, or
+          behavioral (STAR) rounds with real-time follow-ups. Same interviewer, same debrief.
         </p>
       </header>
 
@@ -497,7 +520,11 @@ export default function Lobby({
             You have an interview in progress
             {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
             {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
-            {resumable.mode === 'discussion' ? ' · System design' : ' · Coding'}
+            {resumable.mode === 'discussion'
+              ? ' · System design'
+              : resumable.mode === 'behavioral'
+                ? ' · Behavioral (STAR)'
+                : ' · Coding'}
             {resumable.status === 'created'
               ? ' (not started yet)'
               : resumable.status === 'paused'
@@ -598,13 +625,13 @@ export default function Lobby({
 
           {/* 3. Recommendation */}
           <div className="mb-6">
-            <p className="app-label">{discussion ? 'Recommended scenario' : 'Recommended problem'}</p>
+            <p className="app-label">{!isCoding ? 'Recommended scenario' : 'Recommended problem'}</p>
             {iv.needsProfile ? (
               <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-4">
                 <p className="text-body font-semibold text-ink">Add your resume to start</p>
                 <p className="mt-1 text-caption text-ink-muted">
                   Your resume creates the profile the question bank is matched against. Upload it
-                  and the recommended {discussion ? 'scenarios' : 'problems'} appear here.
+                  and the recommended {!isCoding ? 'scenarios' : 'problems'} appear here.
                 </p>
                 <Link to="/student/profile" className="app-btn-secondary app-btn-sm mt-3">
                   Go to profile
@@ -614,7 +641,7 @@ export default function Lobby({
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
             ) : iv.problemsError ? (
               <p className="mt-2 text-caption text-ink-muted">
-                The {discussion ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
+                The {!isCoding ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
               </p>
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
@@ -639,7 +666,7 @@ export default function Lobby({
             {rankedForMode.length > 0 && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-caption font-semibold text-ink-muted">
-                  Other {discussion ? 'scenarios' : 'problems'} ({rankedForMode.length})
+                  Other {!isCoding ? 'scenarios' : 'problems'} ({rankedForMode.length})
                 </summary>
                 <ul className="mt-2 flex flex-col divide-y divide-hairline rounded-card border border-hairline">
                   {rankedForMode.map((row) => (
@@ -666,7 +693,7 @@ export default function Lobby({
 
           {/* 4. Setup */}
           <div className="mb-6">
-            {!discussion && (
+            {isCoding && (
               <label className="mb-4 flex flex-col gap-1.5">
                 <span className="app-label">Language</span>
                 <select
@@ -684,7 +711,7 @@ export default function Lobby({
             <MicMeter onTestVoice={iv.testVoice} />
           </div>
 
-          {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
+          {isCoding && !iv.executionEnabled && iv.problems.length > 0 && (
             <p className="mb-4 text-caption text-ink-subtle">
               Code execution is not available in this demo yet — the interview runs without a Run
               button.
@@ -888,7 +915,7 @@ export default function Lobby({
           <section aria-labelledby="expect-heading" className="surface-card p-6">
             <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
             <ul className="flex flex-col gap-4">
-              {EXPECTATIONS[mode].map(({ icon: Icon, title, body }) => (
+              {(EXPECTATIONS[mode] || EXPECTATIONS.coding).map(({ icon: Icon, title, body }) => (
                 <li key={title} className="flex items-start gap-3">
                   <Icon
                     className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
@@ -922,6 +949,7 @@ export default function Lobby({
               <option value="all">All modes</option>
               <option value="coding">Coding</option>
               <option value="discussion">System design &amp; discussion</option>
+              <option value="behavioral">Behavioral (STAR)</option>
             </select>
             <select
               aria-label="Filter by status"
@@ -949,7 +977,12 @@ export default function Lobby({
             {filteredHistory.map((row) => {
               const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
               const dateLabel = formatSessionDate(row.completed_at || row.created_at)
-              const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              const modeLabel =
+                row.mode === 'discussion'
+                  ? 'Discussion'
+                  : row.mode === 'behavioral'
+                    ? 'Behavioral (STAR)'
+                    : 'Coding'
               const isResumable =
                 row.status === 'active' || row.status === 'created' || row.status === 'paused'
               const isAbandoned = row.status === 'abandoned'
