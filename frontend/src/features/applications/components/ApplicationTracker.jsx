@@ -132,7 +132,7 @@ function CompanyLogo({ company }) {
     .join('')
     .toUpperCase()
   return (
-    <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-card border border-hairline bg-surface-sunken text-caption font-bold text-ink-muted">
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-card border border-hairline bg-surface-sunken text-caption font-bold text-ink-muted">
       {initials || '?'}
     </div>
   )
@@ -142,7 +142,7 @@ function SkeletonCard() {
   return (
     <div className="surface-card p-4 animate-pulse">
       <div className="flex items-start gap-3 mb-3">
-        <div className="w-10 h-10 rounded-card bg-surface-sunken flex-shrink-0" />
+        <div className="w-10 h-10 rounded-card bg-surface-sunken shrink-0" />
         <div className="flex-1 space-y-2">
           <div className="h-4 bg-surface-sunken rounded-card w-3/4" />
           <div className="h-3 bg-surface-sunken rounded-card w-1/2" />

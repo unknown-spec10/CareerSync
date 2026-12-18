@@ -558,7 +558,7 @@ export default function JobDetailsPage() {
                     disabled
                     className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
                   >
-                    <CheckCircle className="w-5 h-5 text-success-ink flex-shrink-0" />
+                    <CheckCircle className="w-5 h-5 text-success-ink shrink-0" />
                     Applied for this Position
                   </button>
                 ) : (
@@ -692,10 +692,10 @@ export default function JobDetailsPage() {
                 {skillsReady && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
                     <span className="flex items-center text-success-ink font-medium">
-                      <Check className="w-4 h-4 mr-1 text-success-ink flex-shrink-0" /> Matched Skill
+                      <Check className="w-4 h-4 mr-1 text-success-ink shrink-0" /> Matched Skill
                     </span>
                     <span className="flex items-center text-ink-muted font-medium">
-                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" /> Missing Skill
+                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle shrink-0" /> Missing Skill
                     </span>
                   </div>
                 )}
@@ -725,8 +725,8 @@ export default function JobDetailsPage() {
                       >
                         {skillsReady && (
                           matched 
-                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink flex-shrink-0" />
-                            : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
+                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink shrink-0" />
+                            : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle shrink-0" />
                         )}
                         <span>{skillName}</span>
                         {skillLevel && (

@@ -816,7 +816,7 @@ export default function JobsPage() {
           </div>
 
           {isStudent && (
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <Link
                 to="/dashboard/learning-paths"
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-2"
@@ -1126,7 +1126,7 @@ export default function JobsPage() {
                           <ul className="space-y-2">
                             {explanationLines.slice(0, 4).map((line) => (
                               <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
+                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 shrink-0" aria-hidden="true" />
                                 <span>{line}</span>
                               </li>
                             ))}
@@ -1236,7 +1236,7 @@ export default function JobsPage() {
                                           : 'bg-surface-sunken border-hairline text-ink-muted'
                                       }`}
                                     >
-                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink flex-shrink-0" aria-hidden="true" />}
+                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink shrink-0" aria-hidden="true" />}
                                       {skillName}
                                     </span>
                                   )

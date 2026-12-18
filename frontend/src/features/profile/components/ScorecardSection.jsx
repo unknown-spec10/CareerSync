@@ -181,9 +181,9 @@ export default function ScorecardSection({
                           >
                             <div className="flex items-start gap-2">
                               {isPositive ? (
-                                <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
+                                <CheckCircle className="w-4 h-4 text-success-ink shrink-0 mt-0.5" aria-hidden="true" />
                               ) : (
-                                <AlertTriangle className="w-4 h-4 text-warning-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
+                                <AlertTriangle className="w-4 h-4 text-warning-ink shrink-0 mt-0.5" aria-hidden="true" />
                               )}
                               <span className="leading-tight">{sugg}</span>
                             </div>

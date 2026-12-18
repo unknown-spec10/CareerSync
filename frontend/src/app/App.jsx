@@ -315,7 +315,7 @@ function AppContent() {
           <DashboardLayout>{mainRoutes}</DashboardLayout>
         </Suspense>
       ) : (
-        <main id="main-content" tabIndex={-1} className="flex-grow">
+        <main id="main-content" tabIndex={-1} className="grow">
           {mainRoutes}
         </main>
       )}

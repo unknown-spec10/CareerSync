@@ -509,7 +509,7 @@ export default function MyApplicationsPage() {
                       const rowContent = (
                         <>
                           <div className="flex items-center gap-4 min-w-0">
-                            <div className={`w-8 h-8 rounded-pill flex items-center justify-center flex-shrink-0 ${item.colorClass}`}>
+                            <div className={`w-8 h-8 rounded-pill flex items-center justify-center shrink-0 ${item.colorClass}`}>
                               <item.Icon className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
@@ -524,7 +524,7 @@ export default function MyApplicationsPage() {
                               )}
                             </div>
                           </div>
-                          {item.job_id && <ChevronRight className="w-4 h-4 text-ink-subtle flex-shrink-0" />}
+                          {item.job_id && <ChevronRight className="w-4 h-4 text-ink-subtle shrink-0" />}
                         </>
                       )
                       return (
@@ -563,7 +563,7 @@ export default function MyApplicationsPage() {
                 <div className="space-y-4 animate-pulse">
                   {[0, 1].map(i => (
                     <div key={i} className="flex gap-3">
-                      <div className="w-10 h-10 rounded-card bg-surface-sunken flex-shrink-0" />
+                      <div className="w-10 h-10 rounded-card bg-surface-sunken shrink-0" />
                       <div className="flex-1 space-y-2">
                         <div className="h-3 bg-surface-sunken rounded-card w-3/4" />
                         <div className="h-3 bg-surface-sunken rounded-card w-1/2" />
@@ -585,7 +585,7 @@ export default function MyApplicationsPage() {
                     const interviewLabel = formatCalendarDate(app.interview_date)
                     return (
                       <li key={app.application_id ?? app.id ?? idx} className="flex gap-3 items-start">
-                        <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center flex-shrink-0">
+                        <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center shrink-0">
                           <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
                         </div>
                         <div className="min-w-0">
