@@ -8,6 +8,8 @@ from pathlib import Path
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import select
+
 from app.db import Applicant, LLMParsedRecord, SessionLocal
 
 
@@ -21,20 +23,18 @@ def fix_display_names():
 
     try:
         # Get all applicants with generic names
-        applicants = (
-            db.query(Applicant).filter(Applicant.display_name.like("Applicant app_%")).all()
-        )
+        applicants = db.scalars(
+            select(Applicant).where(Applicant.display_name.like("Applicant app_%"))
+        ).all()
 
         print(f"Found {len(applicants)} applicants with generic names\n")
 
         fixed = 0
         for applicant in applicants:
             # Get their parsed record
-            parsed = (
-                db.query(LLMParsedRecord)
-                .filter(LLMParsedRecord.applicant_id == applicant.id)
-                .first()
-            )
+            parsed = db.scalars(
+                select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+            ).first()
 
             if not parsed:
                 print(f"⚠ No parsed record for {applicant.applicant_id}")
