@@ -10,6 +10,7 @@ import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Modal from '../../../shared/components/Modal'
 import PasswordInput from '../../../shared/components/PasswordInput'
+import Heading from '../../../shared/components/Heading'
 
 const buttonClass = 'app-btn-primary'
 const fieldClass = 'app-input'
@@ -235,7 +236,7 @@ export default function SecuritySection({
           <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
             <Lock className="w-5 h-5 text-primary-600 dark:text-primary-400" />
           </div>
-          <h3 className="app-section-title">Security & Account</h3>
+          <Heading level={2} variant="section">Security & Account</Heading>
         </div>
 
         <div className="space-y-6">
@@ -253,7 +254,7 @@ export default function SecuritySection({
 
           {/* Change Password */}
           <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
-            <h4 className="font-bold text-ink mb-6">Change Password</h4>
+            <Heading level={3} variant="subsection" className="mb-6">Change Password</Heading>
             <div className="space-y-4">
               <PasswordInput
                 ref={currentPasswordRef}
@@ -327,7 +328,7 @@ export default function SecuritySection({
           <div className="p-6 rounded-card border border-hairline">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <h4 className="font-bold text-ink">Data & Privacy</h4>
+                <Heading level={3} variant="subsection">Data & Privacy</Heading>
                 <p className="text-caption text-ink-muted mt-1">
                   Download a ZIP archive of your profile, parsed resumes, applications, interviews,
                   learning paths, credit history, and uploaded files.
@@ -348,7 +349,7 @@ export default function SecuritySection({
 
           {/* Danger Zone */}
           <div className="p-6 rounded-card border border-error/25 bg-error/5">
-            <h4 className="font-bold text-error-ink mb-2">Danger Zone</h4>
+            <Heading level={3} className="font-bold text-error-ink mb-2">Danger Zone</Heading>
             <p className="text-caption text-ink-muted mb-4">
               Deactivating pauses access until support reactivates your account. Deleting
               deactivates your account immediately and permanently erases your account, resumes,

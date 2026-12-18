@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -706,7 +707,7 @@ describe('MyApplicationsPage — board layout contract', () => {
     renderApplications()
     await screen.findByText('Upcoming Interviews')
     const aside = screen.getByText('Upcoming Interviews').closest('aside')
-    const items = within(aside).getAllByRole('heading', { level: 4 })
+    const items = within(aside).getAllByRole('heading', { level: 3 })
     expect(items.map((el) => el.textContent)).toEqual([
       'Software Engineer',
       'Full-Stack Developer',
@@ -714,5 +715,27 @@ describe('MyApplicationsPage — board layout contract', () => {
     ])
     expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
     expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels with no skipped levels across the board and sidebar', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 1, job_id: 10, is_external: false, job_title: 'Backend Engineer', company: 'Acme', status: 'applied' },
+              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: '2026-12-20T00:00:00' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderApplications()
+    await screen.findByText('Upcoming Interviews')
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Recent Activity')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Backend Engineer')).toBe(true)
   })
 })

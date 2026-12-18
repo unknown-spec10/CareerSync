@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import JobsPage from './JobsPage'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 // jsdom has no native dialog methods/events; emulate just enough of them to
 // reproduce the browser QA finding: StrictMode's teardown close() queues a
@@ -1777,7 +1778,7 @@ describe('JobsPage — job listing & application contract', () => {
     // Switch to Sort: Recent -> newest jobs from more_matches must bubble to the top
     await userEvent.selectOptions(sortSelect, 'recent')
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
       expect(headings.slice(0, 3)).toEqual([
         'Beta Newest Role',
         'Alpha Newer Role',
@@ -1789,7 +1790,7 @@ describe('JobsPage — job listing & application contract', () => {
     // ordered by match_score descending (0.89 > 0.85 > 0.72).
     await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
       expect(headings).toHaveLength(24)
       expect(headings.slice(-3)).toEqual([
         'Zeta NullDate 19',
@@ -1801,7 +1802,7 @@ describe('JobsPage — job listing & application contract', () => {
     // Switch to Sort: A-Z -> Alpha..Delta from more_matches must precede Middle Role 01..18
     await userEvent.selectOptions(sortSelect, 'title')
     await waitFor(() => {
-      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
       expect(headings.slice(0, 5)).toEqual([
         'Alpha Newer Role',
         'Beta Newest Role',
@@ -2101,5 +2102,29 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByText('React Developer')
     expect(screen.queryByRole('button', { name: 'Saved searches' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Save search' })).not.toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels for populated job cards and empty state', async () => {
+    const { container, unmount } = renderJobs()
+    await screen.findByText('React Developer')
+    const populatedOutline = expectSequentialHeadings(container)
+    expect(populatedOutline.some((h) => h.level === 2 && h.text === 'React Developer')).toBe(true)
+    unmount()
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/profile') return Promise.resolve({ data: { id: 1, full_name: 'Student' } })
+      if (url === '/api/applicant/me') return Promise.resolve({ data: { id: 10, skills: ['React'] } })
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 5 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommendations: [], more_matches: [], total_more: 0, more_offset: 0 } })
+      }
+      if (url === '/api/jobs') return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: {} })
+    })
+
+    const emptyRender = renderJobs()
+    await screen.findByRole('heading', { level: 2, name: /no open jobs available right now/i })
+    expectSequentialHeadings(emptyRender.container)
   })
 })

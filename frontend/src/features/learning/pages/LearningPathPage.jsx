@@ -16,6 +16,7 @@ import {
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import {
   buildLearningPathItems,
@@ -466,7 +467,8 @@ const LearningPathPage = () => {
                         )}
                       </div>
 
-                      <h4
+                      <Heading
+                        level={3}
                         className={`text-title transition-colors ${
                           isCompleted
                             ? 'text-ink-muted line-through decoration-hairline-strong'
@@ -474,7 +476,7 @@ const LearningPathPage = () => {
                         }`}
                       >
                         {item.title}
-                      </h4>
+                      </Heading>
 
                       {item.description && (
                         <p className="mt-1 text-caption leading-relaxed text-ink-muted">
@@ -599,10 +601,10 @@ const LearningPathPage = () => {
 
         {/* Progress Tips */}
         <div className="rounded-panel border border-success/20 bg-success/10 p-6 md:p-8">
-          <h3 className="mb-4 flex items-center gap-2 text-title text-ink">
+          <Heading level={2} className="mb-4 flex items-center gap-2 text-title text-ink">
             <BookOpen size={20} className="text-success-ink" aria-hidden="true" />
             Learning Tips
-          </h3>
+          </Heading>
           <ul className="space-y-3 text-body text-ink-muted">
             <li className="flex items-start">
               <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />

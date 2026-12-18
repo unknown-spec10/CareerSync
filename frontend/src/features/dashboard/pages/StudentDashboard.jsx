@@ -13,6 +13,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import { SkeletonStats } from '../../../shared/components/SkeletonLoader'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import StatusBadge from '../../../shared/components/StatusBadge'
+import Heading from '../../../shared/components/Heading'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import {
   loadApplications,
@@ -343,9 +344,9 @@ export default function StudentDashboard() {
             <Briefcase className="w-6 h-6 text-secondary" />
           </div>
           <div>
-            <h4 className="font-display text-title text-ink group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
+            <Heading level={3} variant="card" className="group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
               {rec.job_title || rec.job?.title || 'Untitled role'}
-            </h4>
+            </Heading>
             <div className="flex items-center gap-sm text-ink-muted font-body text-caption mt-1">
               <span className="font-semibold">{rec.company || rec.job?.company || 'Company not listed'}</span>
               {(rec.location || rec.job?.location) && (
@@ -629,7 +630,7 @@ export default function StudentDashboard() {
             {/* Top Recommendations */}
             <div>
               <div className="flex justify-between items-center mb-md">
-                <h3 className="app-section-title">Recommended Match Roles</h3>
+                <Heading level={2} variant="section">Recommended Match Roles</Heading>
                 <Link to="/jobs" className="font-body text-caption font-semibold text-primary-600 dark:text-primary-400 hover:underline flex items-center gap-0.5">
                   View All <ChevronRight className="w-4 h-4" />
                 </Link>

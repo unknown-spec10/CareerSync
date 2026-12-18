@@ -3,6 +3,7 @@ import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import MyLearningPathsPage from './MyLearningPathsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -501,5 +502,33 @@ describe('MyLearningPathsPage', () => {
     expect(alert).toHaveTextContent(/insufficient credits/i)
     const upgradeLink = within(alert).getByRole('link', { name: /see plans/i })
     expect(upgradeLink).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('maintains sequential heading levels across active paths, trash, and empty state', async () => {
+    seedApplicant()
+    api.get.mockResolvedValueOnce({
+      data: [
+        path,
+        {
+          ...path,
+          id: 99,
+          title: 'Deleted Systems Path',
+          is_deleted: true,
+          deleted_at: '2026-12-10T00:00:00Z',
+        },
+      ],
+    })
+
+    const { container, unmount } = renderPage()
+    await screen.findByText(/Trash & Recovery/i)
+    const populatedOutline = expectSequentialHeadings(container)
+    expect(populatedOutline.some((h) => h.level === 2 && h.text.includes('Trash & Recovery'))).toBe(true)
+    expect(populatedOutline.some((h) => h.level === 3 && h.text === 'Deleted Systems Path')).toBe(true)
+    unmount()
+
+    api.get.mockResolvedValueOnce({ data: [] })
+    const emptyRender = renderPage()
+    await screen.findByRole('heading', { level: 2, name: /no active learning paths yet/i })
+    expectSequentialHeadings(emptyRender.container)
   })
 })

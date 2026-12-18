@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom'
 import DashboardLayout from './DashboardLayout'
 import { invalidate, clearQueryCache, CACHE_KEYS } from '../hooks/useCachedQuery'
 import { logout } from '../utils/logout'
+import { getHeadingOutline } from '../../test/headingOrder'
 
 vi.mock('../api/api', () => ({
   default: {
@@ -935,6 +936,36 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     )
     const notifCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/notifications')
     expect(notifCalls).toHaveLength(0)
+  })
+
+  it('renders no heading elements before <main> and keeps the topbar route label as a non-heading <p>', async () => {
+    seedSession(STUDENT)
+    mockStudentServer({ me: STUDENT })
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/student/applications']}>
+        <DashboardLayout>
+          <h1>My Applications</h1>
+        </DashboardLayout>
+      </MemoryRouter>
+    )
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+
+    const main = container.querySelector('main')
+    expect(main).not.toBeNull()
+    const header = container.querySelector('header')
+    expect(header).not.toBeNull()
+    expect(getHeadingOutline(header)).toHaveLength(0)
+
+    const topbarLabel = within(header).getByText('My Applications')
+    expect(topbarLabel.tagName).toBe('P')
+
+    const allHeadings = getHeadingOutline(container)
+    expect(allHeadings.map((h) => h.tag)).toEqual(['h1'])
+    expect(main.contains(allHeadings[0].element)).toBe(true)
   })
 })
 
