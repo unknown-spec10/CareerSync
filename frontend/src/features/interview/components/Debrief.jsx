@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
 import Markdown from './Markdown'
 import {
@@ -9,7 +9,7 @@ import {
   rubricLabelFor,
 } from '../utils/debriefExport'
 import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
-import { hasWhiteboardElements } from '../utils/whiteboardScene'
+import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
 import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 
 // Debrief report, built from the same primitives as every other app page:
@@ -53,6 +53,7 @@ export default function Debrief({
   const [copied, setCopied] = useState(false)
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
+  const whiteboardSummaryId = useId()
 
   const isDiscussion = mode === 'discussion'
   const transcript = useMemo(
@@ -68,10 +69,17 @@ export default function Debrief({
     isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
       ? debrief.whiteboard.scene_json
       : ''
-  const hasWhiteboard = useMemo(
-    () => isDiscussion && hasWhiteboardElements(whiteboardScene),
-    [isDiscussion, whiteboardScene]
-  )
+  const persistedWhiteboardSummary =
+    isDiscussion && typeof debrief.whiteboard?.summary === 'string'
+      ? debrief.whiteboard.summary.trim()
+      : ''
+  const { hasWhiteboard, whiteboardSummary } = useMemo(() => {
+    if (!isDiscussion) return { hasWhiteboard: false, whiteboardSummary: '' }
+    const parsed = parseWhiteboardScene(whiteboardScene)
+    if (!parsed) return { hasWhiteboard: false, whiteboardSummary: '' }
+    const summary = persistedWhiteboardSummary || summarizeWhiteboardElements(parsed.elements)
+    return { hasWhiteboard: true, whiteboardSummary: summary }
+  }, [isDiscussion, whiteboardScene, persistedWhiteboardSummary])
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
@@ -519,8 +527,24 @@ export default function Debrief({
                         </div>
                       }
                     >
-                      <DebriefWhiteboardViewer sceneJson={whiteboardScene} />
+                      <DebriefWhiteboardViewer
+                        sceneJson={whiteboardScene}
+                        describedById={whiteboardSummary ? whiteboardSummaryId : undefined}
+                      />
                     </Suspense>
+                    {whiteboardSummary && (
+                      <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+                        <p className="mb-1.5 text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                          Diagram text summary
+                        </p>
+                        <p
+                          id={whiteboardSummaryId}
+                          className="whitespace-pre-wrap break-words text-caption leading-relaxed text-ink"
+                        >
+                          {whiteboardSummary}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
                 {finalCode.trim() ? (
