@@ -4,6 +4,7 @@ import { Briefcase, Loader2, Plus, X } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { loadCredits } from '../../../shared/api/queries'
 import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
+import Drawer from '../../../shared/components/Drawer'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
@@ -70,18 +71,6 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     setSkillInput('')
     idempotencyKeyRef.current = null
   }, [isOpen])
-
-  // Close on Escape unless a generation request is in flight.
-  useEffect(() => {
-    if (!isOpen) return undefined
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && !submitting) {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, submitting, onClose])
 
   // Load saved jobs on demand when the student switches to the Saved Job tab.
   useEffect(() => {
@@ -272,18 +261,14 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
       : focusSkills.length > 0 || Boolean(skillInput.trim()))
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-learning-path-title"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !submitting) {
-          onClose()
-        }
-      }}
+    <Drawer
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="create-learning-path-title"
+      canDismiss={!submitting}
+      className="max-w-[440px]"
     >
-      <aside className="flex h-full w-[440px] max-w-full flex-col justify-between bg-surface-raised shadow-2xl">
+      <div className="flex h-full min-h-0 flex-col justify-between bg-surface-raised">
         {/* Drawer Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-hairline px-6 py-5">
           <h2 id="create-learning-path-title" className="font-display text-title text-ink">
@@ -291,7 +276,9 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (!submitting) onClose()
+            }}
             disabled={submitting}
             aria-label="Close drawer"
             className="rounded-card p-1.5 text-ink-subtle transition-colors hov-surface hover:text-ink disabled:opacity-50"
@@ -627,7 +614,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
             </button>
           </div>
         </div>
-      </aside>
-    </div>
+      </div>
+    </Drawer>
   )
 }

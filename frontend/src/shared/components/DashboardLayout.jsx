@@ -17,6 +17,7 @@ import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { useDialog } from '../hooks/useDialog'
+import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
@@ -123,7 +124,6 @@ function StudentWalletCard({
 export default function DashboardLayout({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const notificationPanelRef = useRef(null)
   const notificationFingerprintRef = useRef('')
   const seenFingerprintRef = useRef({ userId: null, fingerprint: null })
 
@@ -134,7 +134,6 @@ export default function DashboardLayout({ children }) {
   // below refreshes it from /api/auth/me.
   const [user, setUser] = useState(() => secureStorage.getItem('user'))
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   // Theme lives in one place: the shared hook owns the class, the
@@ -428,21 +427,6 @@ export default function DashboardLayout({ children }) {
     serverUnreadAlertsCount,
   ])
 
-  // Track the notification popover's open state so the bell can expose
-  // aria-expanded. The popover itself handles light dismiss and the top layer.
-  useEffect(() => {
-    const panel = notificationPanelRef.current
-    if (!panel) return undefined
-    const onToggle = (event) => setNotificationsOpen(event.newState === 'open')
-    panel.addEventListener('toggle', onToggle)
-    return () => panel.removeEventListener('toggle', onToggle)
-  }, [])
-
-  // Popover is progressive enhancement: where the API is missing the panel is
-  // driven by React state and the `hidden` attribute instead.
-  const supportsPopover =
-    typeof window !== 'undefined' && 'popover' in HTMLElement.prototype
-
   const markNotificationsSeen = () => {
     if (notificationFingerprintRef.current) {
       writeSeenFingerprint(userId, notificationFingerprintRef.current)
@@ -461,19 +445,18 @@ export default function DashboardLayout({ children }) {
     }
   }
 
-  const closeNotificationsPanel = () => {
-    if (supportsPopover) {
-      try {
-        notificationPanelRef.current?.hidePopover?.()
-      } catch {
-        // Popover may already be closed.
-      }
-    }
-    setNotificationsOpen(false)
-  }
+  const {
+    close: closeNotificationsPanel,
+    triggerProps: notificationTriggerProps,
+    panelProps: notificationPanelProps,
+  } = usePopover({
+    id: 'notifications-panel',
+    label: 'Notifications',
+    onOpen: markNotificationsSeen,
+  })
 
   const handleNotificationClick = (notif) => {
-    closeNotificationsPanel()
+    closeNotificationsPanel({ restoreFocus: false })
     if (notif.action === 'job_alert') {
       if (!notif.isRead && notif.alertId) {
         api
@@ -799,14 +782,9 @@ export default function DashboardLayout({ children }) {
               <div className="relative">
                 <button
                   type="button"
-                  popovertarget={supportsPopover ? 'notifications-panel' : undefined}
+                  {...notificationTriggerProps}
                   aria-label={notificationBellLabel}
-                  aria-expanded={notificationsOpen}
-                  onClick={() => {
-                    markNotificationsSeen()
-                    if (!supportsPopover) setNotificationsOpen((open) => !open)
-                  }}
- className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
+                  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
                   <Bell aria-hidden="true" className="w-5 h-5" />
                   {hasNewNotifications && (
@@ -814,13 +792,10 @@ export default function DashboardLayout({ children }) {
                   )}
                 </button>
 
-                {/* Notifications panel: a light-dismissed popover, so no
-                    outside-click listener and no stacking context to fight. */}
+                {/* Notifications panel: progressive-enhancement popover with
+                    disclosure region semantics and Escape focus restoration. */}
                 <div
-                  id="notifications-panel"
-                  ref={notificationPanelRef}
-                  popover={supportsPopover ? 'auto' : undefined}
-                  hidden={!supportsPopover && !notificationsOpen}
+                  {...notificationPanelProps}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
