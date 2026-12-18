@@ -20,6 +20,7 @@ export default function ApplicationFormFields({
   readOnlyStatus,
   disableWithdrawn = false,
   placeholders = {},
+  children,
 }) {
   const readOnlyLabel = readOnlyStatus ? READ_ONLY_STATUS_LABELS[readOnlyStatus] : null
 
@@ -144,6 +145,7 @@ export default function ApplicationFormFields({
           className={INPUT_CLASS}
         />
       </div>
+      {children}
     </form>
   )
 }
