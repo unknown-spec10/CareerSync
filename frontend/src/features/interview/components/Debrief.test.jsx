@@ -8,8 +8,13 @@ const codeViewerSpy = vi.fn(({ language, code }) => (
   </div>
 ))
 
-const whiteboardViewerSpy = vi.fn(({ sceneJson }) => (
-  <div data-testid="mock-whiteboard-viewer">{sceneJson}</div>
+const whiteboardViewerSpy = vi.fn(({ sceneJson, describedById }) => (
+  <div
+    data-testid="mock-whiteboard-viewer"
+    aria-describedby={describedById || undefined}
+  >
+    {sceneJson}
+  </div>
 ))
 
 vi.mock('./DebriefCodeViewer', () => ({
@@ -265,7 +270,14 @@ describe('Debrief', () => {
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('tab', { name: 'Design notes' }))
-    expect(await screen.findByTestId('mock-whiteboard-viewer')).toHaveTextContent(savedScene)
+    const viewer = await screen.findByTestId('mock-whiteboard-viewer')
+    expect(viewer).toHaveTextContent(savedScene)
+    const describedById = viewer.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    const summaryEl = document.getElementById(describedById)
+    expect(summaryEl).toBeInTheDocument()
+    expect(summaryEl).toHaveTextContent('Components: Ingest API')
+    expect(screen.getByText('Diagram text summary')).toBeInTheDocument()
     expect(screen.getByText(/At-least-once delivery/)).toBeInTheDocument()
     expect(codeViewerSpy).not.toHaveBeenCalled()
 
@@ -291,6 +303,87 @@ describe('Debrief', () => {
     )
     await user.click(screen.getByRole('tab', { name: 'Design notes' }))
     expect(screen.getByText('Legacy text only')).toBeInTheDocument()
+    expect(screen.queryByText('Diagram text summary')).not.toBeInTheDocument()
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
+  })
+
+  it('computes a fallback diagram summary when persisted summary is absent or unlabeled', async () => {
+    const user = userEvent.setup()
+    const labeledScene = JSON.stringify({
+      version: 1,
+      elements: [
+        { id: 'box1', type: 'rectangle', x: 0, y: 0 },
+        { id: 't1', type: 'text', containerId: 'box1', text: 'API Gateway' },
+        { id: 'box2', type: 'rectangle', x: 200, y: 0 },
+        { id: 't2', type: 'text', containerId: 'box2', text: 'Worker Queue' },
+        {
+          id: 'arr1',
+          type: 'arrow',
+          x: 100,
+          y: 0,
+          startBinding: { elementId: 'box1' },
+          endBinding: { elementId: 'box2' },
+        },
+      ],
+    })
+
+    const { unmount } = render(
+      <Debrief
+        title="Event Pipeline"
+        mode="discussion"
+        debrief={{
+          ...debrief,
+          language: 'notes',
+          final_code: 'Async ingestion',
+          whiteboard: {
+            scene_json: labeledScene,
+            summary: '',
+            element_count: 5,
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    const viewer = await screen.findByTestId('mock-whiteboard-viewer')
+    const describedById = viewer.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    const summaryEl = document.getElementById(describedById)
+    expect(summaryEl).toHaveTextContent('Components: API Gateway, Worker Queue')
+    expect(summaryEl).toHaveTextContent('API Gateway -> Worker Queue')
+
+    unmount()
+    vi.clearAllMocks()
+
+    const unlabeledScene = JSON.stringify({
+      version: 1,
+      elements: [{ id: 'box1', type: 'rectangle', x: 0, y: 0 }],
+    })
+
+    render(
+      <Debrief
+        title="Sketch Only"
+        mode="discussion"
+        debrief={{
+          ...debrief,
+          language: 'notes',
+          final_code: 'Rough sketch',
+          whiteboard: {
+            scene_json: unlabeledScene,
+            element_count: 1,
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Design notes' }))
+    const unlabeledViewer = await screen.findByTestId('mock-whiteboard-viewer')
+    const unlabeledDescribedById = unlabeledViewer.getAttribute('aria-describedby')
+    expect(unlabeledDescribedById).toBeTruthy()
+    expect(document.getElementById(unlabeledDescribedById)).toHaveTextContent(
+      'Unlabeled diagram (1 element)'
+    )
   })
 })
