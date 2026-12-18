@@ -23,7 +23,7 @@ from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
 from ..core.llm_router import llm_router
 from ..core.time import utcnow
-from ..db import LiveProblem, LiveSessionEvent, LiveTurn, SessionLocal
+from ..db import LiveProblem, LiveSessionEvent, LiveTurn, SessionLocal, User
 from . import machine, prompts
 from .common import copilot_locks, elapsed_seconds, get_owned_live_session, turn_locks
 from .limiter import check_live_copilot_limits, check_live_turn_limits
@@ -214,7 +214,7 @@ async def interviewer_turn(
     session_id: str,
     body: TurnRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     session, problem = await asyncio.to_thread(_validate_turn_request, db, current_user, session_id)
 
@@ -296,7 +296,7 @@ async def copilot(
     session_id: str,
     body: CopilotRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     # Keep the handle alive in this frame (and in stream's closure below) so
     # the weak registry retains the lock for the whole stream.

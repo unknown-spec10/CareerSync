@@ -131,6 +131,9 @@ async def upload_resume(
     background_tasks: BackgroundTasks,
     resume: Annotated[UploadFile, File()],
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[
+        User, Depends(get_current_user)
+    ],  # Authentication required (no anonymous uploads)
     jee_rank: Annotated[int | None, Form()] = None,
     location: Annotated[str | None, Form()] = None,
     preferences: Annotated[str | None, Form()] = None,
@@ -142,7 +145,6 @@ async def upload_resume(
     label: Annotated[str | None, Form()] = None,
     sync_profile: Annotated[bool | None, Form()] = None,
     set_as_primary: Annotated[bool | None, Form()] = None,
-    current_user=Depends(get_current_user),  # Authentication required (no anonymous uploads)
 ):
     logger.info(
         f"Upload request received - resume: {resume.filename if resume else None}, jee_rank: {jee_rank}, location: {location}"
@@ -523,8 +525,8 @@ async def parse_applicant(
     request: Request,
     background_tasks: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     sync: bool = False,
-    current_user=Depends(get_current_user),
 ):
     from ..db import Applicant, LLMParsedRecord
 
@@ -666,7 +668,7 @@ async def parse_applicant(
 def get_applicant_details(
     applicant_id: str,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Get detailed applicant information.
 
