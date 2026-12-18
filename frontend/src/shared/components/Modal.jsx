@@ -1,5 +1,5 @@
-import React from 'react'
-import { X } from 'lucide-react'
+import React, { useEffect, useRef } from 'react'
+import { AlertCircle, X } from 'lucide-react'
 import { useDialog } from '../hooks/useDialog'
 import ScrollableRegion from './ScrollableRegion'
 
@@ -42,6 +42,7 @@ export default function Modal({
   title,
   children,
   footer,
+  error = '',
   size = 'md',
   showCloseButton = true,
   closeOnOverlayClick = true,
@@ -50,6 +51,7 @@ export default function Modal({
   labelledBy,
 }) {
   const titleId = React.useId()
+  const errorRef = useRef(null)
   const escapeDismiss = closeOnEscape ?? closeOnOverlayClick
   // One value drives both the native attribute and the JS fallbacks so engines
   // without `closedby` cannot dismiss a dialog this one holds open.
@@ -60,6 +62,13 @@ export default function Modal({
     lightDismiss: closedBy === 'any',
     escapeDismiss,
   })
+
+  useEffect(() => {
+    if (!isOpen || !error) return
+    if (typeof errorRef.current?.scrollIntoView === 'function') {
+      errorRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [isOpen, error])
 
   if (!isOpen) return null
 
@@ -98,6 +107,16 @@ export default function Modal({
         label={labelledBy || title ? undefined : 'Dialog content'}
         className="max-h-[70vh] overflow-y-auto"
       >
+        {error && (
+          <div
+            ref={errorRef}
+            role="alert"
+            className="mb-4 flex items-start gap-2.5 rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
         {children}
       </ScrollableRegion>
 

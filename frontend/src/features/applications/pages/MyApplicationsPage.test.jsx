@@ -715,4 +715,106 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
     expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
   })
+
+  it('validates empty and whitespace-only Add External Job fields inline with aria-invalid, aria-describedby, and focus movement', async () => {
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const titleInput = within(dialog).getByLabelText('Job Title')
+    const companyInput = within(dialog).getByLabelText('Company')
+    expect(titleInput).toHaveAttribute('aria-required', 'true')
+    expect(companyInput).toHaveAttribute('aria-required', 'true')
+
+    // Whitespace-only values keep the modal open, mark both invalid, and focus title first.
+    fireEvent.change(titleInput, { target: { value: '   ' } })
+    fireEvent.change(companyInput, { target: { value: '  ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true')
+    expect(titleInput).toHaveAttribute('aria-describedby', 'ext-job-title-error')
+    expect(companyInput).toHaveAttribute('aria-invalid', 'true')
+    expect(companyInput).toHaveAttribute('aria-describedby', 'ext-company-error')
+    expect(titleInput).toHaveFocus()
+    expect(within(dialog).getByText('Please enter a job title.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Please enter a company name.')).toBeInTheDocument()
+
+    // Editing Job Title clears its error; resubmitting focuses Company.
+    fireEvent.change(titleInput, { target: { value: 'Staff Engineer' } })
+    expect(titleInput).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+    expect(companyInput).toHaveFocus()
+  })
+
+  it('renders API failures inside the open modal and confirm dialog for create, save details, and delete external', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                application_id: 55,
+                job_id: null,
+                is_external: true,
+                job_title: 'Software Engineer',
+                company: 'Linear',
+                status: 'interviewing',
+                interview_date: '2026-12-18T00:00:00',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not save external job.' } },
+    })
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not update application details.' } },
+    })
+    api.delete.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not delete external role.' } },
+    })
+
+    renderApplications()
+
+    // 1. Add External Job API failure -> inline role="alert" inside modal.
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Add Application' }))
+
+    const addAlert = await within(addDialog).findByRole('alert')
+    expect(addAlert).toHaveTextContent('Could not save external job.')
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Cancel' }))
+
+    // 2. Application Details validation + API failure -> inline field errors and modal alert.
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const detailTitle = within(detailDialog).getByLabelText('Job Title')
+    fireEvent.change(detailTitle, { target: { value: '   ' } })
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Save Changes' }))
+    expect(detailTitle).toHaveAttribute('aria-invalid', 'true')
+    expect(detailTitle).toHaveAttribute('aria-describedby', 'detail-job-title-error')
+    expect(detailTitle).toHaveFocus()
+
+    fireEvent.change(detailTitle, { target: { value: 'Senior Software Engineer' } })
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Save Changes' }))
+    const detailAlert = await within(detailDialog).findByRole('alert')
+    expect(detailAlert).toHaveTextContent('Could not update application details.')
+
+    // 3. Delete external application failure -> inline role="alert" inside ConfirmDialog.
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Delete' }))
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirmDialog = dialogs[dialogs.length - 1]
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }))
+
+    const deleteAlert = await within(confirmDialog).findByRole('alert')
+    expect(deleteAlert).toHaveTextContent('Could not delete external role.')
+  })
 })

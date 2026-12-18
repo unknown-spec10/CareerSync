@@ -298,4 +298,15 @@ describe('ApplyReviewModal', () => {
     expect(onResumeGenerated).toHaveBeenCalledWith(createdResume)
     expect(await within(dialog).findByText('Software_Engineer_Intern_Resume.pdf')).toBeInTheDocument()
   })
+
+  it('renders submitError inside the modal alert banner', async () => {
+    renderModal({
+      initialProfile: sampleProfile,
+      submitError: 'Application service is temporarily unavailable.',
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    const alert = within(dialog).getByRole('alert')
+    expect(alert).toHaveTextContent('Application service is temporarily unavailable.')
+  })
 })

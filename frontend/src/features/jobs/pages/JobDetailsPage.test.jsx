@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
@@ -486,6 +486,39 @@ describe('JobDetailsPage — apply failure paths', () => {
       screen.queryByRole('button', { name: /apply for this position/i })
     ).not.toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps ApplyReviewModal open with cover letter intact and shows inline alert on non-409 failure', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { applicant_id: 'app_1', resume_filename: 'resume.pdf', skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Application service unavailable' } },
+    })
+
+    renderDetails()
+
+    await screen.findByText('Backend Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const coverLetter = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    await userEvent.type(coverLetter, 'Keep my drafted cover letter')
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Application service unavailable')
+    expect(coverLetter).toHaveValue('Keep my drafted cover letter')
+    expect(screen.getAllByText('Application service unavailable')).toHaveLength(1)
+
+    // Closing and reopening clears the stale submit error.
+    await userEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /apply for this position/i }))
+    const reopenedDialog = await screen.findByRole('dialog')
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 

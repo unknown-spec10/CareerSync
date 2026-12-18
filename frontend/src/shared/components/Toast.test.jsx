@@ -59,6 +59,39 @@ describe('Toast', () => {
     expect(showPopover).toHaveBeenCalledTimes(1)
   })
 
+  it('pauses the auto-dismiss timer while a dialog is open and runs the full 3000 ms after it closes', () => {
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    document.body.appendChild(dialog)
+
+    const removeToast = vi.fn()
+    render(
+      <ToastContainer
+        toasts={[{ id: 42, message: 'Background sync complete', type: 'info', duration: 3000 }]}
+        removeToast={removeToast}
+      />
+    )
+
+    // Dialog stays open well past the 3000 ms toast duration: toast must not expire.
+    act(() => { vi.advanceTimersByTime(10000) })
+    expect(removeToast).not.toHaveBeenCalled()
+    expect(showPopover).not.toHaveBeenCalled()
+
+    // Closing the dialog opens the popover and starts the full 3000 ms timer.
+    act(() => {
+      dialog.removeAttribute('open')
+      dialog.dispatchEvent(new Event('close'))
+    })
+    expect(showPopover).toHaveBeenCalledTimes(1)
+
+    act(() => { vi.advanceTimersByTime(2999) })
+    expect(removeToast).not.toHaveBeenCalled()
+
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(removeToast).toHaveBeenCalledTimes(1)
+    expect(removeToast).toHaveBeenCalledWith(42)
+  })
+
   it('clears the removal timer while focus is inside the toast', () => {
     const onClose = vi.fn()
     render(<Toast message="Saved" duration={3000} onClose={onClose} />)

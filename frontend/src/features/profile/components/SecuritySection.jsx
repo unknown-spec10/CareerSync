@@ -8,6 +8,7 @@ import { logout } from '../../../shared/utils/logout'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import FormField from '../../../shared/components/FormField'
 import Modal from '../../../shared/components/Modal'
 import PasswordInput from '../../../shared/components/PasswordInput'
 
@@ -50,10 +51,14 @@ export default function SecuritySection({
   const [deleteEmail, setDeleteEmail] = useState('')
   const [deletePhrase, setDeletePhrase] = useState('')
   const [deleteError, setDeleteError] = useState('')
+  const [deleteFieldErrors, setDeleteFieldErrors] = useState({})
 
   const currentPasswordRef = useRef(null)
   const newPasswordRef = useRef(null)
   const confirmPasswordRef = useRef(null)
+  const deletePasswordRef = useRef(null)
+  const deleteEmailRef = useRef(null)
+  const deletePhraseRef = useRef(null)
 
   // Synchronous in-flight guards. The matching state drives the disabled UI,
   // but a ref is what stops a second click that arrives before React has
@@ -149,6 +154,7 @@ export default function SecuritySection({
     setDeleteEmail('')
     setDeletePhrase('')
     setDeleteError('')
+    setDeleteFieldErrors({})
     setDeleteDialogOpen(true)
   }
 
@@ -159,28 +165,42 @@ export default function SecuritySection({
     setDeleteEmail('')
     setDeletePhrase('')
     setDeleteError('')
+    setDeleteFieldErrors({})
   }
 
   const handleDeleteAccount = async (e) => {
     e.preventDefault()
     if (deletingAccountRef.current) return
 
+    const nextErrors = {}
     if (hasPassword) {
       if (!deletePassword) {
-        setDeleteError('Please enter your current password to confirm')
-        return
+        nextErrors.password = 'Please enter your current password to confirm'
       }
     } else {
       if (!deleteEmail.trim()) {
-        setDeleteError('Please enter your account email address to confirm')
-        return
+        nextErrors.email = 'Please enter your account email address to confirm'
       }
       if (deletePhrase.trim().toUpperCase() !== 'DELETE') {
-        setDeleteError('Please type "DELETE" to confirm account deletion')
-        return
+        nextErrors.phrase = 'Please type "DELETE" to confirm account deletion'
       }
     }
 
+    if (Object.keys(nextErrors).length > 0) {
+      setDeleteFieldErrors(nextErrors)
+      setDeleteError('')
+      focusFirstInvalidField(
+        {
+          password: deletePasswordRef,
+          email: deleteEmailRef,
+          phrase: deletePhraseRef,
+        },
+        nextErrors
+      )
+      return
+    }
+
+    setDeleteFieldErrors({})
     deletingAccountRef.current = true
     setDeletingAccount(true)
     setDeleteError('')
@@ -406,6 +426,7 @@ export default function SecuritySection({
         isOpen={deleteDialogOpen}
         onClose={closeDeleteDialog}
         title="Schedule account deletion?"
+        error={deleteError}
         size="sm"
         closeOnOverlayClick={!deletingAccount}
         closeOnEscape={!deletingAccount}
@@ -425,64 +446,71 @@ export default function SecuritySection({
 
           {hasPassword ? (
             <PasswordInput
+              ref={deletePasswordRef}
               id="delete-account-password"
               label="Current Password"
               autoComplete="current-password"
+              aria-required="true"
               value={deletePassword}
               onChange={(e) => {
                 setDeletePassword(e.target.value)
+                if (deleteFieldErrors.password) {
+                  setDeleteFieldErrors((prev) => ({ ...prev, password: '' }))
+                }
                 if (deleteError) setDeleteError('')
               }}
+              error={deleteFieldErrors.password}
               className={`${fieldClass} pr-10`}
               showLabel="Show account deletion password"
               hideLabel="Hide account deletion password"
             />
           ) : (
             <div className="space-y-3">
-              <div>
-                <label htmlFor="delete-account-email" className="app-label block mb-1.5">
-                  Confirm your email address
-                </label>
-                <input
-                  id="delete-account-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder={userEmail || 'you@example.com'}
-                  value={deleteEmail}
-                  onChange={(e) => {
-                    setDeleteEmail(e.target.value)
-                    if (deleteError) setDeleteError('')
-                  }}
-                  className={fieldClass}
-                />
-              </div>
-              <div>
-                <label htmlFor="delete-account-phrase" className="app-label block mb-1.5">
-                  Type <span className="font-mono font-bold text-ink">DELETE</span> to confirm
-                </label>
-                <input
-                  id="delete-account-phrase"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="DELETE"
-                  value={deletePhrase}
-                  onChange={(e) => {
-                    setDeletePhrase(e.target.value)
-                    if (deleteError) setDeleteError('')
-                  }}
-                  className={fieldClass}
-                />
-              </div>
+              <FormField
+                ref={deleteEmailRef}
+                id="delete-account-email"
+                label="Confirm your email address"
+                labelClassName="app-label block mb-1.5"
+                type="email"
+                autoComplete="email"
+                aria-required="true"
+                placeholder={userEmail || 'you@example.com'}
+                value={deleteEmail}
+                onChange={(e) => {
+                  setDeleteEmail(e.target.value)
+                  if (deleteFieldErrors.email) {
+                    setDeleteFieldErrors((prev) => ({ ...prev, email: '' }))
+                  }
+                  if (deleteError) setDeleteError('')
+                }}
+                error={deleteFieldErrors.email}
+                className={fieldClass}
+              />
+              <FormField
+                ref={deletePhraseRef}
+                id="delete-account-phrase"
+                label={
+                  <>
+                    Type <span className="font-mono font-bold text-ink">DELETE</span> to confirm
+                  </>
+                }
+                labelClassName="app-label block mb-1.5"
+                type="text"
+                autoComplete="off"
+                aria-required="true"
+                placeholder="DELETE"
+                value={deletePhrase}
+                onChange={(e) => {
+                  setDeletePhrase(e.target.value)
+                  if (deleteFieldErrors.phrase) {
+                    setDeleteFieldErrors((prev) => ({ ...prev, phrase: '' }))
+                  }
+                  if (deleteError) setDeleteError('')
+                }}
+                error={deleteFieldErrors.phrase}
+                className={fieldClass}
+              />
             </div>
-          )}
-
-          {deleteError && (
-            <p
-              role="alert"
-              className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
-            >
-              {deleteError}
-            </p>
           )}
 
           <div className="pt-2 flex items-center justify-end gap-3">

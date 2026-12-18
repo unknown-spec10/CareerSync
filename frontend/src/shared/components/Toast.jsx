@@ -15,24 +15,26 @@ const colors = {
   info: 'bg-primary-500/10 border-primary-500/30 text-primary-700 dark:text-primary-300'
 }
 
-export function Toast({ message, type = 'info', duration = 3000, action = null, onClose }) {
+export function Toast({ message, type = 'info', duration = 3000, action = null, paused = false, onClose }) {
   const Icon = icons[type] || Info
-  const [paused, setPaused] = useState(false)
+  const [focusPaused, setFocusPaused] = useState(false)
+  const isPaused = paused || focusPaused
 
   // A dismissal timer must never take a toast away from someone who is
-  // interacting with it (for example, tabbing to its Close button).
+  // interacting with it (for example, tabbing to its Close button) or while
+  // ToastContainer is deferring display behind an open modal dialog.
   useEffect(() => {
-    if (!duration || paused) return undefined
+    if (!duration || isPaused) return undefined
     const timer = setTimeout(onClose, duration)
     return () => clearTimeout(timer)
-  }, [duration, paused, onClose])
+  }, [duration, isPaused, onClose])
 
   return (
     <div
       className="toast-item overflow-hidden rounded-card bg-surface-raised shadow-soft-lg"
-      onFocusCapture={() => setPaused(true)}
+      onFocusCapture={() => setFocusPaused(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false)
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusPaused(false)
       }}
     >
       <div className={`flex items-center gap-3 rounded-card border px-4 py-3 ${colors[type]}`}>
@@ -76,30 +78,56 @@ export function ToastContainer({ toasts = [], removeToast }) {
   const regionRef = useRef(null)
   const announcedRef = useRef(new Set())
   const hasToasts = toasts.length > 0
+  const [deferred, setDeferred] = useState(false)
 
   useEffect(() => {
     const region = regionRef.current
-    if (!region || typeof region.showPopover !== 'function') return undefined
+    if (!region || typeof region.showPopover !== 'function') {
+      setDeferred(false)
+      return undefined
+    }
 
     if (!hasToasts) {
+      setDeferred(false)
       if (region.matches(':popover-open')) region.hidePopover()
       return undefined
     }
 
     // Never surface a toast over a modal dialog. A dialog owns the top layer and
-    // the user's attention; the message stays queued and appears once it closes.
-    const openDialog = document.querySelector('dialog[open]')
+    // the user's attention; the message stays queued (with its timer paused) and
+    // appears once every open dialog closes.
+    let activeDialog = null
     const show = () => {
       try {
         if (!region.matches(':popover-open')) region.showPopover()
       } catch {
         // showPopover() throws when already open; nothing to do.
       }
+      setDeferred(false)
     }
 
+    const handleDialogClose = () => {
+      const closedDialog = activeDialog
+      activeDialog = null
+      const remainingOpenDialog = Array.from(document.querySelectorAll('dialog[open]')).find(
+        (dialog) => dialog !== closedDialog
+      )
+      if (remainingOpenDialog) {
+        activeDialog = remainingOpenDialog
+        activeDialog.addEventListener('close', handleDialogClose, { once: true })
+        return
+      }
+      show()
+    }
+
+    const openDialog = document.querySelector('dialog[open]')
     if (openDialog) {
-      openDialog.addEventListener('close', show, { once: true })
-      return () => openDialog.removeEventListener('close', show)
+      setDeferred(true)
+      activeDialog = openDialog
+      activeDialog.addEventListener('close', handleDialogClose, { once: true })
+      return () => {
+        activeDialog?.removeEventListener('close', handleDialogClose)
+      }
     }
 
     show()
@@ -130,6 +158,7 @@ export function ToastContainer({ toasts = [], removeToast }) {
             type={toast.type}
             duration={toast.duration}
             action={toast.action}
+            paused={deferred}
             onClose={() => removeToast(toast.id)}
           />
         ))}

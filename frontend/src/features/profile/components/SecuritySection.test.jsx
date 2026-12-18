@@ -314,4 +314,60 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     })
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
   })
+
+  it('marks password field invalid with aria-describedby and focuses it when submitting empty password deletion', async () => {
+    const user = userEvent.setup()
+    renderSection({ hasPassword: true, userEmail: 'student@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const passwordInput = within(dialog).getByLabelText(/^current password$/i)
+    expect(passwordInput).toHaveAttribute('aria-required', 'true')
+
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'delete-account-password-error')
+    expect(passwordInput).toHaveFocus()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Please enter your current password to confirm'
+    )
+
+    // Editing clears the field error.
+    await user.type(passwordInput, 's')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('links email and phrase validation errors with aria-invalid, aria-describedby, and focuses first invalid field for OAuth users', async () => {
+    const user = userEvent.setup()
+    renderSection({ hasPassword: false, userEmail: 'oauth@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const emailInput = within(dialog).getByLabelText(/confirm your email address/i)
+    const phraseInput = within(dialog).getByLabelText(/type delete to confirm/i)
+    expect(emailInput).toHaveAttribute('aria-required', 'true')
+    expect(phraseInput).toHaveAttribute('aria-required', 'true')
+
+    // Submit with both invalid -> focuses email first.
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true')
+    expect(emailInput).toHaveAttribute('aria-describedby', 'delete-account-email-error')
+    expect(phraseInput).toHaveAttribute('aria-invalid', 'true')
+    expect(phraseInput).toHaveAttribute('aria-describedby', 'delete-account-phrase-error')
+    expect(emailInput).toHaveFocus()
+
+    // Fix email and submit with invalid phrase -> focuses phrase.
+    await user.type(emailInput, 'oauth@example.com')
+    expect(emailInput).toHaveAttribute('aria-invalid', 'false')
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(phraseInput).toHaveAttribute('aria-invalid', 'true')
+    expect(phraseInput).toHaveAttribute('aria-describedby', 'delete-account-phrase-error')
+    expect(phraseInput).toHaveFocus()
+  })
 })
