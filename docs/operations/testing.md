@@ -87,18 +87,19 @@ npm run build
 | `GEMINI_MOCK_MODE=true` | nothing — no module under `backend/app/` reads it | no; it survives in older run scripts, and no suite sets or reads it now |
 
 Last full measurement in the pinned venv on 2026-12-18 (Python 3.12.4,
-`backend/requirements-dev.txt`) was **1636 passed, 3 skipped**, exit 0 — one full run
+`backend/requirements-dev.txt`) was **1730 passed, 16 skipped**, exit 0 — one full run
 (wall clock moves with the ONNX model cache and machine load). Re-measure before
 quoting a number. Order-dependent failures used to appear in the threaded
 interview tests: two worker sessions shared one StaticPool connection, and one closing could
 roll back the other's `User`/`Applicant` lookup. Both suites now use file-backed SQLite
 engines with separate physical connections; the tests capture ids as plain strings before
 starting threads and assert that no worker crashed. Ten standalone runs per file, a 30-rep
-amplified harness, and the three full gates above were all clean. The skips are
-`tests/test_google_search.py::test_google_search_credentials`, a live Google Custom Search
-call that only runs when `RUN_LIVE_SEARCH=1` is set (an integration probe, not part of the
-gate), and two POSIX-bash checks in `tests/test_env_validation.py` that skip on Windows hosts
-but run on the Linux CI runner.
+amplified harness, and the three full gates above were all clean. The 16 skips on this Windows host are
+`tests/test_google_search.py::test_google_search_credentials` (a live Google Custom Search
+call that only runs when `RUN_LIVE_SEARCH=1` is set), two POSIX-bash checks in
+`tests/test_env_validation.py` (run on the Linux CI runner), and 13 C++ reference-harness
+cases in `tests/test_reference_solutions.py` because that harness uses POSIX `unsetenv`
+(verified on the Linux CI runner; the python/node reference harnesses run here).
 
 The suite was red before this pass (seven failures). Six were tests that had drifted from the
 code, one was a live call that should never have been unconditional; fixing them exposed four
@@ -113,7 +114,7 @@ quoting.
 
 ## Backend suites
 
-About 133 files (132 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
+About 137 files (136 in the gate) live in `backend/tests/` (the live-key `test_api.py` is
 excluded from the run); the exact count changes as regressions are added and should not be
 quoted without re-collecting. Adding
 `app.learning.router` to a test module's import graph used to fail on its own — the
@@ -145,7 +146,11 @@ collects and passes.
 | `test_env_template.py` | `.env.example` boots the SQLite demo profile with no Postgres, signs a token, and never blanks a key that has a non-empty default |
 | `test_env_validation.py` | `validate_env()`: production needs a 32+ char secret, development only warns, `RENDER` forces production; the entrypoint's required secrets match the nine the Cloud Run deploy mounts |
 | `test_google_search.py` | Taxonomy builder: live search (skips without keys), no-key fallback, appending new skills |
-| `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), history, job-aware problem hint (override, resume fallback, hidden-job 404), and the resume hint's experience-band filter (junior gets no mislevelled suggestion; senior excludes easy) |
+| `test_live_interview_flow.py` | Live interview HTTP flow: flat-10 charge and CREATED/ACTIVE reuse, ownership 404/403, events, turn + copilot SSE (pacing, barge-in annotation, aborted-stream lock release), execute 503 gate, poll-driven debrief (READY mapping, error budget, retry), behavioral STAR mode creation/rubric/guards and `recommended_mode` fallback, history, job-aware problem hint (override, resume fallback, hidden-job 404), and the resume hint's experience-band filter (junior gets no mislevelled suggestion; senior excludes easy) |
+| `test_email_change.py` | Verified primary email change: current-password re-authentication, 6-digit code TTL/expiry, 3/hour send caps only counted when mail goes out, 5-attempt lockout, generic duplicate-address 400, OAuth-only rejection, resend/cancel, confirmation rotating `password_changed_at`, non-ASCII code byte compare, Google subject retention, and no email/code PII in logs |
+| `test_cover_letter_generator.py` | Inline AI cover-letter draft: 2-credit charge through `charge_for_attempt` with refund on provider failure, idempotency-key replay from ledger metadata without double charge, `cover_letter_generation` ledger activity, prompt delimiting/truncation, hidden-job 404, external role context, and internal application edits |
+| `test_reference_solutions.py` | Curated reference solutions load only for coding and discussion scenarios; behavioral items keep `reference_solution: null`; coding reference harnesses run against python/node/g++ harnesses when the toolchain is available (node/g++ tests skip on hosts missing them; the C++ harness skips on Windows because it uses POSIX `unsetenv`, and runs on Linux CI) |
+| `test_workflow_pinning.py` | Every third-party GitHub Action in `.github/workflows/` is pinned to a 40-character commit SHA; an unpinned tag fails with file/line guidance, including `.github/workflows/release-cloudrun.yml` |
 | `test_llm_router.py` | One provider per capability, one attempt, failure raises; Groq is speech-to-text only |
 | `test_local_embedder.py` | MiniLM ONNX encoder: 384 dimensions, determinism, cache, stale-dimension invalidation, parity vectors; applicant cache variants (`document` / `_skills`) with one writer, variant-scoped reads, and no explainer vector read |
 | `test_model_agnostic_swap.py` | Changing the `MODEL_*` slots changes provider and model with no code edit |
@@ -298,7 +303,7 @@ A catch that is deliberately console-only must say why in place:
 } catch (err) { // silent-ok: best-effort teardown, nothing user-visible
 ```
 
-The auditor counts an unmarked console-only catch as a finding. The 15 marked catches in
+The auditor counts an unmarked console-only catch as a finding. The 17 marked catches in
 application source are cleanup (media readers, streams), local-storage fallbacks, or optional
 enrichment whose absence does not change what the page claims.
 
@@ -309,7 +314,7 @@ enrichment whose absence does not change what the page claims.
 sit next to the code they cover. The `@` alias to `src/` exists in this config only —
 application code uses relative imports.
 
-Last measured 2026-12-18: **109 files, 1025 tests**, exit 0, on this dev host with
+Last measured 2026-12-18: **123 files, 1167 tests**, exit 0, on this dev host with
 `npm test` running solo. The count includes the browser-QA fix waves and the PR #128-#177
 feature/regression suites; re-measure before quoting a number. Wall-clock time varied with machine load (the run is parallelised with
 `maxWorkers: 2`), so no fixed duration is promised; run the backend and frontend gates
@@ -325,7 +330,7 @@ applications, credits + transactions + upgrade, resume results, learning paths, 
 profile, admin users/jobs/dashboard, interview pages, AI Guru — plus the components
 and hooks that drive them (`Modal`/`ConfirmDialog`, toast, the live interview
 workspace (`useLiveInterview`, sequential debrief polling in `Evaluating`),
-`useRecommendations`). `src/shared/hooks/useDialog.test.jsx` reproduces the
+`useRecommendations`, `Tooltip`, `Disclosure`, `Drawer`, `RadioCardGroup`, `usePopover`, `CoverLetterComposer`, `Toast`). Accessibility and policy guardrails live in `src/test/eslintHeadingGuardrails.test.js`, `src/test/eslintContrastGuardrails.test.js` (including deprecated `flex-shrink`/`flex-grow` bans), `src/test/a11yPrimitivesAdoption.test.jsx` and `src/test/uiFeedback.test.js`. `src/shared/hooks/useDialog.test.jsx` reproduces the
 StrictMode teardown race with a queued `close` event: the dialog stays open after the stale event
 and a genuine Esc/backdrop dismissal still reaches the owner. `src/test/applicationReadOwner.test.js` is the static
 guard that keeps `GET /api/student/applications/jobs` to its one owner,
@@ -339,9 +344,11 @@ utility loses its `prefers-reduced-motion` opt-out.
 
 `npm run lint` is part of the same gate and runs with `--max-warnings 0`. It enforces
 `no-unused-vars`, `no-undef`, `react/jsx-no-undef` and `react-hooks/exhaustive-deps` as errors (plus
-the `no-restricted-syntax` surface ban). No `eslint-disable` comment remains in `src/`: the hooks
-were fixed instead of suppressed, so a deliberately-omitted hook dependency now needs a one-line
-`// eslint-disable-next-line react-hooks/exhaustive-deps -- <reason>` and will be the first one.
+the `no-restricted-syntax` surface ban, including heading/typography guards and deprecated
+Tailwind flex utilities). Targeted suppressions remaining in application `src/` are limited to
+three `react-hooks/exhaustive-deps`, three documented modal-content `no-restricted-syntax`
+(`h3` under `Modal`'s `h2`), and one `no-cond-assign` in `markdownLite.js`; new hook omissions or
+rule bypasses should be fixed or carry an inline `-- <reason>` rather than adding broad disables.
 
 Browser smoke (`npm run test:e2e`) runs `frontend/e2e/` through Playwright against an
 already-running app: `E2E_BASE_URL` overrides the default `http://127.0.0.1:3000`, and each
@@ -382,7 +389,7 @@ after each test, and stubs `matchMedia`, `ResizeObserver`, `IntersectionObserver
 The rule for feature tests is to mock the HTTP boundary, not component internals:
 `vi.mock('../../../shared/api/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))`,
 then assert the endpoint, method and body the user action produced. The relative path must
-match the test file's depth. Thirty-three files mock `shared/api/api`; assertions are on rendered
+match the test file's depth. Forty files mock `shared/api/api`; assertions are on rendered
 state and on the mocked calls.
 
 ## Adding a test

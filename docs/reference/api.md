@@ -195,4 +195,4 @@ silently drift.
 
 ---
 
-**114 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**115 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

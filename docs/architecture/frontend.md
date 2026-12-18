@@ -34,6 +34,7 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/utils/secureStorage.js` | base64 sessionStorage store, legacy migration, 8 h session window |
 | `frontend/src/shared/utils/navigation.js` | `getDashboardPath(role)` mapping plus safe post-login return-URL validation and role-bounded storage helpers |
 | `frontend/src/shared/utils/sanitize.js` | Email validation (`sanitizeEmail`) |
+| `frontend/src/shared/utils/clipboard.js` | `copyTextToClipboard(text)` shared copy helper: modern Clipboard API with a temporary-textarea `execCommand('copy')` fallback; never throws, resolves true/false, used by debrief reference/code copy, cover-letter composer, application tracker, support/report-bug actions and live-interview notes |
 | `frontend/src/shared/hooks/useToast.js` | Toast queue (success/error/warning/info) |
 | `frontend/src/shared/hooks/useCachedQuery.js` | Server-state cache: `useCachedQuery(key, fetcher, { ttlMs })`, `invalidate(key)`, `clearQueryCache()`, plus the `CACHE_KEYS` registry (the only place the keys and TTLs are defined). One entry per key with in-flight de-duplication, so a mutation on one page updates the persistent shell. Owns `credits` (30 s), `user` (5 min), `applications` (60 s), `studentApplicant`/`studentProfile`/`resumeScorecard` (2 min), `dashboardRecommendations`/`liveInterviewHistory` (60 s) and `notifications` (30 s). |
 | `frontend/src/shared/api/queries.js` | The shared reads (`loadCurrentUser`, `loadCredits`, `loadApplications`, profile/applicant/scorecard/recommendations/interview-history reads, and `loadNotifications`) each resolving a defined value and routing failures through one `readFailure` policy. `loadApplications` is the **only** caller of `GET /api/student/applications/jobs` and normalises `Array \| {applications} \| {jobs}` to an array; `src/test/applicationReadOwner.test.js` fails the suite if any other non-test source names the URL. `loadNotifications` normalises `{notifications, unread_count}` from `GET /api/student/notifications`. |
@@ -42,19 +43,27 @@ JavaScript and JSX only — there is no TypeScript and no PropTypes.
 | `frontend/src/shared/hooks/useDocumentTitle.js` | Sets the per-route `document.title` (`"<Page> · CareerSync AI"`) |
 | `frontend/src/shared/utils/logout.js` | The single logout path: memory token, session mirror and axios header |
 | `frontend/src/shared/components/ProtectedRoute.jsx` | Auth, expiry and role gate |
-| `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, persisted job-alert notification panel (cached `notifications` read with unread count and mark-read calls) merged with client-derived welcome/low-credit/application notices, logout |
+| `frontend/src/shared/components/DashboardLayout.jsx` | Sidebar shell, credit wallet, persisted job-alert notification panel (cached `notifications` read with unread count and mark-read calls) merged with client-derived notices (welcome, low-credit, and one per interviewing application keyed by `application_id`; healthy-credit quota and generic pipeline counts are omitted), logout |
 | `frontend/src/shared/components/ErrorBoundary.jsx` | The only class component; catches render errors |
-| `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region) |
+| `frontend/src/shared/components/Toast.jsx` | `Toast` and `ToastContainer` (popover region + live region); defers over open `<dialog>`s both at toast creation and when a dialog opens later, pausing the dismissal timer until dialogs close |
+| `frontend/src/shared/components/Heading.jsx` | Semantic heading primitive (`level` 1-6 required); `variant="section"` is reserved for `h2` and rejected on deeper levels; shared typography variants (`page`/`section`/`card`/`subsection`) |
+| `frontend/src/shared/components/LiveRegion.jsx` | Central polite/assertive live-region announcer (debounce support) used by debrief, interview and AI Guru flows |
+| `frontend/src/shared/components/Disclosure.jsx` | Composable disclosure context/trigger/panel (`useDisclosure`): stable panel ID; `aria-expanded` always, `aria-controls` only while the panel is mounted/expanded so a collapsed unmounted panel never leaves a dangling reference |
+| `frontend/src/shared/components/Tooltip.jsx` | Shared portal tooltip for collapsed sidebar controls (hover/focus/Escape, viewport clamping, scroll-aware); returns non-element children untouched when disabled/empty and opens if an already-focused trigger becomes enabled |
+| `frontend/src/shared/components/RadioCardGroup.jsx` | Native radio-input card group used by `CreateLearningPathDrawer` and `ResumeBuilderModal` (arrow-key/checked semantics without custom radio roles) |
+| `frontend/src/shared/components/Drawer.jsx` | Shared native-`<dialog>` drawer wrapper (used by `CreateLearningPathDrawer`) with modal semantics, focus return and explicit dismissal controls |
+| `frontend/src/shared/components/CoverLetterComposer.jsx` | Shared editable cover-letter field with AI draft/regenerate (`POST /api/student/cover-letter/generate`, per-click idempotency key, 2 credits, tone/length controls, optional external job description), copy via shared clipboard, generation-in-flight callback/disabled state and inline error preservation |
+| `frontend/src/shared/hooks/usePopover.js` | Progressive-enhancement non-modal popover hook (native `popover="auto"` + `popovertarget`, fallback `hidden`/Escape/outside-pointer). Exposes `aria-expanded`/`aria-controls` and `role="region"`; Escape closes without stealing focus from outside the popover/trigger and only restores focus when focus was inside |
 | `frontend/src/shared/components/StatusBadge.jsx`, `EmptyState.jsx`, `ErrorNotice.jsx` | The status/empty/error primitives: `StatusBadge` (`size` xs/sm/md × five tones), `EmptyState` (icon/title/description/action) and `ErrorNotice` (title/message + optional Retry; every page uses it instead of hand-rolling the error banner). Admin and lane call sites go through them; a status vocabulary is passed in, never re-declared |
 | `frontend/src/shared/api/endpoints.js` | The registry for the five non-axios endpoints (two live-interview SSE streams, the OAuth redirect, the resume preview and download URLs). A drift analyzer cannot see a `fetch` call written inline; it can see this file |
 | `frontend/src/shared/components/Modal.jsx`, `ConfirmDialog.jsx` | Native `<dialog>` primitives |
 | `frontend/src/features/interview/` | Example feature layout: `pages/`, `components/`, `hooks/`, `audio/` (TTS adapter) |
-| `frontend/src/features/profile/` | `StudentProfile.jsx` is composition; data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useResumeLibrary`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`, including `ResumeBuilderModal.jsx` (ATS template/override builder backed by `POST /api/student/resumes/generate`), LinkedIn PDF import, and `SecuritySection.jsx` (bounded data export plus the 7-day scheduled-deletion/cancel flow). The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
-| `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read (internal and external rows) and owns status, tracking-field, external-create/edit and delete writes (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). |
-| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `#`–`###` headings, `**bold**`, `` `code` ``, protocol-allowlisted links (`http`/`https`/root-relative only), `- `/`* ` and ordered list items, `>` blockquotes and blank-line paragraphs into React elements, and every other construct — images, code fences, tables, raw HTML, unsafe hrefs — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. `JobsPage.jsx` also owns student saved searches (`/api/student/saved-searches` list/create/apply/alert-toggle/delete), and `FilterBar.jsx` renders those controls. |
+| `frontend/src/features/profile/` | `StudentProfile.jsx` is composition; data lives in `hooks/` (`useProfileOverview`, `useResumeUpload`, `useResumeLibrary`, `useScorecard`, `usePreviewToken`) and the rendered sections in `components/`, including `ResumeBuilderModal.jsx` (ATS template/override builder backed by `POST /api/student/resumes/generate`), LinkedIn PDF import, and `SecuritySection.jsx` (bounded data export, the 7-day scheduled-deletion/cancel flow, and verified primary email change for password accounts with an OAuth-only notice that hides the form). The dashboard's upload modal reuses `useResumeUpload`: a queued parse is reported as in progress, a duplicate is reported as already on file, a failed parse (`ok:false`, `status`/`parse_status:'failed'`) is an inline error that keeps the file selected, and only a fresh profile that carries parsed data reports success. The modal starts a clean attempt on every open/close, and the profile inputs clear after reading the file so the same file can be retried. `useScorecard` gives each request a generation and an `AbortController`, so a response from a previous job or a paused parse cannot overwrite the current score. `usePreviewToken` mints the short-lived purpose-bound iframe token with normal Bearer auth and performs downloads as a Bearer blob GET, leaving the URL grant preview-only. |
+| `frontend/src/features/applications/` | `MyApplicationsPage.jsx` derives the lanes/activity/summary from the shared `applications` read (internal and external rows) and owns status, tracking-field, external-create/edit and delete writes (invalidate + one re-read); it does not fetch the list itself. `frontend/src/features/applications/components/ApplicationTracker.jsx` is the presentational five-lane board (it also exports `LANES`/`mapStatusToColumn`, which the page reuses so the board and the summary counts cannot diverge). `ApplicationFormFields.jsx` is the shared create/details form built on `FormField` (inline `aria-invalid`/`aria-describedby` errors, focus-first-invalid). It also hosts the shared `CoverLetterComposer` in the Add External Job and Application Details modals, validates external URLs as http(s) client-side (matching the backend), and allows `cover_letter` edits on internal as well as external rows; copy actions use `shared/utils/clipboard.js`. |
+| `frontend/src/features/jobs/` | Every job description on the board (including its detail modal), on `/job/:id` and in the card is rendered by one component, `frontend/src/features/jobs/components/JobDescription.jsx`: it parses `#`–`###` headings, `**bold**`, `` `code` ``, protocol-allowlisted links (`http`/`https`/root-relative only), `- `/`* ` and ordered list items, `>` blockquotes and blank-line paragraphs into React elements, and every other construct — images, code fences, tables, raw HTML, unsafe hrefs — stays literal text. It is the only markdown path in the app; its test fails if a job surface stops using it. `JobsPage.jsx` also owns student saved searches (`/api/student/saved-searches` list/create/apply/alert-toggle/delete), and `FilterBar.jsx` renders those controls (saved-searches popover on `usePopover`). `ApplyReviewModal` embeds the same `CoverLetterComposer`; generating disables modal submit/close, and errors render once in `Modal`'s in-body `role="alert"` banner (`submitError`), never as a duplicate toast. |
 | `frontend/src/test/setup.js` | Vitest setup: jest-dom, browser API stubs |
 | `frontend/vite.config.mjs`, `frontend/vendorChunks.mjs` | Dev server, API base resolution, env injection, and the vendor chunk split (the rules live in `vendorChunks.mjs` so they can be unit-tested) |
-| `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias. Vitest is pinned to 3.x while the app builds on Vite 5 (`^5.1.4`): Vitest 4 requires Vite ≥6 internally, which would install a second, nested Vite 8 beside the app's Vite 5. The full suite was verified green on both majors (470 tests, Dec 2026); 3.x is the coherent pairing until the app's Vite major moves, at which point Vitest 4 should be restored with it |
+| `frontend/vitest.config.mjs` | Test-only config: jsdom, globals, `@` alias. Vitest is pinned to 3.x while the app builds on Vite 5 (`^5.1.4`): Vitest 4 requires Vite ≥6 internally, which would install a second, nested Vite 8 beside the app's Vite 5. The full suite is green on Vitest 3.x (1167 tests across 123 files, Dec 2026); 3.x is the coherent pairing until the app's Vite major moves, at which point Vitest 4 should be restored with it |
 | `frontend/Dockerfile`, `frontend/nginx.conf` | Build-time API base, SPA fallback, CSP origin |
 
 Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboard`, `interview`,
@@ -168,7 +177,7 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     CODE_SNAPSHOT autosave, retries a failed
     save, keeps a localStorage draft with unload `pagehide` keepalive, offers explicit Pause/Resume
     controls, and blocks sends/edits/executions once the time-limit or phase wrap-up dialog opens.
-17. **Role-first lobby, dual mode** — `Lobby.jsx` leads with the role (a `?job=` deep link, the
+17. **Role-first lobby, three modes** — `Lobby.jsx` leads with the role (a `?job=` deep link, the
     resume's `target_role`, a catalog pick or free text), then the interview type, then the ranked
     recommendation and only then the setup form; changing either re-reads
     `GET /api/live-interview/problems` and re-ranks. `useLiveInterview` owns `mode`, `role`,
@@ -184,7 +193,18 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     textarea whose value rides the existing 20-second dirty `CODE_SNAPSHOT` with
     `language: "notes"`, with the language picker, Run drawer and Copilot tab absent.
     `Debrief`/`InterviewResultsPage` read `mode` and `role` from the poll payload, render the
-    mode's rubric keys and label the learning-path CTA with the interviewed role.
+    mode's rubric keys and label the learning-path CTA with the interviewed role. Behavioral
+    (STAR) sessions use story notes in the same scratchpad/notes surface, show the behavioral
+    rubric (`STAR Story Structure`, `Ownership & Impact`, `Reflection & Growth`,
+    `Communication`), and never expose a Reference tab; coding/discussion debriefs render
+    curated reference solutions in a `Tabs`-based Reference panel (language switch,
+    side-by-side compare, shared-clipboard copy, Markdown export), and `debriefExport`
+    suppresses reference content for behavioral builds even if a stale payload carries one.
+    The lobby disables Start until the `/active` resumable check settles and offers Retry if
+    that check fails, refreshes the banner instead of navigating when a server-reused
+    active/paused session comes back from join, and re-syncs `/active` on abandon 404/409;
+    `Evaluating` leaves 401 to the global redirect and stops polling on other terminal 4xx
+    statuses with an inline recovery view.
 18. **Voice** — `frontend/src/features/interview/hooks/useAudioRecorder.js` caps a recording at
     `MAX_RECORD_SECONDS = 55` (under the 60 s axios timeout) and posts the blob to
     `/api/interview/transcribe`; a browser without `SpeechRecognition` loses live captions only, and
@@ -205,9 +225,10 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     hook must render `<ToastContainer toasts={...} removeToast={...} />`. Toasts default to 3 s and
     dismiss on a timer or the close button; the timer pauses while focus is inside a toast. The stack
     is one `popover="manual"` element (top layer, no light dismiss) wrapped in an always-present live
-    region, with `ariaNotify()` used where the browser has it. The stack is not shown while a modal
-    `<dialog>` is open: queued toasts appear when the dialog closes, so a toast never stacks over a
-    dialog the user is reading. A component that owns its own queue *and* lives inside a dialog must
+    region, with `ariaNotify()` used where the browser has it. The stack is not shown while any modal
+    `<dialog>` is open: toasts raised during a dialog stay queued, and a toast already on screen
+    when a dialog opens is deferred/hidden and its timer paused; it appears/reappears once every
+    dialog closes, so a toast never stacks over a dialog the user is reading. A component that owns its own queue *and* lives inside a dialog must
     not report there — the container would be deferred by the open dialog and unmounted with it.
     `SkillGapModal` therefore renders the paid "Build learning pathway" success and failure inline in
     its dialog body (`role="status"` / `role="alert"`) instead of raising a toast.
@@ -221,8 +242,15 @@ Feature directories today: `admin`, `applications`, `auth`, `credits`, `dashboar
     application code. Scroll containment and the entry/exit transitions are CSS in `index.css`
     (`dialog:modal`, `::backdrop`, `@starting-style`, `transition-behavior: allow-discrete`).
     `closedby` provides light dismiss (`any`), no dismiss (`none`), or Esc-only (`closerequest`); `ConfirmDialog` maps `closeOnOverlayClick={false}` to `none` and `closeOnEscape` is the separate opt-in, and where the attribute is unsupported `useDialog`
-    reproduces it from pointer press/release. Non-modal surfaces (the notification panel) use the
-    Popover API instead of a dialog.
+    reproduces it from pointer press/release. Non-modal surfaces use `usePopover` (the notification bell and saved-searches filter popover):
+    native `popover="auto"` with a fallback, `role="region"`/`aria-expanded`/`aria-controls`,
+    and scoped Escape focus restoration. `Drawer` wraps the shared native-dialog drawer used by
+    `CreateLearningPathDrawer`; `RadioCardGroup` replaces custom radio roles with native radio
+    inputs; `Disclosure` wires disclosure triggers/panels and omits `aria-controls` while the
+    panel is unmounted; `Tooltip` portals collapsed-sidebar hints with hover/focus/Escape and
+    focus-while-disabled handling; `Heading` requires explicit levels and forbids
+    `variant="section"` below `h2`; `Modal` renders a persistent in-body `role="alert"` error
+    banner (scrolled into view with reduced-motion-aware behavior).
 21. **Resilience and support** - `ErrorBoundary` catches render failures with a role-aware
     recovery path, inline mode inside `DashboardLayout`, and a Report Bug clipboard action plus
     prefilled support email; `DashboardLayout` keys the boundary on `pathname + search` so query-only
@@ -392,7 +420,10 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   in `frontend/index.html`; `font-mono` maps to the system mono stack. `body` sets the base family.
 - **Primitives.** Buttons `app-btn-primary|secondary|sm`, inputs `app-input|app-input-sm|app-textarea`,
   surfaces `surface-card|surface-card-interactive`, layout `landing-shell|landing-section`,
-  `app-page-title|app-page-subtitle|app-section-title|app-label`.
+  `app-page-title|app-page-subtitle|app-section-title|app-label`. Headings use the shared
+  `Heading` component at an explicit level (no skipped levels; `variant="section"` is only
+  valid on `h2`). No hand-rolled `fixed inset-0` dialogs; overlays use `Modal`/`ConfirmDialog`
+  or the shared `Drawer`/`usePopover` primitives.
 - **Overlays.** Every blocking overlay is a native `<dialog>` through `Modal` (see item 20); nothing
   hand-rolls `fixed inset-0`, `role="dialog"`, a focus trap or a body scroll lock.
 
@@ -521,7 +552,7 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
 | Change auth/expiry gating | `frontend/src/shared/components/ProtectedRoute.jsx` |
 | Change sidebar navigation, wallet, or logout | `frontend/src/shared/components/DashboardLayout.jsx` |
 | Change a colour, radius or type token | `frontend/src/app/index.css` (`:root` / `.dark`) + `tailwind.config.js` |
-| Open a new modal or drawer | `frontend/src/shared/components/Modal.jsx` + `frontend/src/shared/hooks/useDialog.js` |
+| Open a new modal or drawer | `frontend/src/shared/components/Modal.jsx` + `frontend/src/shared/hooks/useDialog.js` (or `Drawer.jsx` / `usePopover.js` for non-blocking surfaces) |
 | Add a route title | `frontend/src/app/App.jsx` title map + `useDocumentTitle` |
 | Change the theme model (system/light/dark) | `frontend/src/shared/hooks/useTheme.js` + inline theme guard in `frontend/index.html` (and its SHA-256 hash in `frontend/nginx.conf`) |
 | Change base-URL resolution, auth headers, 401 behaviour | `frontend/src/shared/api/api.js` |

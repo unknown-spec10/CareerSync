@@ -32,7 +32,7 @@
 | `backend/scripts/expand_unrecognized_skills.py` | Offline job that reads the queue and enriches the taxonomy (`--apply`, `--limit`) |
 | `backend/app/embedding_tasks.py` | `parse_resume_task()` — the real worker: persist, review entry, embed, recommend |
 | `backend/app/tasks/dispatch.py` | Schedules the parse as an in-process `BackgroundTasks` task; raises when the caller supplied none |
-| `backend/app/resume/pdf_generator.py` | Server-rendered ATS PDF builder (ReportLab templates, bounded section overrides) |
+| `backend/app/resume/pdf_generator.py` | Server-rendered ATS PDF builder (ReportLab templates sharing one `_TEMPLATE_CONFIGS` style table, bounded section overrides) |
 | `backend/app/resume/linkedin_import.py` | Offline LinkedIn "Save to PDF" parser used by the import route |
 | `backend/app/routers/resume.py` | `POST /upload`, `POST /api/upload/resume`, `POST /parse/{applicant_id}`, ATS generation and LinkedIn import |
 | `backend/app/routers/profile.py` | `GET /api/student/resume/scorecard`, `GET /api/student/resume/preview` |
@@ -80,7 +80,10 @@ An explicit re-parse of a stored `.txt` that predates the character cap answers 
 
 ### Resume builder and LinkedIn import
 
-`POST /api/student/resumes/generate` renders an ATS PDF from the parsed profile with `reportlab` (`backend/app/resume/pdf_generator.py`) and stores it in the resume library (subject to the 10-resume cap); optional per-version overrides are schema-bounded (item caps, 2,000-character text cap, nesting depth) and never mutate the master profile. `POST /api/student/resumes/import-linkedin` parses a LinkedIn exported PDF through `backend/app/resume/linkedin_import.py` offline, fills missing personal fields and merges new education/experience/skills entries into `LLMParsedRecord.normalized` without overwriting existing curated values, resets `needs_review`, and can generate and store an ATS PDF (`generate_pdf=true`) in the same request. Both routes are student-only, rate-limited, and run PDF generation/storage work in a worker thread.
+`POST /api/student/resumes/generate` renders an ATS PDF from the parsed profile with `reportlab` (`backend/app/resume/pdf_generator.py`) and stores it in the resume library (subject to the 10-resume cap); optional per-version overrides are schema-bounded (item caps, 2,000-character text cap, nesting depth) and never mutate the master profile. `POST /api/student/resumes/import-linkedin` parses a LinkedIn exported PDF through `backend/app/resume/linkedin_import.py` offline, fills missing personal fields and merges new education/experience/skills entries into `LLMParsedRecord.normalized` without overwriting existing curated values, resets `needs_review`, and can generate and store an ATS PDF (`generate_pdf=true`) in the same request. The three ATS templates (`classic`, `technical`, `clean_modern`) share one frozen
+`_TemplateStyleConfig` table feeding `_template_styles()` instead of hand-written duplicate
+style blocks per template, and an unknown template name is rejected. Both routes are
+student-only, rate-limited, and run PDF generation/storage work in a worker thread.
 
 ### File-type routing
 
