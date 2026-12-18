@@ -16,6 +16,7 @@ import {
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import {
   buildLearningPathItems,
@@ -266,11 +267,11 @@ const LearningPathPage = () => {
         <section className="mb-8">
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={() => navigate('/dashboard/learning-paths')}
             className="mb-4 inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted transition-colors hover:text-ink"
           >
             <ArrowLeft size={16} aria-hidden="true" />
-            Go Back
+            Back to Learning Paths
           </button>
           <p className="eyebrow mb-1.5">Learning</p>
 
@@ -466,7 +467,8 @@ const LearningPathPage = () => {
                         )}
                       </div>
 
-                      <h4
+                      <Heading
+                        level={3}
                         className={`text-title transition-colors ${
                           isCompleted
                             ? 'text-ink-muted line-through decoration-hairline-strong'
@@ -474,7 +476,7 @@ const LearningPathPage = () => {
                         }`}
                       >
                         {item.title}
-                      </h4>
+                      </Heading>
 
                       {item.description && (
                         <p className="mt-1 text-caption leading-relaxed text-ink-muted">
@@ -599,10 +601,10 @@ const LearningPathPage = () => {
 
         {/* Progress Tips */}
         <div className="rounded-panel border border-success/20 bg-success/10 p-6 md:p-8">
-          <h3 className="mb-4 flex items-center gap-2 text-title text-ink">
+          <Heading level={2} className="mb-4 flex items-center gap-2 text-title text-ink">
             <BookOpen size={20} className="text-success-ink" aria-hidden="true" />
             Learning Tips
-          </h3>
+          </Heading>
           <ul className="space-y-3 text-body text-ink-muted">
             <li className="flex items-start">
               <ArrowRight size={16} className="mr-3 mt-1 shrink-0 text-success-ink" aria-hidden="true" />
@@ -630,10 +632,10 @@ const LearningPathPage = () => {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => navigate('/dashboard')}
+              onClick={() => navigate('/dashboard/learning-paths')}
               className="app-btn-primary"
             >
-              Back to Dashboard
+              Back to Learning Paths
             </button>
             {learningPath?.status !== 'completed' && (
               <button

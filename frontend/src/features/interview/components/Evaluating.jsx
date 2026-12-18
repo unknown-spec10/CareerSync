@@ -11,6 +11,38 @@ import { LIVE_BASE } from '../utils/interviewConfig'
 // grading poll mid-flight. 130s covers one grading attempt comfortably.
 const DEBRIEF_POLL_TIMEOUT_MS = 130_000
 const MAX_POLL_DURATION_MS = 180_000
+// Transient 4xx responses still deserve a retry; other 4xx responses are
+// terminal. A 401 is owned by the shared API interceptor (hard redirect to
+// /login), so it is handled separately instead of rendering a duplicate screen.
+const RETRYABLE_HTTP_STATUSES = new Set([408, 409, 425, 429])
+
+function isTerminalHttpStatus(status) {
+  return (
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500 &&
+    !RETRYABLE_HTTP_STATUSES.has(status)
+  )
+}
+
+function unavailableCopy(status, detail) {
+  if (status === 404) {
+    return {
+      title: 'Interview session not found',
+      body: 'This interview link does not match an existing session. It may have been removed or the URL may be incomplete.',
+    }
+  }
+  if (status === 403) {
+    return {
+      title: 'You don’t have access to this debrief',
+      body: 'This interview session belongs to another account, so its results can’t be viewed here.',
+    }
+  }
+  return {
+    title: 'Unable to load this debrief',
+    body: detail || 'This interview link is invalid and cannot be loaded.',
+  }
+}
 
 function SafeLink({ to, className, children }) {
   const inRouter = useInRouterContext()
@@ -47,6 +79,7 @@ function BackToLobbyLink({ variant = 'secondary' }) {
 export default function Evaluating({ sid, onReady }) {
   const [phase, setPhase] = useState('pending')
   const [sessionStatus, setSessionStatus] = useState(null)
+  const [terminalStatus, setTerminalStatus] = useState(null)
   const [message, setMessage] = useState('')
   const [pollError, setPollError] = useState('')
   const [retrying, setRetrying] = useState(false)
@@ -56,6 +89,7 @@ export default function Evaluating({ sid, onReady }) {
   useEffect(() => {
     setPhase('pending')
     setSessionStatus(null)
+    setTerminalStatus(null)
     setMessage('')
     setPollError('')
   }, [sid])
@@ -113,12 +147,25 @@ export default function Evaluating({ sid, onReady }) {
         }
         scheduleNext(1500)
       } catch (err) {
-        if (alive) {
-          setPollError(
-            getApiError(err, 'Connection problem while checking the evaluation. Retrying...')
-          )
-          scheduleNext(2500)
+        if (!alive) return
+        const status = err?.response?.status ?? err?.status ?? null
+        if (status === 401) {
+          // The global API interceptor clears the session and redirects to
+          // /login; stop polling and let that teardown own the navigation.
+          setPollError('Your session has expired. Redirecting to sign in...')
+          return
         }
+        if (isTerminalHttpStatus(status)) {
+          setPollError('')
+          setTerminalStatus(status)
+          setMessage(getApiError(err, ''))
+          setPhase('unavailable')
+          return
+        }
+        setPollError(
+          getApiError(err, 'Connection problem while checking the evaluation. Retrying...')
+        )
+        scheduleNext(2500)
       }
     }
     void poll()
@@ -182,6 +229,20 @@ export default function Evaluating({ sid, onReady }) {
           <p className="font-body text-body text-ink-muted text-pretty">
             This session was abandoned before evaluation, so no debrief was generated.
           </p>
+          <BackToLobbyLink variant="primary" />
+        </div>
+      </main>
+    )
+  }
+
+  if (phase === 'unavailable') {
+    const copy = unavailableCopy(terminalStatus, message)
+    return (
+      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
+        <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
+          <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
+          <p className="font-display text-title text-ink">{copy.title}</p>
+          <p className="font-body text-body text-ink-muted text-pretty">{copy.body}</p>
           <BackToLobbyLink variant="primary" />
         </div>
       </main>

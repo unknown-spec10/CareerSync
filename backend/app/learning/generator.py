@@ -429,13 +429,6 @@ def _existing_path_for_job(db, applicant_id: int, job_id: int) -> LearningPath |
     ).first()
 
 
-def _skill_matches(candidate_skills: list[str], required_skill: str) -> bool:
-    """Case-insensitive skill matcher mirroring frontend ``checkSkillMatch``."""
-    from ..recommendation.presentation import skill_matches
-
-    return skill_matches(candidate_skills, required_skill)
-
-
 def _compute_missing_job_skills(job: Job, applicant: Applicant) -> list[str]:
     """Compute up to 5 missing required skills for ``job`` against ``applicant``'s profile."""
     from ..recommendation.presentation import compute_missing_job_skills

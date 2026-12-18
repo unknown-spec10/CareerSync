@@ -298,4 +298,58 @@ describe('ApplyReviewModal', () => {
     expect(onResumeGenerated).toHaveBeenCalledWith(createdResume)
     expect(await within(dialog).findByText('Software_Engineer_Intern_Resume.pdf')).toBeInTheDocument()
   })
+
+  it('drafts an AI cover letter inline and submits the application with the generated text', async () => {
+    api.post.mockResolvedValueOnce({
+      data: {
+        cover_letter: 'Dear Acme Cloud Systems Team,\n\nExcited to contribute with Python and React.',
+        tone: 'concise',
+        length: 'short',
+        credits_charged: 2,
+        credits_remaining: 58,
+      },
+    })
+    const onSubmit = vi.fn()
+
+    renderModal({ initialProfile: sampleProfile, onSubmit })
+
+    const dialog = await screen.findByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Concise' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Short' }))
+    await userEvent.click(within(dialog).getByRole('button', { name: /draft with ai/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/cover-letter/generate',
+        expect.objectContaining({
+          job_id: sampleJob.id,
+          tone: 'concise',
+          length: 'short',
+          idempotency_key: expect.any(String),
+        })
+      )
+    })
+
+    const textarea = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    expect(textarea).toHaveValue(
+      'Dear Acme Cloud Systems Team,\n\nExcited to contribute with Python and React.'
+    )
+
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+    expect(onSubmit).toHaveBeenCalledWith(
+      'Dear Acme Cloud Systems Team,\n\nExcited to contribute with Python and React.'
+    )
+
+  })
+
+  it('renders submitError inside the modal alert banner', async () => {
+    renderModal({
+      initialProfile: sampleProfile,
+      submitError: 'Application service is temporarily unavailable.',
+    })
+
+    const dialog = await screen.findByRole('dialog')
+    const alert = within(dialog).getByRole('alert')
+    expect(alert).toHaveTextContent('Application service is temporarily unavailable.')
+  })
 })

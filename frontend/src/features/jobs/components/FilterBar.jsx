@@ -12,6 +12,8 @@ import {
   ChevronUp,
 } from 'lucide-react'
 import FormField from '../../../shared/components/FormField'
+import Tabs, { Tab, TabList } from '../../../shared/components/Tabs'
+import { usePopover } from '../../../shared/hooks/usePopover'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
 function formatSearchCriteria(search) {
@@ -46,6 +48,8 @@ export default function FilterBar({
   onApplySavedSearch = null,
   onToggleSavedSearchAlerts = null,
   onDeleteSavedSearch = null,
+  tabIdPrefix = 'jobs-recommendations',
+  resultsPanelId = 'jobs-results-panel',
 }) {
   const [eligibilityExpanded, setEligibilityExpanded] = useState(true)
   const maxExperience = filters.max_experience ?? ''
@@ -59,30 +63,50 @@ export default function FilterBar({
   const showRelevanceSort = showApplicantFeatures && viewMode === 'recommended'
   const showSavedTabs = showApplicantFeatures && viewMode === 'recommended'
   const toolbarRef = useRef(null)
-  const savedMenuRef = useRef(null)
-  const [savedMenuOpen, setSavedMenuOpen] = useState(false)
+  const [popoverStyle, setPopoverStyle] = useState(undefined)
+  const {
+    isOpen: savedMenuOpen,
+    close: closeSavedMenu,
+    supportsPopover,
+    triggerRef: savedTriggerRef,
+    triggerProps: savedTriggerProps,
+    panelProps: savedPanelProps,
+  } = usePopover({ label: 'Saved searches' })
 
   useStickyScrollPadding(toolbarRef, { edge: 'top' })
 
+  // In native `popover="auto"` mode the panel lives in the top layer, where
+  // `position: absolute` resolves against the viewport rather than `.relative`.
+  // Anchor it under the trigger using fixed coordinates while keeping CSS
+  // relative positioning for `!supportsPopover` fallback browsers.
   useEffect(() => {
-    if (!savedMenuOpen) return undefined
-    const handlePointerDown = (event) => {
-      if (savedMenuRef.current && !savedMenuRef.current.contains(event.target)) {
-        setSavedMenuOpen(false)
-      }
+    if (!supportsPopover || !savedMenuOpen) {
+      setPopoverStyle(undefined)
+      return undefined
     }
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setSavedMenuOpen(false)
-      }
+
+    const updatePosition = () => {
+      const trigger = savedTriggerRef.current
+      if (!trigger) return
+      const rect = trigger.getBoundingClientRect()
+      setPopoverStyle({
+        position: 'fixed',
+        top: `${Math.round(rect.bottom + 8)}px`,
+        right: `${Math.max(16, Math.round(window.innerWidth - rect.right))}px`,
+        left: 'auto',
+        bottom: 'auto',
+        margin: 0,
+      })
     }
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
+
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [savedMenuOpen])
+  }, [supportsPopover, savedMenuOpen, savedTriggerRef])
 
   const showSavedSearchControls = Boolean(isStudent && onOpenSaveSearch)
   const atSavedSearchLimit = savedSearches.length >= savedSearchesLimit
@@ -116,38 +140,39 @@ export default function FilterBar({
           }`}
         >
           {showSavedTabs && (
-            <div
-              role="tablist"
-              aria-label="Filter saved recommendations"
-              className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
+            <Tabs
+              value={isSavedTab ? 'saved' : 'all'}
+              onChange={(nextTab) => updateFilter('saved_only', nextTab === 'saved')}
+              idPrefix={tabIdPrefix}
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isSavedTab}
-                onClick={() => updateFilter('saved_only', false)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                  !isSavedTab
-                    ? 'bg-primary-600 text-white shadow-soft-xs'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
+              <TabList
+                aria-label="Filter saved recommendations"
+                className="col-span-2 inline-flex items-center p-1 rounded-card bg-surface-sunken border border-hairline shrink-0 lg:col-span-1 justify-self-start"
               >
-                All Matches
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isSavedTab}
-                onClick={() => updateFilter('saved_only', true)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                  isSavedTab
-                    ? 'bg-primary-600 text-white shadow-soft-xs'
-                    : 'text-ink-muted hover:text-ink'
-                }`}
-              >
-                Saved ({savedCount})
-              </button>
-            </div>
+                <Tab
+                  value="all"
+                  controls={resultsPanelId}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    !isSavedTab
+                      ? 'bg-primary-600 text-white shadow-soft-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  All Matches
+                </Tab>
+                <Tab
+                  value="saved"
+                  controls={resultsPanelId}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    isSavedTab
+                      ? 'bg-primary-600 text-white shadow-soft-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Saved ({savedCount})
+                </Tab>
+              </TabList>
+            </Tabs>
           )}
 
           {/* Keyword search: covers titles, companies, descriptions AND skills
@@ -216,12 +241,10 @@ export default function FilterBar({
           <div className="col-span-1 flex items-center justify-end gap-1.5 self-end">
             {showSavedSearchControls && (
               <>
-                <div ref={savedMenuRef} className="relative">
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => setSavedMenuOpen((open) => !open)}
-                    aria-haspopup="menu"
-                    aria-expanded={savedMenuOpen}
+                    {...savedTriggerProps}
                     aria-label="Saved searches"
                     title="Saved searches"
                     className="inline-flex h-9 items-center gap-1.5 rounded-card border border-hairline bg-surface-raised px-2.5 text-xs font-semibold text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors whitespace-nowrap"
@@ -239,87 +262,87 @@ export default function FilterBar({
                     <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   </button>
 
-                  {savedMenuOpen && (
-                    <div
-                      role="region"
-                      aria-label="Saved searches menu"
-                      data-testid="saved-searches-menu"
-                      className="absolute right-0 top-full mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm z-40"
-                    >
-                      <div className="px-sm py-xs border-b border-hairline mb-xs flex items-center justify-between">
-                        <span className="font-body text-caption font-semibold text-ink">
-                          Saved Searches ({savedSearches.length}/{savedSearchesLimit})
-                        </span>
-                      </div>
-
-                      {savedSearches.length === 0 ? (
-                        <div className="p-3 text-center text-caption text-ink-muted">
-                          No saved searches yet. Save your current filters to reapply them or get alerts.
-                        </div>
-                      ) : (
-                        <div className="space-y-1 max-h-72 overflow-y-auto">
-                          {savedSearches.map((item) => {
-                            const isBusy = Boolean(busySavedSearchIds?.has(item.id))
-                            return (
-                              <div
-                                key={item.id}
-                                className="flex items-center gap-1 rounded-card p-1.5 hov-surface transition-colors"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onApplySavedSearch?.(item)
-                                    setSavedMenuOpen(false)
-                                  }}
-                                  className="flex-1 min-w-0 text-left px-1 py-0.5 rounded-md focus:outline-none"
-                                >
-                                  <span className="block text-caption font-semibold text-ink truncate">
-                                    {item.name}
-                                  </span>
-                                  <span className="block text-[11px] text-ink-muted truncate">
-                                    {formatSearchCriteria(item)}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  aria-pressed={Boolean(item.alerts_enabled)}
-                                  aria-label={
-                                    item.alerts_enabled
-                                      ? `Disable alerts for ${item.name}`
-                                      : `Enable alerts for ${item.name}`
-                                  }
-                                  title={item.alerts_enabled ? 'Alerts on (click to pause)' : 'Alerts paused (click to enable)'}
-                                  onClick={() => onToggleSavedSearchAlerts?.(item)}
-                                  className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline transition-colors disabled:opacity-50 ${
-                                    item.alerts_enabled
-                                      ? 'bg-primary-600/10 text-primary-700 dark:text-primary-300'
-                                      : 'bg-surface-raised text-ink-subtle hover:text-ink'
-                                  }`}
-                                >
-                                  {item.alerts_enabled ? (
-                                    <Bell className="w-3.5 h-3.5" aria-hidden="true" />
-                                  ) : (
-                                    <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  aria-label={`Delete saved search ${item.name}`}
-                                  title="Delete saved search"
-                                  onClick={() => onDeleteSavedSearch?.(item)}
-                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-error-ink hover:bg-error/10 transition-colors disabled:opacity-50"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                </button>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
+                  <div
+                    {...savedPanelProps}
+                    data-testid="saved-searches-menu"
+                    style={popoverStyle}
+                    className={`${
+                      supportsPopover ? '' : 'absolute right-0 top-full mt-2 z-40 '
+                    }w-80 max-w-[calc(100vw-2rem)] rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm`}
+                  >
+                    <div className="px-sm py-xs border-b border-hairline mb-xs flex items-center justify-between">
+                      <span className="font-body text-caption font-semibold text-ink">
+                        Saved Searches ({savedSearches.length}/{savedSearchesLimit})
+                      </span>
                     </div>
-                  )}
+
+                    {savedSearches.length === 0 ? (
+                      <div className="p-3 text-center text-caption text-ink-muted">
+                        No saved searches yet. Save your current filters to reapply them or get alerts.
+                      </div>
+                    ) : (
+                      <div className="space-y-1 max-h-72 overflow-y-auto">
+                        {savedSearches.map((item) => {
+                          const isBusy = Boolean(busySavedSearchIds?.has(item.id))
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex items-center gap-1 rounded-card p-1.5 hov-surface transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onApplySavedSearch?.(item)
+                                  closeSavedMenu({ restoreFocus: true })
+                                }}
+                                className="flex-1 min-w-0 text-left px-1 py-0.5 rounded-md focus:outline-none"
+                              >
+                                <span className="block text-caption font-semibold text-ink truncate">
+                                  {item.name}
+                                </span>
+                                <span className="block text-[11px] text-ink-muted truncate">
+                                  {formatSearchCriteria(item)}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-pressed={Boolean(item.alerts_enabled)}
+                                aria-label={
+                                  item.alerts_enabled
+                                    ? `Disable alerts for ${item.name}`
+                                    : `Enable alerts for ${item.name}`
+                                }
+                                title={item.alerts_enabled ? 'Alerts on (click to pause)' : 'Alerts paused (click to enable)'}
+                                onClick={() => onToggleSavedSearchAlerts?.(item)}
+                                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline transition-colors disabled:opacity-50 ${
+                                  item.alerts_enabled
+                                    ? 'bg-primary-600/10 text-primary-700 dark:text-primary-300'
+                                    : 'bg-surface-raised text-ink-subtle hover:text-ink'
+                                }`}
+                              >
+                                {item.alerts_enabled ? (
+                                  <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                                ) : (
+                                  <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-label={`Delete saved search ${item.name}`}
+                                title="Delete saved search"
+                                onClick={() => onDeleteSavedSearch?.(item)}
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-raised text-ink-muted hover:text-error-ink hover:bg-error/10 transition-colors disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <button

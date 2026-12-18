@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import ResultsPage from './ResultsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn() },
@@ -217,5 +218,20 @@ describe('ResultsPage — resume analysis surface', () => {
     expect(await screen.findByText('Resume Parse Notices')).toBeInTheDocument()
     const fixLink = screen.getByRole('link', { name: /fix issues in profile/i })
     expect(fixLink).toHaveAttribute('href', '/student/profile?edit=true')
+  })
+
+  it('maintains sequential heading levels when Resume Parse Notices and result sections render', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...parsedPayload,
+        flags: ['Low confidence in education dates'],
+        needs_review: true,
+      },
+    })
+
+    const { container } = renderResults()
+    await screen.findByRole('heading', { level: 2, name: 'Resume Parse Notices' })
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Personal Information')).toBe(true)
   })
 })

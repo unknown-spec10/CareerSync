@@ -77,8 +77,8 @@ def test_allows_pinned_sha_and_local_reusable_workflows(tmp_path: Path) -> None:
     assert checker.check([wf], repo_root=tmp_path) == []
 
 
-def test_exception_is_scoped_only_to_release_login_action(tmp_path: Path) -> None:
-    """Any other unpinned action in release-cloudrun.yml must still fail."""
+def test_release_login_action_must_be_pinned_like_any_other_action(tmp_path: Path) -> None:
+    """release-cloudrun.yml gets no unpinned-action exception."""
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
     wf = workflows / "release-cloudrun.yml"
@@ -86,12 +86,13 @@ def test_exception_is_scoped_only_to_release_login_action(tmp_path: Path) -> Non
         "jobs:\n"
         "  build:\n"
         "    steps:\n"
-        "      - uses: docker/login-action@v3\n"
-        "      - uses: actions/checkout@v4\n",
+        "      - uses: docker/login-action@v4\n"
+        "      - uses: actions/checkout@4.2.2\n",
         encoding="utf-8",
     )
 
     violations = checker.check([wf], repo_root=tmp_path)
-    assert len(violations) == 1
-    assert violations[0].line == 5
-    assert violations[0].uses == "actions/checkout@v4"
+    assert len(violations) == 2
+    assert violations[0].line == 4
+    assert violations[0].uses == "docker/login-action@v4"
+    assert violations[1].uses == "actions/checkout@4.2.2"

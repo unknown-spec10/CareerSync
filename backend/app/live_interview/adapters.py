@@ -26,6 +26,10 @@ RUBRIC_LABELS = {
     "problem_framing": "Problem Framing",
     "architecture_depth": "Architecture & Domain Depth",
     "tradeoffs_edge_cases": "Trade-offs & Edge Cases",
+    # Behavioral (STAR) rubric - labels match frontend debrief/export.
+    "story_structure_star": "STAR Story Structure",
+    "ownership_impact": "Ownership & Impact",
+    "reflection_growth": "Reflection & Growth",
 }
 
 # Fraction of max below which a rubric category counts as a weak area.

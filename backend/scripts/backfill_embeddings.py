@@ -9,6 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import select  # noqa: E402
+
 from app.db import Applicant, Job, LLMParsedRecord, SessionLocal  # noqa: E402
 from app.embedding_tasks import (  # noqa: E402
     generate_job_embedding_task,
@@ -19,14 +21,13 @@ from app.embedding_tasks import (  # noqa: E402
 def queue_jobs(limit: int, offset: int) -> int:
     db = SessionLocal()
     try:
-        jobs = (
-            db.query(Job)
-            .filter(Job.status == "approved")
+        jobs = db.scalars(
+            select(Job)
+            .where(Job.status == "approved")
             .order_by(Job.id.asc())
             .offset(offset)
             .limit(limit)
-            .all()
-        )
+        ).all()
         for job in jobs:
             generate_job_embedding_task(job.id)
         return len(jobs)
@@ -37,14 +38,13 @@ def queue_jobs(limit: int, offset: int) -> int:
 def queue_applicants(limit: int, offset: int) -> int:
     db = SessionLocal()
     try:
-        applicants = (
-            db.query(Applicant)
+        applicants = db.scalars(
+            select(Applicant)
             .join(LLMParsedRecord, Applicant.id == LLMParsedRecord.applicant_id)
             .order_by(Applicant.id.asc())
             .offset(offset)
             .limit(limit)
-            .all()
-        )
+        ).all()
         for applicant in applicants:
             generate_resume_embedding_task(applicant.id)
         return len(applicants)

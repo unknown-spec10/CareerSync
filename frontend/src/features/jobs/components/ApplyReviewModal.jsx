@@ -10,11 +10,11 @@ import {
   Upload,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 
-const MAX_COVER_LETTER_LENGTH = 5000
 const MAX_DISPLAY_SKILLS = 6
 
 function extractSkillNames(skills) {
@@ -53,10 +53,10 @@ export default function ApplyReviewModal({
   onUploadIdChange,
   onResumeGenerated,
   isSubmitting = false,
+  submitError = '',
   onClose,
   onSubmit,
 }) {
-  const coverLetterId = useId()
   const profileSkillsHeadingId = useId()
   const [coverLetter, setCoverLetter] = useState('')
   const [profile, setProfile] = useState(initialProfile)
@@ -66,6 +66,7 @@ export default function ApplyReviewModal({
   const [generatingPdf, setGeneratingPdf] = useState(false)
   const [generateError, setGenerateError] = useState('')
   const [generatedResume, setGeneratedResume] = useState(null)
+  const [generatingCover, setGeneratingCover] = useState(false)
 
   const jobId = job?.id ?? null
 
@@ -190,7 +191,7 @@ export default function ApplyReviewModal({
   }
 
   const handleSubmit = () => {
-    if (isSubmitting || !profileReady) return
+    if (isSubmitting || generatingCover || !profileReady) return
     const trimmed = coverLetter.trim()
     onSubmit(trimmed || null)
   }
@@ -199,20 +200,21 @@ export default function ApplyReviewModal({
     <Modal
       isOpen={isOpen}
       onClose={() => {
-        if (!isSubmitting) onClose()
+        if (!isSubmitting && !generatingCover) onClose()
       }}
       title="Review your application"
+      error={submitError}
       size="md"
-      className="!max-w-[580px]"
-      showCloseButton={!isSubmitting}
-      closeOnOverlayClick={!isSubmitting}
-      closeOnEscape={!isSubmitting}
+      className="!max-w-[660px]"
+      showCloseButton={!isSubmitting && !generatingCover}
+      closeOnOverlayClick={!isSubmitting && !generatingCover}
+      closeOnEscape={!isSubmitting && !generatingCover}
       footer={
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isSubmitting || generatingCover}
             className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
@@ -220,7 +222,7 @@ export default function ApplyReviewModal({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || !profileReady}
+            disabled={isSubmitting || generatingCover || !profileReady}
             aria-busy={isSubmitting}
             className="app-btn-primary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -436,29 +438,21 @@ export default function ApplyReviewModal({
         )}
 
         {/* Cover Letter Section */}
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <label htmlFor={coverLetterId} className="text-sm font-medium text-ink">
-              Cover Letter (Optional)
-            </label>
-            <span className="text-xs font-medium tabular-nums text-ink-muted">
-              {coverLetter.length.toLocaleString()} / {MAX_COVER_LETTER_LENGTH.toLocaleString()}
-            </span>
-          </div>
-          <textarea
-            id={coverLetterId}
-            rows={4}
-            maxLength={MAX_COVER_LETTER_LENGTH}
-            value={coverLetter}
-            onChange={(e) => setCoverLetter(e.target.value)}
-            disabled={isSubmitting}
-            placeholder="Share a brief note about why you're excited for this role and how your background fits..."
-            className="app-textarea w-full resize-none"
-          />
-          <p className="mt-2 text-caption text-ink-muted">
-            You can withdraw this application later in My Applications and re-apply while the role is open.
-          </p>
-        </div>
+        <CoverLetterComposer
+          jobId={job.id}
+          value={coverLetter}
+          onChange={setCoverLetter}
+          disabled={isSubmitting || generatingCover}
+          onGeneratingChange={setGeneratingCover}
+          canGenerate={profileReady}
+          generateDisabledReason={
+            missingApplicantProfile
+              ? 'Upload your resume in your profile first to draft a cover letter with AI.'
+              : ''
+          }
+          rows={6}
+          helperText="You can withdraw this application later in My Applications and re-apply while the role is open."
+        />
       </div>
     </Modal>
   )

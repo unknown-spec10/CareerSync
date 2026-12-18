@@ -36,7 +36,7 @@ function useDocumentDarkMode() {
   return isDark
 }
 
-export default function DebriefWhiteboardViewer({ sceneJson = '' }) {
+export default function DebriefWhiteboardViewer({ sceneJson = '', describedById }) {
   const isDark = useDocumentDarkMode()
 
   const initialData = useMemo(() => {
@@ -53,7 +53,9 @@ export default function DebriefWhiteboardViewer({ sceneJson = '' }) {
   return (
     <div
       className="relative h-[440px] w-full overflow-hidden rounded-card border border-hairline bg-canvas"
+      role="region"
       aria-label="Saved architecture diagram"
+      aria-describedby={describedById || undefined}
     >
       <Excalidraw
         initialData={initialData}

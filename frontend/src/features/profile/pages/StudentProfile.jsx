@@ -9,6 +9,7 @@ import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPad
 import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
+import Heading from '../../../shared/components/Heading'
 import {
   extractEducationCgpa,
   getProfileCompletionBreakdown,
@@ -83,6 +84,8 @@ export default function StudentProfile() {
     profile,
     accountActive,
     userEmail,
+    pendingEmail,
+    isVerified,
     hasPassword,
     resumeData,
     recommendations,
@@ -605,10 +608,10 @@ export default function StudentProfile() {
               >
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div>
-                    <h3 className="text-body font-semibold text-ink flex items-center gap-2">
+                    <Heading level={2} className="text-body font-semibold text-ink flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                       Quick-Start Profile Setup
-                    </h3>
+                    </Heading>
                     <p className="text-caption text-ink-muted mt-0.5">
                       Load a starter role template or import your LinkedIn PDF export to fill sections automatically.
                     </p>
@@ -716,7 +719,10 @@ export default function StudentProfile() {
             <SecuritySection
               accountActive={accountActive}
               userEmail={userEmail || profile.email}
+              pendingEmail={pendingEmail}
+              isVerified={isVerified}
               hasPassword={hasPassword}
+              onRefreshProfile={overview.refreshProfile}
               toast={toast}
             />
           </div>

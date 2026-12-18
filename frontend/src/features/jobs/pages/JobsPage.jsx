@@ -72,6 +72,7 @@ export default function JobsPage() {
   const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [applyReviewJob, setApplyReviewJob] = useState(null)
+  const [applyError, setApplyError] = useState('')
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -157,8 +158,6 @@ export default function JobsPage() {
     canLoadMoreMatches,
     moreLoading,
     loadMoreMatches,
-    total: recsTotal,
-    hasMore: recsHasMore,
     loading: recsLoading,
     fetchError: recsError,
     needsResume,
@@ -311,11 +310,12 @@ export default function JobsPage() {
     return handleRecomputeRecommendations(bypass)
   }
 
+  const recsTotal = rawRecommendations.length + moreMatches.length
   const loading = isRecommendedMode ? recsLoading : jobsLoading
   // One banner for the whole screen: the active list read and the
   // applied-status read share one surface instead of stacking notices.
   const fetchError = (isRecommendedMode ? recsError : jobsError) || appliedStatusError
-  const hasMore = isRecommendedMode ? recsHasMore : jobsHasMore
+  const hasMore = isRecommendedMode ? false : jobsHasMore
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
@@ -514,6 +514,7 @@ export default function JobsPage() {
       return
     }
     setSelectedJobDetails(null)
+    setApplyError('')
     setApplyReviewJob(jobObj)
   }, [navigate, toastError, needsResume, openUploadModal])
 
@@ -530,6 +531,7 @@ export default function JobsPage() {
     if (needsResume) {
       setSelectedJobDetails(null)
       setApplyReviewJob(null)
+      setApplyError('')
       openUploadModal()
       return
     }
@@ -541,6 +543,7 @@ export default function JobsPage() {
 
     applyingIdsRef.current.add(jobId)
     setApplyingIds(prev => new Set(prev).add(jobId))
+    setApplyError('')
 
     // Set the synchronous guard and the rendered state together: between the
     // POST settling and the next render, a rapid second click must find the
@@ -563,16 +566,21 @@ export default function JobsPage() {
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
       setApplyReviewJob(null)
+      setApplyError('')
     } catch (error) {
       const status = error?.response?.status ?? null
-      toastError(getApiError(error, 'Failed to apply'))
+      const message = getApiError(error, 'Failed to apply')
       if (status === 409) {
         // The server already holds this application (another tab, or a request
         // that raced this one). Flip the badge now so a second click cannot
         // send another POST that can only answer 409; the re-read below
         // replaces the optimistic id with the server's list when it succeeds.
+        toastError(message)
         markApplied()
         setApplyReviewJob(null)
+        setApplyError('')
+      } else {
+        setApplyError(message)
       }
     } finally {
       applyingIdsRef.current.delete(jobId)
@@ -980,7 +988,7 @@ export default function JobsPage() {
           </div>
 
           {isStudent && (
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <Link
                 to="/dashboard/learning-paths"
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-2"
@@ -1036,6 +1044,8 @@ export default function JobsPage() {
           onApplySavedSearch={handleApplySavedSearch}
           onToggleSavedSearchAlerts={handleToggleSavedSearchAlerts}
           onDeleteSavedSearch={handleDeleteSavedSearch}
+          tabIdPrefix="jobs-recommendations"
+          resultsPanelId="jobs-results-panel"
         />
 
         <LiveRegion message={jobsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
@@ -1067,6 +1077,17 @@ export default function JobsPage() {
           <ErrorNotice className="mb-4" message={fetchError} onRetry={retryFetch} />
         )}
 
+        <div
+          id="jobs-results-panel"
+          role={isRecommendedMode ? 'tabpanel' : undefined}
+          aria-labelledby={
+            isRecommendedMode
+              ? filters.saved_only
+                ? 'jobs-recommendations-saved-tab'
+                : 'jobs-recommendations-all-tab'
+              : undefined
+          }
+        >
         {/* scroll-mt keeps anchored/programmatic scrolls clear of the
             sticky header + FilterBar so the first row never clips underneath. */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scroll-mt-24 pt-1">
@@ -1136,7 +1157,7 @@ export default function JobsPage() {
                   ? 'Try adjusting your filters or clearing them to broaden results.'
                   : 'Check back soon for new openings.'
             }
-            titleAs="h3"
+            titleAs="h2"
             className="surface-card mt-10 p-10 text-center"
             iconClassName="w-12 h-12 text-ink-subtle mx-auto mb-3"
             titleClassName="app-section-title"
@@ -1153,6 +1174,7 @@ export default function JobsPage() {
             ) : null}
           />
         )}
+        </div>
       </div>
 
       {selectedJob && (
@@ -1286,6 +1308,7 @@ export default function JobsPage() {
                           <p className="app-label text-primary-600 dark:text-primary-400">
                             Recommendation Insights
                           </p>
+                          {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                           <h3 className="app-section-title mt-1">Why this job is recommended</h3>
                         </div>
 
@@ -1293,7 +1316,7 @@ export default function JobsPage() {
                           <ul className="space-y-2">
                             {explanationLines.slice(0, 4).map((line) => (
                               <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
+                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 shrink-0" aria-hidden="true" />
                                 <span>{line}</span>
                               </li>
                             ))}
@@ -1403,7 +1426,7 @@ export default function JobsPage() {
                                           : 'bg-surface-sunken border-hairline text-ink-muted'
                                       }`}
                                     >
-                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink flex-shrink-0" aria-hidden="true" />}
+                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink shrink-0" aria-hidden="true" />}
                                       {skillName}
                                     </span>
                                   )
@@ -1492,6 +1515,7 @@ export default function JobsPage() {
 
                 {selectedJob.description && (
                   <div className="surface-card p-5">
+                    {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
                       <JobDescription>{selectedJob.description}</JobDescription>
@@ -1500,6 +1524,7 @@ export default function JobsPage() {
                 )}
 
                 <div className="surface-card p-5">
+                  {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                   <h3 className="app-section-title mb-3">Next Steps</h3>
                   <div className={`grid grid-cols-1 ${isStudent ? 'sm:grid-cols-2' : ''} gap-3`}>
                     {isStudent && (
@@ -1564,7 +1589,11 @@ export default function JobsPage() {
         onUploadIdChange={setSelectedUploadId}
         onResumeGenerated={addResume}
         isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
-        onClose={() => setApplyReviewJob(null)}
+        submitError={applyError}
+        onClose={() => {
+          setApplyReviewJob(null)
+          setApplyError('')
+        }}
         onSubmit={(coverLetter) => {
           if (applyReviewJob) {
             handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)

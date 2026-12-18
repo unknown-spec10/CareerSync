@@ -30,6 +30,7 @@ export default function JobDetailsPage() {
   const [candidateSkills, setCandidateSkills] = useState([])
   const [studentProfile, setStudentProfile] = useState(null)
   const [showApplyModal, setShowApplyModal] = useState(false)
+  const [applyError, setApplyError] = useState('')
   // The student profile only feeds the skill-match annotations. It is
   // enrichment: it never gates the job, and its failure is reported in its own
   // inline notice instead of on the job's failure screen.
@@ -219,7 +220,19 @@ export default function JobDetailsPage() {
       return
     }
     if (hasApplied || applyingRef.current) return
+    setApplyError('')
     setShowApplyModal(true)
+  }
+
+  const handleApplyConflict = (message, numericJobId) => {
+    // The server already holds this application. Flip the button now so a
+    // second click cannot send another POST that can only answer 409; the
+    // re-read below replaces the optimistic id with the server's list when
+    // it succeeds.
+    toast.error(message)
+    setOptimisticAppliedJobId(numericJobId)
+    setShowApplyModal(false)
+    setApplyError('')
   }
 
   const handleApply = async (coverLetter = null) => {
@@ -237,6 +250,7 @@ export default function JobDetailsPage() {
     if (applyingRef.current) return
     applyingRef.current = true
     setApplying(true)
+    setApplyError('')
     try {
       const applyPayload = { job_id: Number(jobId), cover_letter: coverLetter }
       if (selectedUploadId) {
@@ -250,16 +264,14 @@ export default function JobDetailsPage() {
       // shared re-read, and keep holding it if that re-read fails.
       setOptimisticAppliedJobId(numericJobId)
       setShowApplyModal(false)
+      setApplyError('')
     } catch (error) {
       const status = error?.response?.status ?? null
-      toast.error(getApiError(error, 'Failed to apply'))
+      const message = getApiError(error, 'Failed to apply')
       if (status === 409) {
-        // The server already holds this application. Flip the button now so a
-        // second click cannot send another POST that can only answer 409; the
-        // re-read below replaces the optimistic id with the server's list when
-        // it succeeds.
-        setOptimisticAppliedJobId(numericJobId)
-        setShowApplyModal(false)
+        handleApplyConflict(message, numericJobId)
+      } else {
+        setApplyError(message)
       }
     } finally {
       applyingRef.current = false
@@ -561,7 +573,7 @@ export default function JobDetailsPage() {
                     disabled
                     className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
                   >
-                    <CheckCircle className="w-5 h-5 text-success-ink flex-shrink-0" />
+                    <CheckCircle className="w-5 h-5 text-success-ink shrink-0" />
                     Applied for this Position
                   </button>
                 ) : (
@@ -695,10 +707,10 @@ export default function JobDetailsPage() {
                 {skillsReady && (
                   <div className="flex items-center space-x-4 mb-4 text-xs">
                     <span className="flex items-center text-success-ink font-medium">
-                      <Check className="w-4 h-4 mr-1 text-success-ink flex-shrink-0" /> Matched Skill
+                      <Check className="w-4 h-4 mr-1 text-success-ink shrink-0" /> Matched Skill
                     </span>
                     <span className="flex items-center text-ink-muted font-medium">
-                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle flex-shrink-0" /> Missing Skill
+                      <AlertCircle className="w-4 h-4 mr-1 text-ink-subtle shrink-0" /> Missing Skill
                     </span>
                   </div>
                 )}
@@ -728,8 +740,8 @@ export default function JobDetailsPage() {
                       >
                         {skillsReady && (
                           matched 
-                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink flex-shrink-0" />
-                            : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle flex-shrink-0" />
+                            ? <Check className="w-3.5 h-3.5 mr-1.5 text-success-ink shrink-0" />
+                            : <AlertCircle className="w-3.5 h-3.5 mr-1.5 text-ink-subtle shrink-0" />
                         )}
                         <span>{skillName}</span>
                         {skillLevel && (
@@ -882,7 +894,11 @@ export default function JobDetailsPage() {
         onUploadIdChange={setSelectedUploadId}
         onResumeGenerated={addResume}
         isSubmitting={applying}
-        onClose={() => setShowApplyModal(false)}
+        submitError={applyError}
+        onClose={() => {
+          setShowApplyModal(false)
+          setApplyError('')
+        }}
         onSubmit={(coverLetter) => handleApply(coverLetter)}
       />
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />

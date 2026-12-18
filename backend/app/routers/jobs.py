@@ -24,6 +24,7 @@ from ..db import (
     JobMetadata,
     JobRecommendation,
     SavedSearch,
+    User,
     active_job_criteria,
 )
 from ..db.helpers import escape_like, latest_applicant_for_user
@@ -37,9 +38,6 @@ DESCRIPTION_PREVIEW_MAX_CHARS = 300
 DESCRIPTION_SQL_PREFIX_LEN = 450
 MAX_SKILL_FILTERS = 10
 MAX_SAVED_SEARCHES_PER_USER = 10
-
-VALID_WORK_TYPES = ("", "remote", "on-site", "hybrid")
-VALID_SORTS = ("relevance", "recent", "title")
 
 
 class SavedSearchCreate(BaseModel):
@@ -259,7 +257,7 @@ def get_jobs(
     max_cgpa: float | None = None,
     hide_applied: bool = False,
     sort: str | None = "recent",
-    current_user=Depends(get_current_user_optional),
+    current_user: Annotated[User | None, Depends(get_current_user_optional)] = None,
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
 
@@ -391,7 +389,7 @@ def get_jobs(
 def get_job_details(
     job_id: int,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user_optional),
+    current_user: Annotated[User | None, Depends(get_current_user_optional)],
 ):
     """Get detailed job information.
 
@@ -471,7 +469,7 @@ def get_job_details(
 @router.get("/api/student/saved-searches")
 def list_saved_searches(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """List the authenticated student's saved job searches."""
     rows = db.scalars(
@@ -489,7 +487,7 @@ def list_saved_searches(
 def create_saved_search(
     payload: SavedSearchCreate,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Create a named saved job search for the authenticated student."""
     existing_count = (
@@ -532,7 +530,7 @@ def update_saved_search(
     search_id: int,
     payload: SavedSearchUpdate,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Update a saved search's name, criteria, or alert subscription."""
     row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
@@ -565,7 +563,7 @@ def update_saved_search(
 def delete_saved_search(
     search_id: int,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Delete a student's saved search."""
     row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
@@ -582,7 +580,7 @@ def delete_saved_search(
 @router.get("/api/student/notifications")
 def list_student_notifications(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     unread_only: Annotated[bool, Query()] = False,
 ):
@@ -620,7 +618,7 @@ def list_student_notifications(
 def mark_student_notification_read(
     notification_id: int,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Mark a single student job alert notification as read."""
     row = db.scalars(
@@ -643,7 +641,7 @@ def mark_student_notification_read(
 @router.post("/api/student/notifications/read-all")
 def mark_all_student_notifications_read(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Mark all unread job alert notifications for the authenticated student as read."""
     now = utcnow()

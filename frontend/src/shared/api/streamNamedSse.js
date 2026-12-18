@@ -19,7 +19,7 @@ import { savePostLoginRedirect } from '../utils/navigation'
  * login. When a refresh endpoint lands, retry-once starts working with no
  * call-site changes.
  */
-export async function tryRefreshAccessToken() {
+async function tryRefreshAccessToken() {
   try {
     const resp = await fetch(apiUrl('/api/auth/refresh'), {
       method: 'POST',
