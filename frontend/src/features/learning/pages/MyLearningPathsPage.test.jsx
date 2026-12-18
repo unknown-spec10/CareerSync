@@ -3,6 +3,7 @@ import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import MyLearningPathsPage from './MyLearningPathsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -396,6 +397,31 @@ describe('MyLearningPathsPage', () => {
     expect(screen.queryByText('System Design & SQL Interview Prep')).not.toBeInTheDocument()
   })
 
+  it('renders an accessible >= 28x28 Clear search button and returns focus to the search input', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
+
+    const searchInput = screen.getByRole('searchbox', { name: /search learning paths/i })
+    expect(searchInput).toHaveClass('pr-10')
+    expect(screen.queryByRole('button', { name: /clear search/i })).not.toBeInTheDocument()
+
+    await user.type(searchInput, 'Python')
+
+    const clearButton = screen.getByRole('button', { name: /clear search/i })
+    expect(clearButton).toHaveClass('min-h-7', 'min-w-7', 'focus-visible:ring-2')
+
+    await user.click(clearButton)
+
+    expect(searchInput).toHaveValue('')
+    expect(searchInput).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /clear search/i })).not.toBeInTheDocument()
+  })
+
   it('opens the Create Learning Path drawer from empty state, submits manual goal, and navigates to the new path', async () => {
     seedApplicant()
     api.get.mockImplementation((url) => {
@@ -476,5 +502,33 @@ describe('MyLearningPathsPage', () => {
     expect(alert).toHaveTextContent(/insufficient credits/i)
     const upgradeLink = within(alert).getByRole('link', { name: /see plans/i })
     expect(upgradeLink).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('maintains sequential heading levels across active paths, trash, and empty state', async () => {
+    seedApplicant()
+    api.get.mockResolvedValueOnce({
+      data: [
+        path,
+        {
+          ...path,
+          id: 99,
+          title: 'Deleted Systems Path',
+          is_deleted: true,
+          deleted_at: '2026-12-10T00:00:00Z',
+        },
+      ],
+    })
+
+    const { container, unmount } = renderPage()
+    await screen.findByText(/Trash & Recovery/i)
+    const populatedOutline = expectSequentialHeadings(container)
+    expect(populatedOutline.some((h) => h.level === 2 && h.text.includes('Trash & Recovery'))).toBe(true)
+    expect(populatedOutline.some((h) => h.level === 3 && h.text === 'Deleted Systems Path')).toBe(true)
+    unmount()
+
+    api.get.mockResolvedValueOnce({ data: [] })
+    const emptyRender = renderPage()
+    await screen.findByRole('heading', { level: 2, name: /no active learning paths yet/i })
+    expectSequentialHeadings(emptyRender.container)
   })
 })

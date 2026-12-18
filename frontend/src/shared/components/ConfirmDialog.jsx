@@ -18,6 +18,7 @@ export default function ConfirmDialog({
   title,
   message,
   children,
+  error = '',
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
@@ -32,6 +33,7 @@ export default function ConfirmDialog({
       isOpen={isOpen}
       onClose={onClose}
       title={title}
+      error={error}
       size="sm"
       closeOnOverlayClick={closeOnOverlayClick && !loading}
       closeOnEscape={closeOnEscape && !loading}

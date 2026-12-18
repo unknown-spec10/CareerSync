@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { checkSkillMatch, normalizeMatchScore } from '../../../shared/utils/skillMatch'
 import JobDescription from './JobDescription'
+import Heading from '../../../shared/components/Heading'
 
 // One chip language for the card. Metadata (location, work type, experience,
 // CGPA) and skills share the same two tones: a neutral chip, and a "matched"
@@ -47,7 +48,8 @@ const JobCard = React.memo(({
   onApply,
   onOpenDetails,
   onToggleSave,
-  onDismiss
+  onDismiss,
+  headingLevel = 2,
 }) => {
   const handleOpenDetails = () => {
     onOpenDetails(job)
@@ -67,11 +69,11 @@ const JobCard = React.memo(({
     >
       <div className="mb-3">
         <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="w-10 h-10 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center flex-shrink-0 shadow-soft-xs">
+          <div className="w-10 h-10 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center shrink-0 shadow-soft-xs">
             <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
           </div>
           {(matchScore !== null || showTriageActions) && (
-            <div className="flex items-center gap-1.5 flex-shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {matchScore !== null && (
                 <span className={`${MATCH_BADGE_BASE} ${getMatchScoreTierClass(matchScore)}`}>
                   {matchScore}% Match
@@ -114,14 +116,14 @@ const JobCard = React.memo(({
           )}
         </div>
         <div className="min-w-0">
-          <h3 className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
+          <Heading level={headingLevel} className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
             <Link
               to={`/job/${job.id}`}
               className="hover:text-primary-600 dark:hover:text-primary-400 hover:underline underline-offset-2 transition-colors focus-visible:rounded-sm"
             >
               {job.title}
             </Link>
-          </h3>
+          </Heading>
           <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
         </div>
       </div>
@@ -198,7 +200,7 @@ const JobCard = React.memo(({
                         key={skillName}
                         className={`${SKILL_CHIP} ${isMatched ? CHIP_ON : CHIP_OFF}`}
                       >
-                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-success-ink flex-shrink-0" />}
+                        {isMatched && <Check className="w-2.5 h-2.5 mr-0.5 text-success-ink shrink-0" />}
                         {skillName}
                       </span>
                     )
@@ -239,7 +241,7 @@ const JobCard = React.memo(({
             disabled
             className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-success/25 bg-success/10 px-3 text-xs font-bold text-success-ink"
           >
-            <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0" />
+            <CheckCircle className="w-4 h-4 text-success-ink shrink-0" />
             Applied
           </button>
         ) : (

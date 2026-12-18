@@ -9,6 +9,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import Heading from '../../../shared/components/Heading'
 import CreateLearningPathDrawer from '../components/CreateLearningPathDrawer'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -50,6 +51,7 @@ const MyLearningPathsPage = () => {
     // console.error on the losers. A ref guards synchronously, exactly like
     // the complete/restore guard above.
     const deleteInFlightRef = useRef(false)
+    const searchInputRef = useRef(null)
     const toast = useToast()
 
     useEffect(() => {
@@ -239,7 +241,7 @@ const MyLearningPathsPage = () => {
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
                     <Target className="w-16 h-16 text-ink-subtle mx-auto mb-4" />
-                    <h3 className="text-title text-ink mb-2">No Active Learning Paths Yet</h3>
+                    <Heading level={2} className="text-title text-ink mb-2">No Active Learning Paths Yet</Heading>
                     <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
                         Complete mock practices to compile structured skill gap analyses and interactive roadmaps.
                     </p>
@@ -270,19 +272,23 @@ const MyLearningPathsPage = () => {
                                 aria-hidden="true"
                             />
                             <input
+                                ref={searchInputRef}
                                 type="search"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 placeholder="Search by title or skill..."
                                 aria-label="Search learning paths"
-                                className="app-input-sm pl-10 pr-8"
+                                className="app-input-sm pl-10 pr-10 [&::-webkit-search-cancel-button]:appearance-none"
                             />
                             {searchQuery && (
                                 <button
                                     type="button"
-                                    onClick={() => setSearchQuery('')}
+                                    onClick={() => {
+                                        setSearchQuery('')
+                                        searchInputRef.current?.focus()
+                                    }}
                                     aria-label="Clear search"
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
+                                    className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-7 min-w-7 items-center justify-center rounded text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                                 >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
@@ -313,7 +319,7 @@ const MyLearningPathsPage = () => {
 
                     {filteredActivePaths.length === 0 ? (
                         <div className="surface-card border-dashed p-10 text-center">
-                            <h3 className="text-title text-ink mb-2">No matching learning paths</h3>
+                            <Heading level={2} className="text-title text-ink mb-2">No matching learning paths</Heading>
                             <p className="text-caption text-ink-muted mb-5">
                                 Try a different keyword or clear the active status filter.
                             </p>
@@ -353,14 +359,14 @@ const MyLearningPathsPage = () => {
                                                 </span>
                                             </div>
 
-                                            <h3 className="text-title text-ink mb-2 group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
+                                            <Heading level={2} className="text-title text-ink mb-2 group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
                                                 <Link
                                                     to={`/dashboard/learning-path/${path.id}`}
                                                     className="hover:underline underline-offset-2"
                                                 >
                                                     {cardTitle}
                                                 </Link>
-                                            </h3>
+                                            </Heading>
 
                                             {path.priority_skills && path.priority_skills.length > 0 && (
                                                 <div className="mb-4">

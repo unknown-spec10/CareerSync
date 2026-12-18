@@ -317,12 +317,12 @@ def _apply_triage_update(
 def get_applicant_recommendations(
     applicant_id: str,
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
     include_recommended: bool = True,
     saved_only: bool = False,
-    current_user=Depends(get_current_user),
 ):
     """Get job recommendations for an applicant.
 
@@ -502,7 +502,7 @@ def toggle_saved_recommendation(
     job_id: int,
     payload: RecommendationSaveRequest,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
     return _apply_triage_update(
@@ -524,7 +524,7 @@ def toggle_dismissed_recommendation(
     job_id: int,
     payload: RecommendationDismissRequest,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
     return _apply_triage_update(
@@ -543,7 +543,7 @@ async def generate_recommendations_for_applicant(
     bypass_cooldown: bool = False,
     *,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Generate or refresh job recommendations for an applicant with a 24-hour hybrid cooldown.
 

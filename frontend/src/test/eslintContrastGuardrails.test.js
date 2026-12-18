@@ -83,4 +83,23 @@ describe('ESLint contrast guardrails (no-restricted-syntax)', () => {
     )
     expect(valid).toHaveLength(0)
   })
+it('rejects deprecated Tailwind flex shrink/grow utilities', async () => {
+  const shrink = ['flex', 'shrink-0'].join('-')
+  const grow = ['flex', 'grow'].join('-')
+  const bad = await lintSnippet(
+    `export function Bad({ x }) { return <div className="${shrink} ${grow}" /> }\n`
+  )
+  expect(bad.filter((m) => /flex-shrink|flex-grow/i.test(m.message))).toHaveLength(2)
+
+  const badTemplate = await lintSnippet(
+    `export function BadT({ x }) { return <div className={\`${shrink} \${x} ${grow}-0\`} /> }\n`
+  )
+  expect(badTemplate.filter((m) => /flex-shrink|flex-grow/i.test(m.message))).toHaveLength(2)
+
+  const good = await lintSnippet(
+    'export function Good() { return <div className="shrink-0 grow" /> }\n'
+  )
+  expect(good.filter((m) => /flex-shrink|flex-grow/i.test(m.message))).toHaveLength(0)
+})
+
 })

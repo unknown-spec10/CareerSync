@@ -18,6 +18,7 @@ from ..core.time import utcnow
 from ..db import (
     CreditAccount,
     CreditTransaction,
+    User,
 )
 from ..db.helpers import latest_applicant_for_user
 from ..schemas import (
@@ -51,7 +52,7 @@ router = APIRouter()
 @router.get("/api/credits/balance", response_model=CreditAccountResponse)
 def get_credit_balance(
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """
     Get current credit balance and usage statistics.
@@ -75,9 +76,9 @@ def get_credit_balance(
 @router.get("/api/credits/transactions", response_model=list[CreditTransactionResponse])
 def get_credit_transactions(
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    current_user=Depends(get_current_user),
 ):
     """
     Get credit transaction history, newest first.
@@ -129,7 +130,7 @@ def get_credit_transactions(
 def upgrade_to_premium(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """
     Upgrade student to premium tier (demo-only self-service flow).
@@ -218,7 +219,7 @@ def upgrade_to_premium(
 def downgrade_to_free(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """
     Downgrade student back to free tier (demo-only self-service flow).

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import MyApplicationsPage from './MyApplicationsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -148,6 +149,72 @@ describe('MyApplicationsPage — board layout contract', () => {
     // afterwards; exactly one re-read follows (mount read + invalidated read),
     // and every other consumer of the key re-renders from the same entry.
     await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(2))
+  })
+
+  it('rejects non-http(s) external URLs inline before posting', async () => {
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Job Title'), { target: { value: 'Backend Engineer' } })
+    fireEvent.change(within(dialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    const urlInput = within(dialog).getByLabelText('External Job URL')
+    fireEvent.change(urlInput, { target: { value: 'javascript:alert(1)' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(urlInput).toHaveAttribute('aria-invalid', 'true')
+    expect(urlInput).toHaveAttribute('aria-describedby', 'ext-url-error')
+    expect(urlInput).toHaveFocus()
+    expect(within(dialog).getByText(/Enter a full http\(s\) URL/i)).toBeInTheDocument()
+
+    fireEvent.change(urlInput, { target: { value: 'https://stripe.com/jobs' } })
+    expect(urlInput).toHaveAttribute('aria-invalid', 'false')
+    api.post.mockResolvedValueOnce({ data: { application_id: 1 } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/api/student/applications/external',
+      expect.objectContaining({ external_url: 'https://stripe.com/jobs' })
+    ))
+  })
+
+  it('lets a student edit the cover letter on an internal application from the details modal', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                application_id: 77,
+                job_id: 12,
+                is_external: false,
+                job_title: 'Platform Engineer',
+                company: 'Acme',
+                status: 'applied',
+                cover_letter: 'Original internal cover letter.',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockResolvedValueOnce({ data: { status: 'success' } })
+    renderApplications()
+
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    fireEvent.click(within(appliedLane).getByRole('button', { name: /details & notes/i }))
+    const dialog = await screen.findByRole('dialog')
+    const textarea = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    expect(textarea).toHaveValue('Original internal cover letter.')
+    fireEvent.change(textarea, { target: { value: 'Updated internal cover letter.' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/applications/77',
+        expect.objectContaining({ cover_letter: 'Updated internal cover letter.' })
+      )
+    )
   })
 
   it('keeps the last successful board when the background re-read fails (C15)', async () => {
@@ -607,6 +674,7 @@ describe('MyApplicationsPage — board layout contract', () => {
         salary_range: '$140k - $160k',
         external_url: 'https://stripe.com/jobs',
         student_notes: 'Review API design',
+        cover_letter: null,
       })
     )
 
@@ -668,6 +736,7 @@ describe('MyApplicationsPage — board layout contract', () => {
         external_title: 'Software Engineer',
         external_company: 'Linear',
         external_url: 'https://linear.app/careers',
+        cover_letter: null,
       })
     )
 
@@ -706,7 +775,7 @@ describe('MyApplicationsPage — board layout contract', () => {
     renderApplications()
     await screen.findByText('Upcoming Interviews')
     const aside = screen.getByText('Upcoming Interviews').closest('aside')
-    const items = within(aside).getAllByRole('heading', { level: 4 })
+    const items = within(aside).getAllByRole('heading', { level: 3 })
     expect(items.map((el) => el.textContent)).toEqual([
       'Software Engineer',
       'Full-Stack Developer',
@@ -714,5 +783,129 @@ describe('MyApplicationsPage — board layout contract', () => {
     ])
     expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
     expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels with no skipped levels across the board and sidebar', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              { application_id: 1, job_id: 10, is_external: false, job_title: 'Backend Engineer', company: 'Acme', status: 'applied' },
+              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: '2026-12-20T00:00:00' },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderApplications()
+    await screen.findByText('Upcoming Interviews')
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Recent Activity')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Backend Engineer')).toBe(true)
+  })
+
+  it('validates empty and whitespace-only Add External Job fields inline with aria-invalid, aria-describedby, and focus movement', async () => {
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const titleInput = within(dialog).getByLabelText('Job Title')
+    const companyInput = within(dialog).getByLabelText('Company')
+    expect(titleInput).toHaveAttribute('aria-required', 'true')
+    expect(companyInput).toHaveAttribute('aria-required', 'true')
+
+    // Whitespace-only values keep the modal open, mark both invalid, and focus title first.
+    fireEvent.change(titleInput, { target: { value: '   ' } })
+    fireEvent.change(companyInput, { target: { value: '  ' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true')
+    expect(titleInput).toHaveAttribute('aria-describedby', 'ext-job-title-error')
+    expect(companyInput).toHaveAttribute('aria-invalid', 'true')
+    expect(companyInput).toHaveAttribute('aria-describedby', 'ext-company-error')
+    expect(titleInput).toHaveFocus()
+    expect(within(dialog).getByText('Please enter a job title.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Please enter a company name.')).toBeInTheDocument()
+
+    // Editing Job Title clears its error; resubmitting focuses Company.
+    fireEvent.change(titleInput, { target: { value: 'Staff Engineer' } })
+    expect(titleInput).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+    expect(companyInput).toHaveFocus()
+  })
+
+  it('renders API failures inside the open modal and confirm dialog for create, save details, and delete external', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                application_id: 55,
+                job_id: null,
+                is_external: true,
+                job_title: 'Software Engineer',
+                company: 'Linear',
+                status: 'interviewing',
+                interview_date: '2026-12-18T00:00:00',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not save external job.' } },
+    })
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not update application details.' } },
+    })
+    api.delete.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Could not delete external role.' } },
+    })
+
+    renderApplications()
+
+    // 1. Add External Job API failure -> inline role="alert" inside modal.
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Add Application' }))
+
+    const addAlert = await within(addDialog).findByRole('alert')
+    expect(addAlert).toHaveTextContent('Could not save external job.')
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Cancel' }))
+
+    // 2. Application Details validation + API failure -> inline field errors and modal alert.
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const detailTitle = within(detailDialog).getByLabelText('Job Title')
+    fireEvent.change(detailTitle, { target: { value: '   ' } })
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Save Changes' }))
+    expect(detailTitle).toHaveAttribute('aria-invalid', 'true')
+    expect(detailTitle).toHaveAttribute('aria-describedby', 'detail-job-title-error')
+    expect(detailTitle).toHaveFocus()
+
+    fireEvent.change(detailTitle, { target: { value: 'Senior Software Engineer' } })
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Save Changes' }))
+    const detailAlert = await within(detailDialog).findByRole('alert')
+    expect(detailAlert).toHaveTextContent('Could not update application details.')
+
+    // 3. Delete external application failure -> inline role="alert" inside ConfirmDialog.
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Delete' }))
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirmDialog = dialogs[dialogs.length - 1]
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }))
+
+    const deleteAlert = await within(confirmDialog).findByRole('alert')
+    expect(deleteAlert).toHaveTextContent('Could not delete external role.')
   })
 })

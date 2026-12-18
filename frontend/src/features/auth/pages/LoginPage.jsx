@@ -363,7 +363,7 @@ export default function LoginPage() {
               role="status"
               className="mb-6 p-4 bg-success/10 border border-success/20 rounded-card flex items-start space-x-3 text-success-ink text-caption font-medium"
             >
-              <CheckCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-success-ink" />
+              <CheckCircle className="w-5 h-5 shrink-0 mt-0.5 text-success-ink" />
               <span>{message}</span>
             </div>
           )}
@@ -373,7 +373,7 @@ export default function LoginPage() {
               role="alert"
               className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
               <span>Your session expired. Sign in again to return to where you left off.</span>
             </div>
           )}
@@ -383,7 +383,7 @@ export default function LoginPage() {
               role="alert"
               className="mb-6 p-4 bg-error/10 border border-error/20 rounded-card flex items-start space-x-3 text-error-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink" aria-hidden="true" />
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-error-ink" aria-hidden="true" />
               <div>
                 <span>{error}</span>
                 {unverifiedEmail && (

@@ -136,8 +136,9 @@ describe('CreateLearningPathDrawer', () => {
     renderDrawer()
     await user.click(screen.getByRole('tab', { name: /from a saved job/i }))
 
-    const firstCard = await screen.findByRole('radio', { name: /backend engineer/i })
-    expect(firstCard).toHaveAttribute('aria-checked', 'true')
+    const firstRadio = await screen.findByRole('radio', { name: /backend engineer/i })
+    const firstCard = firstRadio.closest('label')
+    expect(firstRadio).toBeChecked()
     expect(within(firstCard).getByText('Acme Cloud')).toBeInTheDocument()
     expect(within(firstCard).getByText('System Design')).toBeInTheDocument()
     expect(within(firstCard).getByText('Docker')).toBeInTheDocument()
@@ -146,13 +147,14 @@ describe('CreateLearningPathDrawer', () => {
     expect(within(firstCard).queryByText('Redis')).not.toBeInTheDocument()
     expect(screen.queryByText('Job #901')).not.toBeInTheDocument()
 
-    const secondCard = screen.getByRole('radio', { name: /data platform engineer/i })
+    const secondRadio = screen.getByRole('radio', { name: /data platform engineer/i })
+    const secondCard = secondRadio.closest('label')
     expect(within(secondCard).getByText('Northstar Analytics')).toBeInTheDocument()
     expect(within(secondCard).getByText('Spark')).toBeInTheDocument()
     expect(within(secondCard).getByText('Airflow')).toBeInTheDocument()
 
-    await user.click(secondCard)
-    expect(secondCard).toHaveAttribute('aria-checked', 'true')
+    await user.click(secondRadio)
+    expect(secondRadio).toBeChecked()
 
     await user.click(screen.getByRole('button', { name: /generate learning path/i }))
 
@@ -194,18 +196,19 @@ describe('CreateLearningPathDrawer', () => {
     renderDrawer()
     await user.click(screen.getByRole('tab', { name: /from a saved job/i }))
 
-    const matchedCard = await screen.findByRole('radio', { name: /frontend developer/i })
-    expect(matchedCard).toBeDisabled()
-    expect(matchedCard).toHaveAttribute('aria-checked', 'false')
+    const matchedRadio = await screen.findByRole('radio', { name: /frontend developer/i })
+    const matchedCard = matchedRadio.closest('label')
+    expect(matchedRadio).toBeDisabled()
+    expect(matchedRadio).not.toBeChecked()
     expect(within(matchedCard).getByText('All required skills matched')).toBeInTheDocument()
 
     // Auto-selects the first job with missing skills instead of the zero-gap job.
-    const gapCard = screen.getByRole('radio', { name: /backend engineer/i })
-    expect(gapCard).toHaveAttribute('aria-checked', 'true')
+    const gapRadio = screen.getByRole('radio', { name: /backend engineer/i })
+    expect(gapRadio).toBeChecked()
 
-    await user.click(matchedCard)
-    expect(matchedCard).toHaveAttribute('aria-checked', 'false')
-    expect(gapCard).toHaveAttribute('aria-checked', 'true')
+    await user.click(matchedRadio)
+    expect(matchedRadio).not.toBeChecked()
+    expect(gapRadio).toBeChecked()
   })
 
   it('disables Generate when every saved job has zero missing skills', async () => {
@@ -339,5 +342,172 @@ describe('CreateLearningPathDrawer', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3))
     const key3 = api.post.mock.calls[2][1].idempotency_key
     expect(key3).not.toBe(key1)
+  })
+
+  it('supports keyboard navigation, roving tabIndex, and panel linkage for Creation Mode tabs and native Saved jobs radios', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/credits/balance') return Promise.resolve(CREDITS_RESPONSE)
+      if (url === '/api/recommendations/7') {
+        return Promise.resolve({
+          data: {
+            recommended: [
+              {
+                id: 910,
+                job: { id: 10, title: 'Backend Engineer', company: 'Acme Cloud' },
+                missing_skills: ['Docker'],
+              },
+              {
+                id: 911,
+                job: { id: 11, title: 'Frontend Developer', company: 'PixelWorks' },
+                missing_skills: [],
+              },
+              {
+                id: 912,
+                job: { id: 12, title: 'Platform Engineer', company: 'Northstar' },
+                missing_skills: ['Kubernetes'],
+              },
+            ],
+            more_matches: [],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const user = userEvent.setup()
+
+    renderDrawer()
+
+    expect(screen.getByRole('tablist', { name: 'Creation Mode' })).toBeInTheDocument()
+    const manualTab = screen.getByRole('tab', { name: 'Role & Skills' })
+    const jobTab = screen.getByRole('tab', { name: 'From a Saved Job' })
+
+    expect(manualTab).toHaveAttribute('aria-selected', 'true')
+    expect(manualTab).toHaveAttribute('tabindex', '0')
+    expect(manualTab).toHaveAttribute('aria-controls', 'create-learning-path-mode-manual-panel')
+    expect(jobTab).toHaveAttribute('tabindex', '-1')
+
+    const manualPanel = screen.getByRole('tabpanel')
+    expect(manualPanel).toHaveAttribute('id', 'create-learning-path-mode-manual-panel')
+    expect(manualPanel).toHaveAttribute('aria-labelledby', manualTab.getAttribute('id'))
+
+    // ArrowRight moves focus and activates the Saved Job tab and panel.
+    manualTab.focus()
+    await user.keyboard('{ArrowRight}')
+    expect(jobTab).toHaveFocus()
+    expect(jobTab).toHaveAttribute('aria-selected', 'true')
+    expect(jobTab).toHaveAttribute('tabindex', '0')
+    expect(manualTab).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'create-learning-path-mode-job-panel')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', jobTab.getAttribute('id'))
+
+    // Wait for saved jobs native radio fieldset to render.
+    const backendRadio = await screen.findByRole('radio', { name: /backend engineer/i })
+    const matchedRadio = screen.getByRole('radio', { name: /frontend developer/i })
+    const platformRadio = screen.getByRole('radio', { name: /platform engineer/i })
+
+    const radioGroup = screen.getByRole('group', { name: 'Saved jobs' })
+    expect(radioGroup.tagName).toBe('FIELDSET')
+    expect(backendRadio.tagName).toBe('INPUT')
+    expect(backendRadio).toHaveAttribute('type', 'radio')
+    expect(matchedRadio).toBeDisabled()
+    expect(backendRadio).toBeChecked()
+
+    // ArrowDown skips the disabled matched job and selects Platform Engineer.
+    backendRadio.focus()
+    await user.keyboard('{ArrowDown}')
+    expect(platformRadio).toHaveFocus()
+    expect(platformRadio).toBeChecked()
+    expect(matchedRadio).not.toBeChecked()
+
+    // Tab exits the radio group in a single stop to the footer Generate button.
+    await user.tab()
+    expect(screen.getByRole('button', { name: /generate learning path/i })).toHaveFocus()
+
+    // Home returns to Role & Skills tab when focused on jobTab.
+    jobTab.focus()
+    await user.keyboard('{Home}')
+    expect(manualTab).toHaveFocus()
+    expect(manualTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'create-learning-path-mode-manual-panel')
+
+  })
+
+  it('uses native <dialog class="app-drawer"> via showModal(), closes via close() on unmount, and blocks Escape/backdrop while submitting', async () => {
+    const proto = window.HTMLDialogElement?.prototype
+    const origShowModal = proto?.showModal
+    const origClose = proto?.close
+    const showModalSpy = vi.fn(function showModal() {
+      this.setAttribute('open', '')
+    })
+    const closeSpy = vi.fn(function close() {
+      if (!this.open) return
+      this.open = false
+      this.dispatchEvent(new Event('close'))
+    })
+    if (proto) {
+      proto.showModal = showModalSpy
+      proto.close = closeSpy
+    }
+
+    try {
+      api.get.mockResolvedValue(CREDITS_RESPONSE)
+      let resolvePost
+      api.post.mockImplementationOnce(() => new Promise((res) => { resolvePost = res }))
+
+      const onClose = vi.fn()
+      const user = userEvent.setup()
+      const { rerenderDrawer } = renderDrawer({ isOpen: true, onClose })
+
+      const dialog = screen.getByRole('dialog', { name: 'Create Learning Path' })
+      expect(dialog.tagName).toBe('DIALOG')
+      expect(dialog).toHaveClass('app-drawer')
+      expect(dialog).toHaveAttribute('closedby', 'any')
+      expect(dialog).not.toHaveAttribute('aria-modal')
+      expect(showModalSpy).toHaveBeenCalledTimes(1)
+
+      // Start a generation request so submitting=true blocks all dismissal paths.
+      await user.type(screen.getByLabelText(/add a skill/i), 'SQL{Enter}')
+      await user.click(screen.getByRole('button', { name: /generate learning path/i }))
+
+      await waitFor(() => expect(dialog).toHaveAttribute('closedby', 'none'))
+      expect(screen.getByRole('button', { name: 'Close drawer' })).toBeDisabled()
+
+      const cancelEvent = new Event('cancel', { cancelable: true })
+      dialog.dispatchEvent(cancelEvent)
+      expect(cancelEvent.defaultPrevented).toBe(true)
+
+      await user.keyboard('{Escape}')
+      await user.click(dialog)
+      expect(onClose).not.toHaveBeenCalled()
+
+      // Finish the request so the drawer closes and calls dialog.close() before unmounting.
+      resolvePost({ data: { path_id: 144, already_exists: false } })
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+
+      rerenderDrawer({ isOpen: false, onClose })
+      expect(closeSpy).toHaveBeenCalled()
+    } finally {
+      if (proto) {
+        if (origShowModal === undefined) delete proto.showModal
+        else proto.showModal = origShowModal
+        if (origClose === undefined) delete proto.close
+        else proto.close = origClose
+      }
+    }
+  })
+
+  it('closes on Escape and backdrop click when idle in fallback mode', async () => {
+    api.get.mockResolvedValue(CREDITS_RESPONSE)
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+
+    renderDrawer({ isOpen: true, onClose })
+    const dialog = screen.getByRole('dialog', { name: 'Create Learning Path' })
+
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    await user.click(dialog)
+    expect(onClose).toHaveBeenCalledTimes(2)
   })
 })
