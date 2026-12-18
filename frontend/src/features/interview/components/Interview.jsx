@@ -31,6 +31,14 @@ const DISCUSSION_PHASE_LABEL = {
   CORE_TASK: 'Design',
 }
 
+const BEHAVIORAL_PHASE_LABEL = {
+  INTRO: 'Intro',
+  CALIBRATION: 'Story selection',
+  CORE_TASK: 'STAR story',
+  STRESS_TEST: 'Impact & reflection',
+  WRAP_UP: 'Wrap-up',
+}
+
 function mmss(sec) {
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`
 }
@@ -87,7 +95,7 @@ const RemainingTimeValue = memo(function RemainingTimeValue({
 })
 
 const CodeWorkspaceInput = memo(function CodeWorkspaceInput({
-  discussion,
+  mode = 'coding',
   language,
   subscribeCode,
   getCode,
@@ -95,16 +103,17 @@ const CodeWorkspaceInput = memo(function CodeWorkspaceInput({
   onCodeChange,
   disabled = false,
 }) {
+  const nonCoding = mode !== 'coding'
   const subscribe = subscribeCode || noopSubscribe
-  const codeKey = discussion ? 'notes' : language
+  const codeKey = nonCoding ? 'notes' : language
   const getSnapshot = useCallback(
     () => (subscribeCode && getCode ? getCode(codeKey) : fallbackCode),
     [subscribeCode, getCode, codeKey, fallbackCode]
   )
   const code = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 
-  if (discussion) {
-    return <ScratchpadPane code={code} onChange={onCodeChange} disabled={disabled} />
+  if (nonCoding) {
+    return <ScratchpadPane code={code} onChange={onCodeChange} disabled={disabled} mode={mode} />
   }
 
   return (
@@ -708,7 +717,12 @@ export default function Interview({
   }
 
   const discussion = iv.mode === 'discussion'
-  const phaseLabel = (discussion ? DISCUSSION_PHASE_LABEL : PHASE_LABEL)[iv.phase]
+  const behavioral = iv.mode === 'behavioral'
+  const isCoding = !discussion && !behavioral
+  const nonCoding = !isCoding
+  const phaseLabel = (
+    discussion ? DISCUSSION_PHASE_LABEL : behavioral ? BEHAVIORAL_PHASE_LABEL : PHASE_LABEL
+  )[iv.phase]
   const roleTitle = iv.session.role?.title || ''
   const workspaceTabs = discussion ? ['problem', 'editor', 'whiteboard'] : ['problem', 'editor']
   const effectiveLeftTab = !discussion && leftTab === 'whiteboard' ? 'editor' : leftTab
@@ -743,7 +757,9 @@ export default function Interview({
   const languageLabel = LANGS.find((l) => l.value === iv.language)?.label || iv.language
   const savedWorkSummary = discussion
     ? 'scratchpad notes and whiteboard'
-    : `${languageLabel} code`
+    : behavioral
+      ? 'story notes'
+      : `${languageLabel} code`
 
   return (
     // h-full, not h-screen: this renders inside DashboardLayout's padded,
@@ -762,7 +778,7 @@ export default function Interview({
         <div className="flex items-center gap-sm min-w-0">
           <span className="font-display text-title text-ink truncate">{iv.session.problem.title}</span>
           <span className="hidden lg:inline-flex shrink-0 items-center rounded-pill border border-hairline bg-canvas px-sm py-0.5 font-body text-caption text-ink-muted">
-            {discussion ? 'System design' : 'Coding'}
+            {discussion ? 'System design' : behavioral ? 'Behavioral (STAR)' : 'Coding'}
             {roleTitle ? ` · ${roleTitle}` : ''}
           </span>
           <span
@@ -940,7 +956,13 @@ export default function Interview({
           >
             <div className="h-10 shrink-0 bg-surface-raised border-b border-hairline px-sm flex items-center justify-between gap-sm">
               <TabList
-                aria-label={discussion ? 'System design workspace tabs' : 'Coding workspace tabs'}
+                aria-label={
+                  discussion
+                    ? 'System design workspace tabs'
+                    : behavioral
+                      ? 'Behavioral workspace tabs'
+                      : 'Coding workspace tabs'
+                }
                 className="flex items-center h-full gap-xs min-w-0"
               >
                 {workspaceTabs.map((tab) => (
@@ -956,7 +978,7 @@ export default function Interview({
                       <FileText size={16} className="shrink-0" aria-hidden="true" />
                     ) : tab === 'whiteboard' ? (
                       <Shapes size={16} className="shrink-0" aria-hidden="true" />
-                    ) : discussion ? (
+                    ) : nonCoding ? (
                       <PenLine size={16} className="shrink-0" aria-hidden="true" />
                     ) : (
                       <Code size={16} className="shrink-0" aria-hidden="true" />
@@ -966,7 +988,7 @@ export default function Interview({
                         ? 'Problem Statement'
                         : tab === 'whiteboard'
                           ? 'Whiteboard'
-                          : discussion
+                          : nonCoding
                             ? 'Scratchpad'
                             : 'Code Editor'}
                     </span>
@@ -991,13 +1013,13 @@ export default function Interview({
                 </button>
                 {split && (
                   <PaneResizeControls
-                    label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
+                    label={nonCoding ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
                     value={splitPct}
                     min={20}
                     max={80}
                     defaultValue={DEFAULT_SPLIT_PCT}
                     decreaseLabel="Narrow problem pane"
-                    resetLabel={discussion ? 'Reset problem and scratchpad split' : 'Reset problem and editor split'}
+                    resetLabel={nonCoding ? 'Reset problem and scratchpad split' : 'Reset problem and editor split'}
                     increaseLabel="Widen problem pane"
                     onValue={(v) => {
                       setSplitPct(v)
@@ -1005,7 +1027,7 @@ export default function Interview({
                     }}
                   />
                 )}
-                {!discussion && (
+                {isCoding && (
                   <select
                     aria-label="Programming language"
                     value={iv.language}
@@ -1029,19 +1051,19 @@ export default function Interview({
                 style={split ? { flexBasis: `${splitPct}%` } : undefined}
               >
                 <ScrollableRegion
-                  label={discussion ? 'Scenario brief' : 'Problem brief'}
+                  label={nonCoding ? 'Scenario brief' : 'Problem brief'}
                   className="flex-1 min-w-0 min-h-0 overflow-y-auto p-xl bg-canvas"
                   onScroll={iv.activity}
                 >
                   <Statement
                     text={iv.session.problem.statement}
-                    label={discussion ? 'Scenario brief' : 'Problem brief'}
+                    label={nonCoding ? 'Scenario brief' : 'Problem brief'}
                   />
                 </ScrollableRegion>
               </TabPanel>
               {split && (
                 <PaneDivider
-                  label={discussion ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
+                  label={nonCoding ? 'Resize problem and scratchpad panes' : 'Resize problem and editor panes'}
                   value={splitPct}
                   min={20}
                   max={80}
@@ -1057,14 +1079,14 @@ export default function Interview({
                 className="flex-1 min-w-0 min-h-0 flex flex-col bg-canvas"
               >
                 <CodeWorkspaceInput
-                  discussion={discussion}
+                  mode={iv.mode || 'coding'}
                   language={iv.language}
                   subscribeCode={iv.subscribeCode}
                   getCode={iv.getCode}
                   fallbackCode={
                     iv.subscribeCode
                       ? ''
-                      : discussion
+                      : nonCoding
                         ? iv.codeByLang?.notes || ''
                         : iv.codeByLang?.[iv.language] ?? ''
                   }
@@ -1097,7 +1119,7 @@ export default function Interview({
             </div>
           </Tabs>
 
-          {!discussion && iv.executionEnabled && (
+          {isCoding && iv.executionEnabled && (
             <div className="shrink-0 bg-surface-raised border-t border-hairline flex flex-col">
               <Tabs
                 value={drawerTab}
@@ -1210,7 +1232,7 @@ export default function Interview({
 
         <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
           <Tabs
-            value={discussion ? 'interviewer' : sidebarTab}
+            value={nonCoding ? 'interviewer' : sidebarTab}
             idPrefix="interview-sidebar"
             onChange={(tab) => {
               setSidebarTab(tab)
@@ -1218,16 +1240,16 @@ export default function Interview({
             }}
           >
             <div className="h-10 shrink-0 border-b border-hairline px-sm flex items-center justify-between gap-sm">
-              <TabList aria-label="Sidebar mode" className={`flex-1 min-w-0 h-full grid ${discussion ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              <TabList aria-label="Sidebar mode" className={`flex-1 min-w-0 h-full grid ${nonCoding ? 'grid-cols-1' : 'grid-cols-2'}`}>
                 {[
                   ['interviewer', 'Interviewer', User],
-                  ...(discussion ? [] : [['assistant', 'AI Assistant', Bot]]),
+                  ...(nonCoding ? [] : [['assistant', 'AI Assistant', Bot]]),
                 ].map(([tab, label, Icon]) => (
                   <Tab
                     key={tab}
                     value={tab}
                     className={`h-full min-w-0 px-xs border-b-2 flex items-center justify-center gap-xs font-body text-body transition-colors ${
-                      (discussion ? 'interviewer' : sidebarTab) === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
+                      (nonCoding ? 'interviewer' : sidebarTab) === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                     }`}
                   >
                     <Icon size={16} className="shrink-0" aria-hidden="true" />
@@ -1253,18 +1275,20 @@ export default function Interview({
             </div>
             <TabPanel
               value="interviewer"
-              active={sidebarTab === 'interviewer' || discussion}
+              active={sidebarTab === 'interviewer' || nonCoding}
               className="flex-1 flex flex-col min-h-0 overflow-hidden"
             >
               <InterviewerPanel iv={interviewerIv} />
             </TabPanel>
-            <TabPanel
-              value="assistant"
-              active={sidebarTab === 'assistant' && !discussion}
-              className="flex-1 flex flex-col min-h-0 overflow-hidden"
-            >
-              <CopilotPanel iv={copilotIv} />
-            </TabPanel>
+            {isCoding && (
+              <TabPanel
+                value="assistant"
+                active={sidebarTab === 'assistant'}
+                className="flex-1 flex flex-col min-h-0 overflow-hidden"
+              >
+                <CopilotPanel iv={copilotIv} />
+              </TabPanel>
+            )}
           </Tabs>
         </aside>
         </div>
@@ -1339,9 +1363,9 @@ export default function Interview({
             <p className="font-body text-body text-ink-muted text-pretty">
               {isWrapUp
                 ? iv.wrapUpReason === 'time_expired'
-                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : 'code'} and transcript to generate your debrief and rubric scores.`
-                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : 'code'} and transcript to generate your debrief and rubric scores.`
-                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes and whiteboard go with it.' : 'Your current code and transcript will be evaluated.'}`}
+                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes and whiteboard go with it.' : behavioral ? 'Your story notes go with it.' : 'Your current code and transcript will be evaluated.'}`}
             </p>
           </div>
           {endError && <ErrorNotice message={endError} />}

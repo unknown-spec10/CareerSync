@@ -805,8 +805,8 @@ export default function useLiveInterview() {
       modeRef.current = sessionMode
       setMode(sessionMode)
       setRole(created.role || null)
-      setExecutionEnabled(!!created.execution_enabled)
-      languageRef.current = sessionMode === 'discussion' ? 'notes' : language
+      setExecutionEnabled(!!created.execution_enabled && sessionMode === 'coding')
+      languageRef.current = sessionMode !== 'coding' ? 'notes' : language
       sessionRef.current = created.session_id
       // /sessions reuses a CREATED/ACTIVE/PAUSED session; only a newly CREATED
       // session needs /start (a paused session would 409 and must open paused).
@@ -827,7 +827,8 @@ export default function useLiveInterview() {
       }
       const isPaused = state.status === 'paused'
       const sessionMode = state.mode || 'coding'
-      const serverLang = sessionMode === 'discussion' ? 'notes' : state.language
+      const isNonCoding = sessionMode !== 'coding'
+      const serverLang = isNonCoding ? 'notes' : state.language
       modeRef.current = sessionMode
       setMode(sessionMode)
       setRole(state.role || null)
@@ -859,7 +860,7 @@ export default function useLiveInterview() {
           : 0
       const localDraft = readLiveSessionDraft(state.session_id)
       const draftLang =
-        sessionMode === 'discussion'
+        isNonCoding
           ? 'notes'
           : typeof localDraft?.language === 'string' && localDraft.language
             ? localDraft.language
@@ -873,7 +874,7 @@ export default function useLiveInterview() {
         localDraft !== null &&
         typeof localDraft.code === 'string' &&
         !draftMatchesServer &&
-        (sessionMode === 'discussion' || draftLang !== serverLang || localDraft.code !== serverCode)
+        (isNonCoding || draftLang !== serverLang || localDraft.code !== serverCode)
       const hasLocalWhiteboardDraft =
         sessionMode === 'discussion' &&
         localDraft !== null &&
@@ -920,10 +921,10 @@ export default function useLiveInterview() {
         mode: sessionMode,
         role: state.role || null,
       })
-      setExecutionEnabled(!!state.execution_enabled && sessionMode !== 'discussion')
+      setExecutionEnabled(!!state.execution_enabled && sessionMode === 'coding')
       setLanguage(resolvedLang)
       const nextCodeByLang =
-        sessionMode === 'discussion'
+        isNonCoding
           ? { notes: resumedCode }
           : { ...(state.initial_code || {}), [resolvedLang]: resumedCode }
       codeByLangRef.current = nextCodeByLang
@@ -1241,7 +1242,7 @@ export default function useLiveInterview() {
       pausedRef.current ||
       endedRef.current ||
       wrapUpRef.current ||
-      modeRef.current === 'discussion'
+      modeRef.current !== 'coding'
     )
       return
     runningRef.current = true
@@ -1274,7 +1275,7 @@ export default function useLiveInterview() {
   const askCopilot = useCallback(async (prompt) => {
     const sid = sessionRef.current
     const trimmed = (prompt || '').trim()
-    // Discussion sessions have no assistant server-side; never open the stream.
+    // Non-coding sessions have no assistant server-side; never open the stream.
     if (
       !sid ||
       !trimmed ||
@@ -1282,7 +1283,7 @@ export default function useLiveInterview() {
       pausedRef.current ||
       endedRef.current ||
       wrapUpRef.current ||
-      modeRef.current === 'discussion'
+      modeRef.current !== 'coding'
     )
       return false
     copilotBusyRef.current = true
@@ -1426,7 +1427,7 @@ export default function useLiveInterview() {
         pausedRef.current ||
         endedRef.current ||
         wrapUpRef.current ||
-        modeRef.current === 'discussion'
+        modeRef.current !== 'coding'
       ) {
         return
       }

@@ -3,6 +3,7 @@ import { FENCE_LANG, LANG_LABEL, MODE_LABEL } from './interviewConfig'
 const RUBRIC_ORDER = {
   coding: ['problem_solving', 'code_quality', 'communication', 'ai_collaboration'],
   discussion: ['problem_framing', 'architecture_depth', 'tradeoffs_edge_cases', 'communication'],
+  behavioral: ['story_structure_star', 'ownership_impact', 'reflection_growth', 'communication'],
 }
 
 const RUBRIC_LABEL = {
@@ -13,6 +14,9 @@ const RUBRIC_LABEL = {
   problem_framing: 'Problem Framing',
   architecture_depth: 'Architecture & Domain Depth',
   tradeoffs_edge_cases: 'Trade-offs & Edge Cases',
+  story_structure_star: 'STAR Story Structure',
+  ownership_impact: 'Ownership & Impact',
+  reflection_growth: 'Reflection & Growth',
 }
 
 export function rubricLabelFor(key) {
@@ -74,6 +78,8 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
   const scored = getScoredRubric(debrief?.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
   const isDiscussion = mode === 'discussion'
+  const isBehavioral = mode === 'behavioral'
+  const isNonCoding = isDiscussion || isBehavioral
   const lines = [`# ${title || debrief?.problem?.title || 'Interview Debrief'}`, '']
 
   const meta = []
@@ -84,7 +90,7 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
   if (debrief?.problem?.difficulty) {
     meta.push(`- **Difficulty:** ${debrief.problem.difficulty}`)
   }
-  if (!isDiscussion && debrief?.language) {
+  if (!isNonCoding && debrief?.language) {
     meta.push(`- **Language:** ${LANG_LABEL[debrief.language] || debrief.language}`)
   }
   if (overallPercent !== null) {
@@ -129,9 +135,12 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
   }
 
   const finalCode = typeof debrief?.final_code === 'string' ? debrief.final_code : ''
-  lines.push(isDiscussion ? '## Design Notes' : '## Submitted Code', '')
+  lines.push(
+    isBehavioral ? '## Story Notes' : isDiscussion ? '## Design Notes' : '## Submitted Code',
+    ''
+  )
   if (finalCode.trim()) {
-    if (isDiscussion) {
+    if (isNonCoding) {
       lines.push(finalCode.trimEnd(), '')
     } else {
       const fence = FENCE_LANG[debrief?.language] || ''
@@ -139,9 +148,11 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     }
   } else {
     lines.push(
-      isDiscussion
-        ? '_No design notes were saved for this session._'
-        : '_No submitted code was saved for this session._',
+      isBehavioral
+        ? '_No story notes were saved for this session._'
+        : isDiscussion
+          ? '_No design notes were saved for this session._'
+          : '_No submitted code was saved for this session._',
       ''
     )
   }
@@ -167,7 +178,7 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
   }
 
   const copilotLog = Array.isArray(debrief?.copilot_log) ? debrief.copilot_log : []
-  if (!isDiscussion || copilotLog.length > 0) {
+  if (!isNonCoding || copilotLog.length > 0) {
     lines.push('## AI Assistant', '')
     if (copilotLog.length > 0) {
       for (const entry of copilotLog) {

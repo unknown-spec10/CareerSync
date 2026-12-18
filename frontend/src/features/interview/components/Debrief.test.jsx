@@ -293,4 +293,67 @@ describe('Debrief', () => {
     expect(screen.getByText('Legacy text only')).toBeInTheDocument()
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
   })
+
+  it('renders and exports a behavioral STAR debrief with Story notes and four STAR categories', async () => {
+    const user = userEvent.setup()
+    const behavioralDebrief = {
+      session_id: 'sess-beh-1',
+      status: 'READY',
+      language: 'notes',
+      final_code: 'Situation: Q3 roadmap conflict.\nAction: Ran trade-off review.\nResult: Shipped on time.',
+      transcript: [
+        { role: 'interviewer', ts: '00:45', text: 'Tell me about the conflict.' },
+        { role: 'candidate', ts: '02:10', text: 'I aligned both leads around customer retention metrics.' },
+      ],
+      executive_summary: 'Clear STAR arc with measurable business impact.',
+      rubric: {
+        story_structure_star: { score: 4.5, max: 5, summary: 'Concise Situation, Task, Action, Result.' },
+        ownership_impact: { score: 4.0, max: 5, summary: 'Clear individual decisions and metrics.' },
+        reflection_growth: { score: 3.5, max: 5, summary: 'Named one concrete follow-up habit.' },
+        communication: { score: 5.0, max: 5, summary: 'Direct and easy to follow.' },
+      },
+      key_moments: [
+        { id: 'm1', timestamp: '02:10', headline: 'Anchored on retention metrics', code_diff: '', note: 'Resolved stalemate.' },
+      ],
+      study_plan: [{ title: 'Deepen reflection', detail: 'State what you would change earlier.' }],
+    }
+
+    render(
+      <Debrief
+        title="Resolve a Cross-Functional Roadmap Conflict"
+        mode="behavioral"
+        role={{ source: 'manual', title: 'Product Manager', company: null, skills: [] }}
+        debrief={behavioralDebrief}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('STAR Story Structure')).toBeInTheDocument()
+    expect(screen.getByText('Ownership & Impact')).toBeInTheDocument()
+    expect(screen.getByText('Reflection & Growth')).toBeInTheDocument()
+    expect(screen.getByText('Communication')).toBeInTheDocument()
+    expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'AI Assistant' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Product Manager — Behavioral \(STAR\)/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: 'Story notes' }))
+    expect(screen.getByText(/Q3 roadmap conflict/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+    expect(whiteboardViewerSpy).not.toHaveBeenCalled()
+
+    const md = buildDebriefMarkdown({
+      title: 'Resolve a Cross-Functional Roadmap Conflict',
+      debrief: behavioralDebrief,
+      mode: 'behavioral',
+      role: { title: 'Product Manager' },
+    })
+    expect(md).toContain('- **Interview type:** Behavioral (STAR)')
+    expect(md).not.toContain('- **Language:**')
+    expect(md).toContain('### STAR Story Structure — 4.5 / 5 (90%)')
+    expect(md).toContain('### Ownership & Impact — 4.0 / 5 (80%)')
+    expect(md).toContain('### Reflection & Growth — 3.5 / 5 (70%)')
+    expect(md).toContain('## Story Notes')
+    expect(md).toContain('Situation: Q3 roadmap conflict.')
+    expect(md).not.toContain('## AI Assistant')
+  })
 })

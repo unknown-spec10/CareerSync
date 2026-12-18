@@ -15,12 +15,21 @@ from app.db.live_interview import LiveProblem, LiveSession
 from app.live_interview.problems import BANK_DIR, CASE_IDS, PROBLEMS, harness_for
 from app.live_interview.seed import seed_live_problems
 
-# The four starter scenarios the role-first lobby ships.
+# The four starter discussion scenarios and six curated behavioral STAR scenarios.
 DISCUSSION_SLUGS = {
     "notification-webhook-system",
     "rag-pipeline-architecture",
     "realtime-dashboard-architecture",
     "production-latency-incident",
+}
+
+BEHAVIORAL_SLUGS = {
+    "cross-functional-roadmap-conflict",
+    "leading-under-ambiguity",
+    "recovering-from-a-failure",
+    "resolving-team-conflict",
+    "prioritizing-competing-deadlines",
+    "mentoring-and-raising-the-bar",
 }
 
 
@@ -43,11 +52,16 @@ def test_seed_is_idempotent_and_complete():
             row = db.get(LiveProblem, slug)
             assert row is not None
             assert row.title == spec["title"]
-            assert (
-                row.mode == spec["mode"] == ("discussion" if slug in DISCUSSION_SLUGS else "coding")
+            expected_mode = (
+                "discussion"
+                if slug in DISCUSSION_SLUGS
+                else "behavioral"
+                if slug in BEHAVIORAL_SLUGS
+                else "coding"
             )
+            assert row.mode == spec["mode"] == expected_mode
             assert row.statement.strip(), slug
-            if spec["mode"] == "discussion":
+            if spec["mode"] in ("discussion", "behavioral"):
                 # No editor, no runner: nothing to start from and no case
                 # contract to validate against.
                 assert row.starter_code == {}

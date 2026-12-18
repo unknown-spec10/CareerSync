@@ -62,7 +62,7 @@ from .limiter import (
     check_live_start_limits,
 )
 from .problems import (
-    DISCUSSION,
+    CODING,
     ROLE_CATALOG,
     ROLE_SKILLS_KEY,
     best_problem_for_role,
@@ -391,9 +391,9 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     problem = db.get(LiveProblem, data.problem_slug)
     if problem is None:
         raise HTTPException(status_code=404, detail=f"problem '{data.problem_slug}' not found")
-    mode = problem.mode or "coding"
-    if mode == DISCUSSION:
-        # No editor, no runner: the workspace's notes pane speaks "notes".
+    mode = problem.mode or CODING
+    if mode != CODING:
+        # No editor, no runner: non-coding modes use the scratchpad notes pane.
         language = "notes"
     else:
         language = data.language
@@ -883,7 +883,7 @@ def execute_code(
         if session.mode and session.mode != "coding":
             raise HTTPException(
                 status_code=400,
-                detail="Code execution is not available in discussion mode.",
+                detail=f"Code execution is not available in {session.mode} mode.",
             )
         if session.status != "active":
             raise HTTPException(

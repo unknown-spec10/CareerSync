@@ -45,6 +45,16 @@ const RANKED = [
     match_strength: 'general',
     why: 'No stack tags matched — this is from the general practice set.',
   },
+  {
+    id: 'cross-functional-roadmap-conflict',
+    title: 'Resolve a Cross-Functional Roadmap Conflict',
+    difficulty: 'medium',
+    duration_sec: 1800,
+    mode: 'behavioral',
+    matched_skills: ['priorities', 'trade-offs'],
+    match_strength: 'role',
+    why: 'Generalist role — behavioral practice covering priorities, trade offs.',
+  },
 ]
 
 const PROBLEMS = RANKED.map(({ id, title, difficulty, duration_sec, mode }) => ({
@@ -140,6 +150,29 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.getAllByText('Design a RAG Pipeline').length).toBeGreaterThan(0)
     expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
     expect(screen.getByText(/Notes, not code/i)).toBeInTheDocument()
+  })
+
+  it('switching to Behavioral (STAR) updates expectations and hides the language picker', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const toggle = await screen.findByRole('button', { name: /Behavioral \(STAR\)/i })
+    await user.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Resolve a Cross-Functional Roadmap Conflict').length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
+    expect(screen.getByText(/One story, on its own clock/i)).toBeInTheDocument()
+    expect(screen.getByText(/STAR follow-up probing/i)).toBeInTheDocument()
+  })
+
+  it('pre-selects behavioral mode and scenario from AI Guru practice link', async () => {
+    renderPage('/dashboard/interview?problem=cross-functional-roadmap-conflict&mode=behavioral')
+
+    const toggle = await screen.findByRole('button', { name: /Behavioral \(STAR\)/i })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByText('Resolve a Cross-Functional Roadmap Conflict').length).toBeGreaterThan(0)
+    expect(screen.queryByLabelText('Programming language')).not.toBeInTheDocument()
   })
 
   it('offers Resume by default and warns that abandoning forfeits the credits', async () => {

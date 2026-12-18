@@ -116,3 +116,18 @@ def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
     stored = db.query(Applicant).filter_by(user_id=1).first().candidate_profile
     assert stored["sessions_count"] == 2
     assert stored["generated_from_session_id"] == newest.id
+
+
+def test_build_practice_links_routes_behavioral_weaknesses_to_behavioral_mode():
+    links = ai_guru_module.build_practice_links(
+        [
+            "Needs clearer STAR structure when describing cross-functional conflict",
+            "Could demonstrate stronger personal ownership and leadership under ambiguity",
+            "Improve communication during stakeholder disagreements",
+        ]
+    )
+    assert len(links) == 3
+    for link in links:
+        assert link["mode"] == "behavioral"
+        assert link["url"] == f"/dashboard/interview?problem={link['problem_slug']}&mode=behavioral"
+    assert len({link["problem_slug"] for link in links}) == 3

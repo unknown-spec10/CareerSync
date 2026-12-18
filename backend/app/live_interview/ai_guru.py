@@ -23,7 +23,7 @@ from ..core.time import utcnow
 from ..db import Applicant, LiveDebrief, LiveProblem, LiveSession, LiveTurn
 from .adapters import debrief_missing_concepts, debrief_weak_skills
 from .evaluation import parse_json_object
-from .problems import CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
+from .problems import BEHAVIORAL, CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
 
 logger = logging.getLogger(__name__)
 
@@ -310,6 +310,50 @@ def generate_live_ai_guru_profile(
         return None
 
 
+_BEHAVIORAL_KEYWORDS = (
+    "star",
+    "behavioral",
+    "behavioural",
+    "leadership",
+    "conflict",
+    "ownership",
+    "communication",
+    "stakeholder",
+    "mentor",
+    "coaching",
+    "influence",
+    "cross-functional",
+    "prioritiz",
+    "ambiguity",
+    "reflection",
+    "accountability",
+    "disagreement",
+    "storytelling",
+    "teamwork",
+    "collaboration",
+)
+
+_BEHAVIORAL_KEYWORD_SLUGS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("roadmap", "cross-functional", "stakeholder", "influence", "alignment"),
+        "cross-functional-roadmap-conflict",
+    ),
+    (("ambigu", "leadership", "initiative", "decision", "ownership"), "leading-under-ambiguity"),
+    (
+        ("failure", "mistake", "postmortem", "accountability", "reflection", "recover"),
+        "recovering-from-a-failure",
+    ),
+    (
+        ("conflict", "disagree", "teammate", "manager", "pushback", "communication"),
+        "resolving-team-conflict",
+    ),
+    (
+        ("prioritiz", "deadline", "competing", "scope", "resource"),
+        "prioritizing-competing-deadlines",
+    ),
+    (("mentor", "coach", "growth", "feedback", "teamwork", "bar"), "mentoring-and-raising-the-bar"),
+)
+
 _DISCUSSION_KEYWORDS = (
     "system design",
     "architecture",
@@ -362,6 +406,23 @@ def _prefer_unused_slug(ranked: list[dict], used_slugs: set[str]) -> str | None:
 def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: int) -> str:
     """Deterministically map a weakness description to a problem slug in PROBLEMS."""
     lower = weakness.lower()
+
+    if any(kw in lower for kw in _BEHAVIORAL_KEYWORDS):
+        ranked_behavioral = rank_problems(
+            {"title": weakness, "skills": [weakness]}, mode=BEHAVIORAL
+        )
+        if ranked_behavioral and ranked_behavioral[0]["score"] > 0:
+            chosen = _prefer_unused_slug(ranked_behavioral, used_slugs)
+            if chosen:
+                return chosen
+        for keywords, slug in _BEHAVIORAL_KEYWORD_SLUGS:
+            if slug in PROBLEMS and slug not in used_slugs and any(kw in lower for kw in keywords):
+                return slug
+        for row in ranked_behavioral:
+            if row["id"] in PROBLEMS and row["id"] not in used_slugs:
+                return row["id"]
+        if ranked_behavioral:
+            return ranked_behavioral[0]["id"]
 
     if any(kw in lower for kw in _DISCUSSION_KEYWORDS):
         ranked_discussion = rank_problems(
