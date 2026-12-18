@@ -236,6 +236,7 @@ Cloud Run edit cannot alter pricing.
 | `LIVE_INTERVIEW_COST` | 10 | Flat credits charged once at live-session create (`backend/app/live_interview/sessions.py`); CREATED/ACTIVE reuse never re-charges, and turns/copilot are unmetered |
 | `LEARNING_PATH_GENERATION_COST` | 10 | Credits per learning path |
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
+| `COVER_LETTER_GENERATION_COST` | 2 | Credits per AI cover letter draft |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
 | `DEFAULT_WEEKLY_CREDITS` | 60 | Opening balance (also the literal `60` used when the account is created on first upload) |
 | `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap for every account; `<= 0` disables it |

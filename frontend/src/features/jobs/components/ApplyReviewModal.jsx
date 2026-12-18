@@ -10,11 +10,11 @@ import {
   Upload,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 
-const MAX_COVER_LETTER_LENGTH = 5000
 const MAX_DISPLAY_SKILLS = 6
 
 function extractSkillNames(skills) {
@@ -56,7 +56,6 @@ export default function ApplyReviewModal({
   onClose,
   onSubmit,
 }) {
-  const coverLetterId = useId()
   const profileSkillsHeadingId = useId()
   const [coverLetter, setCoverLetter] = useState('')
   const [profile, setProfile] = useState(initialProfile)
@@ -203,7 +202,7 @@ export default function ApplyReviewModal({
       }}
       title="Review your application"
       size="md"
-      className="!max-w-[580px]"
+      className="!max-w-[660px]"
       showCloseButton={!isSubmitting}
       closeOnOverlayClick={!isSubmitting}
       closeOnEscape={!isSubmitting}
@@ -436,29 +435,20 @@ export default function ApplyReviewModal({
         )}
 
         {/* Cover Letter Section */}
-        <div>
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <label htmlFor={coverLetterId} className="text-sm font-medium text-ink">
-              Cover Letter (Optional)
-            </label>
-            <span className="text-xs font-medium tabular-nums text-ink-muted">
-              {coverLetter.length.toLocaleString()} / {MAX_COVER_LETTER_LENGTH.toLocaleString()}
-            </span>
-          </div>
-          <textarea
-            id={coverLetterId}
-            rows={4}
-            maxLength={MAX_COVER_LETTER_LENGTH}
-            value={coverLetter}
-            onChange={(e) => setCoverLetter(e.target.value)}
-            disabled={isSubmitting}
-            placeholder="Share a brief note about why you're excited for this role and how your background fits..."
-            className="app-textarea w-full resize-none"
-          />
-          <p className="mt-2 text-caption text-ink-muted">
-            You can withdraw this application later in My Applications and re-apply while the role is open.
-          </p>
-        </div>
+        <CoverLetterComposer
+          jobId={job.id}
+          value={coverLetter}
+          onChange={setCoverLetter}
+          disabled={isSubmitting}
+          canGenerate={profileReady}
+          generateDisabledReason={
+            missingApplicantProfile
+              ? 'Upload your resume in your profile first to draft a cover letter with AI.'
+              : ''
+          }
+          rows={6}
+          helperText="You can withdraw this application later in My Applications and re-apply while the role is open."
+        />
       </div>
     </Modal>
   )

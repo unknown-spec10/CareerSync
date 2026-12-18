@@ -211,6 +211,11 @@ class _ExternalApplicationFieldsMixin:
     def _validate_notes(cls, value: str | None) -> str | None:
         return _normalize_optional_text(value, max_length=5000, label="Student notes")
 
+    @field_validator("cover_letter")
+    @classmethod
+    def _validate_cover_letter(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Cover letter")
+
     @field_validator("interview_date", mode="before")
     @classmethod
     def _validate_interview_date(cls, value: Any) -> datetime | None:
@@ -227,6 +232,7 @@ class ExternalJobApplicationCreate(_ExternalApplicationFieldsMixin, BaseModel):
     salary_range: str | None = None
     interview_date: datetime | None = None
     student_notes: str | None = None
+    cover_letter: str | None = None
 
 
 class StudentApplicationUpdate(_ExternalApplicationFieldsMixin, BaseModel):
@@ -239,6 +245,61 @@ class StudentApplicationUpdate(_ExternalApplicationFieldsMixin, BaseModel):
     external_title: str | None = None
     external_company: str | None = None
     external_url: str | None = None
+    cover_letter: str | None = None
+
+
+
+CoverLetterTone = Literal["professional", "enthusiastic", "concise"]
+CoverLetterLength = Literal["short", "medium", "detailed"]
+
+
+class CoverLetterGenerateRequest(BaseModel):
+    """Request payload for inline AI cover letter generation."""
+
+    job_id: int | None = None
+    job_title: str | None = None
+    company_name: str | None = None
+    job_description: str | None = None
+    tone: CoverLetterTone = "professional"
+    length: CoverLetterLength = "medium"
+
+    @field_validator("tone", "length", mode="before")
+    @classmethod
+    def _normalize_preset(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("job_title")
+    @classmethod
+    def _validate_job_title(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=255, label="Job title")
+
+    @field_validator("company_name")
+    @classmethod
+    def _validate_company_name(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=255, label="Company name")
+
+    @field_validator("job_description")
+    @classmethod
+    def _validate_job_description(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Job description")
+
+    @model_validator(mode="after")
+    def _validate_role_context(self) -> "CoverLetterGenerateRequest":
+        if self.job_id is None and (not self.job_title or not self.company_name):
+            raise ValueError("Provide either job_id or both job_title and company_name")
+        return self
+
+
+class CoverLetterGenerateResponse(BaseModel):
+    """Generated cover letter draft and updated credit balance."""
+
+    cover_letter: str
+    tone: CoverLetterTone
+    length: CoverLetterLength
+    credits_charged: int
+    credits_remaining: int
 
 
 # Resume library schemas

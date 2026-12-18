@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
+  Calendar, Check, CheckCircle, Clock, Copy, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -179,6 +179,14 @@ function ApplicationCard({
   statusPending,
 }) {
   const [showCoverLetter, setShowCoverLetter] = useState(false)
+  const [copiedCoverLetter, setCopiedCoverLetter] = useState(false)
+  const copyTimerRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -319,9 +327,44 @@ function ApplicationCard({
               )}
             </button>
             {showCoverLetter && (
-              <p className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 text-caption text-ink-muted whitespace-pre-wrap break-words">
-                {coverLetterText}
-              </p>
+              <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 space-y-2">
+                <p className="max-h-48 overflow-y-auto text-caption text-ink-muted whitespace-pre-wrap break-words">
+                  {coverLetterText}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-hairline">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard?.writeText(coverLetterText)
+                        setCopiedCoverLetter(true)
+                        if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+                        copyTimerRef.current = setTimeout(() => setCopiedCoverLetter(false), 1500)
+                      } catch {
+                        // Clipboard unavailable in restricted context
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2 py-1 text-xs font-medium text-ink transition-colors hov-surface cursor-pointer"
+                  >
+                    {copiedCoverLetter ? (
+                      <Check className="w-3 h-3 text-success-ink" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-ink-muted" aria-hidden="true" />
+                    )}
+                    <span>{copiedCoverLetter ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  {isExternal && onOpenDetails && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetails(app)}
+                      className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2 py-1 text-xs font-medium text-primary-700 dark:text-primary-300 transition-colors hov-surface cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}
