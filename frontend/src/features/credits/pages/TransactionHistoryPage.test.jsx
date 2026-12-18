@@ -3,6 +3,7 @@ import { render, screen, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import TransactionHistoryPage from './TransactionHistoryPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -410,5 +411,13 @@ describe('TransactionHistoryPage', () => {
     const refundBadge = refundRow.querySelector('.rounded-card')
     expect(refundBadge.className).toContain('text-success-ink')
     expect(refundBadge.className).toContain('bg-success/10')
+  })
+
+  it('maintains sequential heading levels from h1 title to h2 Summary section', async () => {
+    api.get.mockResolvedValue({ data: transactions })
+    const { container } = renderPage()
+
+    await screen.findByRole('heading', { level: 2, name: 'Summary' })
+    expectSequentialHeadings(container)
   })
 })

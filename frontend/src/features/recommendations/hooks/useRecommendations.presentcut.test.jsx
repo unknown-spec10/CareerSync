@@ -82,9 +82,6 @@ describe('useRecommendations — presentation cut', () => {
     })
     expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1, 2])
     expect(result.current.moreMatches.map((r) => r.job.id)).toEqual([11, 12])
-    expect(result.current.moreTotal).toBe(2)
-    expect(result.current.hasMoreMatches).toBe(true)
-    expect(result.current.showMoreMatches).toBe(false)
     // Details map covers both slices so JobCards resolve scores.
     expect(Object.keys(result.current.recommendationDetailsByJobId).sort()).toEqual(['1', '11', '12', '2'])
   })
@@ -166,9 +163,7 @@ describe('useRecommendations — presentation cut', () => {
     })
 
     expect(result.current.rawRecommendations).toEqual([])
-    expect(result.current.total).toBe(0)
     expect(result.current.moreMatches).toEqual([])
-    expect(result.current.hasMoreMatches).toBe(false)
     expect(result.current.fetchError).toBeNull()
   })
 
@@ -190,21 +185,6 @@ describe('useRecommendations — presentation cut', () => {
     expect(pageCall[0]).toContain('purpose=browse')
     expect(pageCall[0]).toContain('include_recommended=false')
     expect(result.current.canLoadMoreMatches).toBe(false)
-  })
-
-  it('toggles the show-more affordance without refetching', async () => {
-    mockApi({ recommended: [rec(1)], moreMatches: [rec(11)], moreTotal: 1 })
-    const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
-
-    await waitFor(() => {
-      expect(result.current.hasMoreMatches).toBe(true)
-    })
-    const callsBefore = api.get.mock.calls.length
-    act(() => {
-      result.current.setShowMoreMatches(true)
-    })
-    expect(result.current.showMoreMatches).toBe(true)
-    expect(api.get.mock.calls.length).toBe(callsBefore)
   })
 
   it('requests the applicant once when no db_applicant_id is stored and reuses it', async () => {

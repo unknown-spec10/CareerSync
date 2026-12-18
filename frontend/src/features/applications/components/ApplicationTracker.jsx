@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  Calendar, CheckCircle, Clock, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
+  Calendar, Check, CheckCircle, Clock, Copy, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
+import Heading from '../../../shared/components/Heading'
+import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 
 /**
  * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
@@ -23,7 +25,7 @@ export function formatCalendarDate(value, { includeYear = false } = {}) {
     : { month: 'short', day: 'numeric' })
 }
 
-const STAGE_OPTIONS = [
+export const STAGE_OPTIONS = [
   { value: 'applied', label: 'Applied' },
   { value: 'interviewing', label: 'Interviewing' },
   { value: 'offered', label: 'Offered' },
@@ -32,8 +34,8 @@ const STAGE_OPTIONS = [
 ]
 
 // Lane definitions. Order is the rendered column order and the order the
-// status→lane mapping is applied in. Kept local: no module imports the lane or
-// label tables, so they are an implementation detail of this board.
+// status→lane mapping is applied in. STAGE_OPTIONS is exported for the shared
+// application form; the lane/label tables remain private to this board.
 //
 // Colour is carried by the dot and the count badge only; every lane header
 // keeps the same hairline, so five lanes do not read as five products.
@@ -132,7 +134,7 @@ function CompanyLogo({ company }) {
     .join('')
     .toUpperCase()
   return (
-    <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-card border border-hairline bg-surface-sunken text-caption font-bold text-ink-muted">
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-card border border-hairline bg-surface-sunken text-caption font-bold text-ink-muted">
       {initials || '?'}
     </div>
   )
@@ -142,7 +144,7 @@ function SkeletonCard() {
   return (
     <div className="surface-card p-4 animate-pulse">
       <div className="flex items-start gap-3 mb-3">
-        <div className="w-10 h-10 rounded-card bg-surface-sunken flex-shrink-0" />
+        <div className="w-10 h-10 rounded-card bg-surface-sunken shrink-0" />
         <div className="flex-1 space-y-2">
           <div className="h-4 bg-surface-sunken rounded-card w-3/4" />
           <div className="h-3 bg-surface-sunken rounded-card w-1/2" />
@@ -178,6 +180,15 @@ function ApplicationCard({
   statusPending,
 }) {
   const [showCoverLetter, setShowCoverLetter] = useState(false)
+  const [copiedCoverLetter, setCopiedCoverLetter] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const copyTimerRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
   // The API returns `applied_at`; the old field names stay as fallbacks so an
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
@@ -230,7 +241,7 @@ function ApplicationCard({
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <CompanyLogo company={app.company || app.company_name} />
             <div className="min-w-0 flex-1">
-              <h4 className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
+              <Heading level={3} className="font-semibold text-caption text-ink leading-tight line-clamp-2" title={app.job_title || app.title}>
                 {hasJobId ? (
                   <Link
                     to={`/job/${app.job_id}`}
@@ -241,7 +252,7 @@ function ApplicationCard({
                 ) : (
                   roleTitle
                 )}
-              </h4>
+              </Heading>
               <p className="text-caption text-ink-muted truncate" title={app.company || app.company_name}>
                 {app.company || app.company_name || 'Company not listed'}
               </p>
@@ -318,9 +329,47 @@ function ApplicationCard({
               )}
             </button>
             {showCoverLetter && (
-              <p className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 text-caption text-ink-muted whitespace-pre-wrap break-words">
-                {coverLetterText}
-              </p>
+              <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-2.5 space-y-2">
+                <p className="max-h-48 overflow-y-auto text-caption text-ink-muted whitespace-pre-wrap break-words">
+                  {coverLetterText}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-hairline">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextToClipboard(coverLetterText)
+                      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+                      if (!ok) {
+                        setCopiedCoverLetter(false)
+                        setCopyFailed(true)
+                        copyTimerRef.current = setTimeout(() => setCopyFailed(false), 1500)
+                        return
+                      }
+                      setCopyFailed(false)
+                      setCopiedCoverLetter(true)
+                      copyTimerRef.current = setTimeout(() => setCopiedCoverLetter(false), 1500)
+                    }}
+                    className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2 py-1 text-xs font-medium text-ink transition-colors hov-surface cursor-pointer"
+                  >
+                    {copiedCoverLetter ? (
+                      <Check className="w-3 h-3 text-success-ink" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-ink-muted" aria-hidden="true" />
+                    )}
+                    <span>{copyFailed ? 'Copy failed' : copiedCoverLetter ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  {isExternal && onOpenDetails && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetails(app)}
+                      className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2 py-1 text-xs font-medium text-primary-700 dark:text-primary-300 transition-colors hov-surface cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -452,10 +501,10 @@ export default function ApplicationTracker({
           >
             {/* Column Header */}
             <div className="flex items-center justify-between pb-3 border-b border-hairline">
-              <h3 className="font-semibold text-caption text-ink flex items-center gap-2">
+              <Heading level={2} className="font-semibold text-caption text-ink flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-pill ${lane.dotClass}`} />
                 {lane.label}
-              </h3>
+              </Heading>
               <StatusBadge
                 size="sm"
                 tone={lane.tone}

@@ -243,7 +243,7 @@ def test_storage_path_resolution_relative_consistency(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "FILE_STORAGE_PATH", rel_path)
     assert LocalFileStorage().base_path == target_dir
 
-    response = misc_mod.serve_static_file("avatars/1/avatar.png", current_user=object())
+    response = misc_mod.serve_static_file("avatars/1/avatar.png")
     assert Path(response.path).resolve() == avatar_file
 
     # Verify fresh module startup (config + deps.DATA_ROOT) resolves relative FILE_STORAGE_PATH
@@ -293,7 +293,7 @@ def test_storage_path_resolution_absolute_consistency(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "FILE_STORAGE_PATH", abs_path)
     assert LocalFileStorage().base_path == target_dir
 
-    response = misc_mod.serve_static_file("avatars/2/avatar.png", current_user=object())
+    response = misc_mod.serve_static_file("avatars/2/avatar.png")
     assert Path(response.path).resolve() == avatar_file
 
     env = os.environ.copy()

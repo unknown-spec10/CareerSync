@@ -178,3 +178,42 @@ def test_answer_ai_guru_question_handles_missing_resume_and_no_mock_sessions(db,
     system_prompt = captured["messages"][0]["content"]
     assert '"has_resume": false' in system_prompt
     assert '"skills": []' in system_prompt
+
+
+def test_build_practice_links_routes_behavioral_weaknesses_to_behavioral_mode():
+    links = ai_guru_module.build_practice_links(
+        [
+            "Needs clearer STAR structure when describing cross-functional conflict",
+            "Could demonstrate stronger personal ownership and leadership under ambiguity",
+            "Improve communication during stakeholder disagreements",
+        ]
+    )
+    assert len(links) == 3
+    for link in links:
+        assert link["mode"] == "behavioral"
+        assert link["url"] == f"/dashboard/interview?problem={link['problem_slug']}&mode=behavioral"
+    assert len({link["problem_slug"] for link in links}) == 3
+
+
+def test_practice_links_do_not_hijack_generic_communication_or_substrings():
+    links = ai_guru_module.build_practice_links(
+        [
+            "Communication",
+            "Needs a better startup checklist",
+            "Storytelling and framing under pressure",
+            "system design tradeoffs",
+        ]
+    )
+    modes = {link["weakness"]: link["mode"] for link in links}
+    assert modes["Communication"] != "behavioral"
+    assert modes["Needs a better startup checklist"] != "behavioral"
+    assert modes["Storytelling and framing under pressure"] != "behavioral"
+    assert modes["system design tradeoffs"] == "discussion"
+
+
+def test_adapters_expose_behavioral_star_labels():
+    from app.live_interview.adapters import RUBRIC_LABELS
+
+    assert RUBRIC_LABELS["story_structure_star"] == "STAR Story Structure"
+    assert RUBRIC_LABELS["ownership_impact"] == "Ownership & Impact"
+    assert RUBRIC_LABELS["reflection_growth"] == "Reflection & Growth"

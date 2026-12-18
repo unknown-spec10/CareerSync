@@ -9,6 +9,7 @@ import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -61,6 +62,7 @@ export default function AiGuruPage() {
   const [coachInput, setCoachInput] = useState('')
   const [coachMessages, setCoachMessages] = useState([])
   const [coachBusy, setCoachBusy] = useState(false)
+  const [coachAnnouncement, setCoachAnnouncement] = useState('')
   const coachBusyRef = useRef(false)
   const [clearingHistory, setClearingHistory] = useState(false)
   const clearingHistoryRef = useRef(false)
@@ -128,25 +130,29 @@ export default function AiGuruPage() {
     setCoachMessages((prev) => [...prev, userMsg])
     setCoachInput('')
     setCoachBusy(true)
+    setCoachAnnouncement('AI Guru is thinking…')
     try {
       const res = await api.post('/api/interview/ai-guru/coach', {
         question,
         history: nextHistory,
       })
+      const answer = (res.data?.answer || '').trim()
       if (Array.isArray(res.data?.messages)) {
         setCoachMessages(res.data.messages)
+        setCoachAnnouncement(answer)
+      } else if (answer) {
+        setCoachMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: 'assistant', text: answer },
+        ])
+        setCoachAnnouncement(answer)
       } else {
-        const answer = (res.data?.answer || '').trim()
-        if (answer) {
-          setCoachMessages((prev) => [
-            ...prev,
-            { id: `a-${Date.now()}`, role: 'assistant', text: answer },
-          ])
-        }
+        setCoachAnnouncement('')
       }
     } catch (err) {
       setCoachMessages((prev) => prev.filter((m) => m.id !== userMsg.id))
       setCoachInput(question)
+      setCoachAnnouncement('')
       toast.error(getApiError(err, 'AI Guru could not answer right now.'))
     } finally {
       coachBusyRef.current = false
@@ -226,9 +232,16 @@ export default function AiGuruPage() {
         </div>
       </div>
 
+      <LiveRegion message={coachAnnouncement} />
+
       {coachOpen && (
         <div id="ai-guru-coach-panel" className="mt-4 space-y-4">
-          <div className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5 space-y-4">
+          <div
+            role="log"
+            aria-label="AI Guru conversation"
+            aria-live="off"
+            className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5 space-y-4"
+          >
             {coachMessages.length === 0 ? (
               <p className="text-caption leading-relaxed text-ink-muted">
                 {profile
@@ -289,15 +302,18 @@ export default function AiGuruPage() {
             <input
               type="text"
               value={coachInput}
-              onChange={(e) => setCoachInput(e.target.value)}
-              disabled={coachBusy}
+              onChange={(e) => {
+                if (!coachBusy) setCoachInput(e.target.value)
+              }}
+              readOnly={coachBusy}
+              aria-busy={coachBusy}
               aria-label="Ask AI Guru a follow-up question"
               placeholder={
                 profile
                   ? 'Ask a follow-up about your interview habits...'
                   : 'Ask a question about your resume or upcoming interviews...'
               }
-              className="app-input flex-1"
+              className={`app-input flex-1 ${coachBusy ? 'opacity-60' : ''}`}
             />
             <button
               type="submit"

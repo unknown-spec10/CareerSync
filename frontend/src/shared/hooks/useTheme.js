@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from 'react'
  * The inline script in index.html performs the same two writes before first
  * paint so a stored override never flashes the wrong scheme.
  */
-export const THEME_STORAGE_KEY = 'theme'
+const THEME_STORAGE_KEY = 'theme'
 const DARK_QUERY = '(prefers-color-scheme: dark)'
 
 const systemPrefersDark = () => {

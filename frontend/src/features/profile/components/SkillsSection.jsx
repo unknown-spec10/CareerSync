@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Code, X } from 'lucide-react'
+import Heading from '../../../shared/components/Heading'
 
 /**
  * Skills & Tech Stack with inline chip addition and removal in edit mode.
@@ -25,7 +26,7 @@ export default function SkillsSection({
         <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
           <Code className="w-5 h-5 text-primary-600 dark:text-primary-400" />
         </div>
-        <h3 className="app-section-title">Skills & Tech Stack</h3>
+        <Heading level={2} variant="section">Skills & Tech Stack</Heading>
       </div>
       <p className="text-caption text-ink-muted mb-5">
         {editing

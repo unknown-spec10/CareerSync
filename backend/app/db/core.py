@@ -60,6 +60,15 @@ class User(Base):
     verification_token_created_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime, nullable=True
     )
+    # Verified primary email change flow: the active email stays unchanged until
+    # the 6-digit code sent to pending_email is confirmed.
+    pending_email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    pending_email_token: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, unique=True, index=True
+    )
+    pending_email_created_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime, nullable=True
+    )
     password_reset_token: Mapped[str | None] = mapped_column(
         String(255), nullable=True, unique=True, index=True
     )

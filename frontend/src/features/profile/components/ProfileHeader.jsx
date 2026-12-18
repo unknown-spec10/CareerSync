@@ -158,7 +158,7 @@ export default function ProfileHeader({
             <h1 className="app-page-title">My Profile</h1>
             <p className="app-page-subtitle">Manage your academic and professional identity</p>
           </div>
-          <div className="relative group w-20 h-20 flex-shrink-0">
+          <div className="relative group w-20 h-20 shrink-0">
             <div className="w-full h-full rounded-pill overflow-hidden border-2 border-surface-raised shadow-soft bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
               {profile.profile_picture_url ? (
                 <img

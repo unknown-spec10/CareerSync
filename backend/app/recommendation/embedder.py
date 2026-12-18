@@ -30,9 +30,6 @@ class GeminiEmbeddingUnavailable(Exception):
     """
 
 
-# Canonical alias for new code; ranking.py keeps catching the legacy name.
-EmbeddingUnavailable = GeminiEmbeddingUnavailable
-
 # ``ApplicantEmbedding.embedding_model`` is the cache *variant* of the row, not a model
 # name: "document" is the full resume summary and "_skills" the skills-only text. It is
 # half of the unique key ``(applicant_id, embedding_model)``, so every writer and reader

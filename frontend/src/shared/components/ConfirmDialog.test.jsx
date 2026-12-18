@@ -63,4 +63,12 @@ describe('ConfirmDialog — shared confirmation pattern (replaces window.confirm
     // No AlertTriangle icon rendered — assert by checking no svg with lucide-alert-triangle class
     expect(document.querySelector('.lucide-alert-triangle')).toBeNull()
   })
+
+  it('forwards the error prop into the dialog alert banner', () => {
+    setup({ error: 'Delete failed. Please try again.' })
+    const dialog = screen.getByRole('dialog')
+    const alert = dialog.querySelector('[role="alert"]')
+    expect(alert).toBeInTheDocument()
+    expect(alert).toHaveTextContent('Delete failed. Please try again.')
+  })
 })

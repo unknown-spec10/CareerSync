@@ -23,6 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from sqlalchemy import select
+
 from app.config import CREDIT_CONFIG
 from app.db import CanonicalSkill, SessionLocal, SystemConfiguration
 
@@ -44,14 +46,16 @@ def seed_canonical_skills(db):
         meta = metadata.get(name_lower, {})
         display_name = (meta.get("display_name") or name_lower).strip()
 
-        existing = db.query(CanonicalSkill).filter(CanonicalSkill.name == display_name).first()
+        existing = db.scalars(
+            select(CanonicalSkill).where(CanonicalSkill.name == display_name)
+        ).first()
         if not existing:
             # Also match case-insensitively to avoid duplicate lowercase variants
-            existing = (
-                db.query(CanonicalSkill)
-                .filter(func_lower(CanonicalSkill.name) == display_name.lower())
-                .first()
-            )
+            existing = db.scalars(
+                select(CanonicalSkill).where(
+                    func_lower(CanonicalSkill.name) == display_name.lower()
+                )
+            ).first()
 
         if existing:
             existing.aliases = sorted(set((existing.aliases or []) + [name_lower]))
@@ -91,11 +95,17 @@ def seed_system_configuration(db):
     seeded = []
 
     lp_cost = CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
-    if not db.query(SystemConfiguration).filter_by(key="learning_path_generation_cost").first():
+    if not db.scalars(
+        select(SystemConfiguration).where(
+            SystemConfiguration.key == "learning_path_generation_cost"
+        )
+    ).first():
         db.add(SystemConfiguration(key="learning_path_generation_cost", value=lp_cost))
         seeded.append(f"learning_path_generation_cost={lp_cost}")
 
-    if not db.query(SystemConfiguration).filter_by(key="dynamic_subtopic_taxonomy").first():
+    if not db.scalars(
+        select(SystemConfiguration).where(SystemConfiguration.key == "dynamic_subtopic_taxonomy")
+    ).first():
         db.add(SystemConfiguration(key="dynamic_subtopic_taxonomy", value={}))
         seeded.append("dynamic_subtopic_taxonomy={}")
 

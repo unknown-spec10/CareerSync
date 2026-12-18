@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.core.credit_service import (  # noqa: E402
@@ -62,29 +63,26 @@ def find_reserved_spends(
 ) -> list[CreditTransaction]:
     """Spend rows still marked reserved and older than the grace period."""
     cutoff = utcnow() - timedelta(minutes=max(0, older_than_minutes))
-    rows = (
-        db.query(CreditTransaction)
-        .filter(
+    rows = db.scalars(
+        select(CreditTransaction)
+        .where(
             CreditTransaction.transaction_type == "spend",
             CreditTransaction.created_at <= cutoff,
         )
         .order_by(CreditTransaction.id)
-        .all()
-    )
+    ).all()
     reserved = [row for row in rows if _reservation_state(row) == RESERVATION_RESERVED]
     return reserved[:limit] if limit else reserved
 
 
 def _existing_release(db: Session, spend_id: int) -> CreditTransaction | None:
-    return (
-        db.query(CreditTransaction)
-        .filter(
+    return db.scalars(
+        select(CreditTransaction).where(
             CreditTransaction.transaction_type == "refund",
             CreditTransaction.reference_id == spend_id,
             CreditTransaction.reference_type == RELEASE_REFERENCE_TYPE,
         )
-        .first()
-    )
+    ).first()
 
 
 def reconcile(
@@ -96,7 +94,9 @@ def reconcile(
     """Refund (or list, when ``apply`` is false) orphaned reserved charges."""
     outcomes: list[dict] = []
     for spend in find_reserved_spends(db, older_than_minutes=older_than_minutes, limit=limit):
-        account = db.query(CreditAccount).filter(CreditAccount.id == spend.account_id).first()
+        account = db.scalars(
+            select(CreditAccount).where(CreditAccount.id == spend.account_id)
+        ).first()
         if account is None:
             outcomes.append({"spend_id": spend.id, "status": "skipped_no_account"})
             continue
