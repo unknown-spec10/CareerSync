@@ -396,6 +396,31 @@ describe('MyLearningPathsPage', () => {
     expect(screen.queryByText('System Design & SQL Interview Prep')).not.toBeInTheDocument()
   })
 
+  it('renders an accessible >= 28x28 Clear search button and returns focus to the search input', async () => {
+    seedApplicant()
+    api.get.mockResolvedValue({ data: [path] })
+    const user = userEvent.setup()
+
+    renderPage()
+
+    expect(await screen.findByText('Python & SQL Learning Path')).toBeInTheDocument()
+
+    const searchInput = screen.getByRole('searchbox', { name: /search learning paths/i })
+    expect(searchInput).toHaveClass('pr-10')
+    expect(screen.queryByRole('button', { name: /clear search/i })).not.toBeInTheDocument()
+
+    await user.type(searchInput, 'Python')
+
+    const clearButton = screen.getByRole('button', { name: /clear search/i })
+    expect(clearButton).toHaveClass('min-h-7', 'min-w-7', 'focus-visible:ring-2')
+
+    await user.click(clearButton)
+
+    expect(searchInput).toHaveValue('')
+    expect(searchInput).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /clear search/i })).not.toBeInTheDocument()
+  })
+
   it('opens the Create Learning Path drawer from empty state, submits manual goal, and navigates to the new path', async () => {
     seedApplicant()
     api.get.mockImplementation((url) => {

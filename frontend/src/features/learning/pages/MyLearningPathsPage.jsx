@@ -50,6 +50,7 @@ const MyLearningPathsPage = () => {
     // console.error on the losers. A ref guards synchronously, exactly like
     // the complete/restore guard above.
     const deleteInFlightRef = useRef(false)
+    const searchInputRef = useRef(null)
     const toast = useToast()
 
     useEffect(() => {
@@ -270,19 +271,23 @@ const MyLearningPathsPage = () => {
                                 aria-hidden="true"
                             />
                             <input
+                                ref={searchInputRef}
                                 type="search"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 placeholder="Search by title or skill..."
                                 aria-label="Search learning paths"
-                                className="app-input-sm pl-10 pr-8"
+                                className="app-input-sm pl-10 pr-10 [&::-webkit-search-cancel-button]:appearance-none"
                             />
                             {searchQuery && (
                                 <button
                                     type="button"
-                                    onClick={() => setSearchQuery('')}
+                                    onClick={() => {
+                                        setSearchQuery('')
+                                        searchInputRef.current?.focus()
+                                    }}
                                     aria-label="Clear search"
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
+                                    className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-7 min-w-7 items-center justify-center rounded text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                                 >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
