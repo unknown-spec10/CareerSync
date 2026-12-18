@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useResumeUpload } from './useResumeUpload'
 
-vi.mock('../../../shared/api/api', () => ({
+vi.mock('../api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-import api from '../../../shared/api/api'
+import api from '../api/api'
 
 const resumeFile = () => new File(['resume'], 'resume.pdf', { type: 'application/pdf' })
 

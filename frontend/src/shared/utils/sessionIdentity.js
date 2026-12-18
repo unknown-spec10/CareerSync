@@ -40,7 +40,7 @@ const decodePayload = (token) => {
  * a non-JWT token (tests, an older opaque credential) cannot contradict a
  * payload, and callers treat that as "no identity to check against".
  */
-export const tokenSubject = (token) => {
+const tokenSubject = (token) => {
   const subject = decodePayload(token)?.sub
   if (subject === undefined || subject === null || subject === '') return null
   return String(subject)
