@@ -194,5 +194,51 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
     }
   }
 
+  const refSolution = debrief?.reference_solution
+  if (refSolution && typeof refSolution === 'object') {
+    const guide = typeof refSolution.guide_markdown === 'string' ? refSolution.guide_markdown.trim() : ''
+    const summary = typeof refSolution.summary === 'string' ? refSolution.summary.trim() : ''
+    const edgeCases = typeof refSolution.edge_cases === 'string' ? refSolution.edge_cases.trim() : ''
+    const codeMap = refSolution.code && typeof refSolution.code === 'object' ? refSolution.code : {}
+
+    if (isDiscussion) {
+      if (summary || guide) {
+        lines.push('## Model Architecture', '')
+        if (summary) lines.push(summary, '')
+        if (guide) lines.push(guide, '')
+      }
+    } else {
+      const preferredLang =
+        debrief?.language && typeof codeMap[debrief.language] === 'string'
+          ? debrief.language
+          : ['python', 'javascript', 'cpp'].find((lang) => typeof codeMap[lang] === 'string') || ''
+      const refCode = preferredLang ? codeMap[preferredLang].trimEnd() : ''
+
+      if (summary || guide || refCode || refSolution.time_complexity || refSolution.space_complexity) {
+        lines.push('## Reference Solution', '')
+        const complexityMeta = []
+        if (refSolution.time_complexity) {
+          complexityMeta.push(`- **Time complexity:** ${refSolution.time_complexity}`)
+        }
+        if (refSolution.space_complexity) {
+          complexityMeta.push(`- **Space complexity:** ${refSolution.space_complexity}`)
+        }
+        if (complexityMeta.length > 0) {
+          lines.push(...complexityMeta, '')
+        }
+        if (summary) lines.push(summary, '')
+        if (refCode) {
+          const fence = FENCE_LANG[preferredLang] || preferredLang
+          const langLabel = LANG_LABEL[preferredLang] || preferredLang
+          lines.push(`### Optimal Implementation (${langLabel})`, '', `\`\`\`${fence}`, refCode, '```', '')
+        }
+        if (edgeCases) {
+          lines.push(`**Key edge cases:** ${edgeCases}`, '')
+        }
+        if (guide) lines.push(guide, '')
+      }
+    }
+  }
+
   return `${lines.join('\n').trimEnd()}\n`
 }

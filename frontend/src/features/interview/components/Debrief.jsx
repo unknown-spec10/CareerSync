@@ -1,5 +1,16 @@
 import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, ClipboardCheck, Copy, Download, RotateCcw, Search } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ClipboardCheck,
+  Clock,
+  Copy,
+  Cpu,
+  Download,
+  Info,
+  RotateCcw,
+  Search,
+} from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
@@ -11,9 +22,15 @@ import {
   getScoredRubric,
   rubricLabelFor,
 } from '../utils/debriefExport'
-import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
+import { LANGS, LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
 import { copyTextToClipboard } from '../../../shared/utils/clipboard'
+
+const REFERENCE_LANG_SHORT = {
+  python: 'Python',
+  javascript: 'JavaScript',
+  cpp: 'C++',
+}
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
@@ -54,6 +71,7 @@ export default function Debrief({
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedTurn, setHighlightedTurn] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [refCopied, setRefCopied] = useState(false)
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
   const whiteboardSummaryId = useId()
@@ -61,6 +79,40 @@ export default function Debrief({
   const isDiscussion = mode === 'discussion'
   const isBehavioral = mode === 'behavioral'
   const isNonCoding = isDiscussion || isBehavioral
+  const referenceSolution =
+    !isBehavioral && debrief.reference_solution && typeof debrief.reference_solution === 'object'
+      ? debrief.reference_solution
+      : null
+  const referenceCodeMap = useMemo(
+    () =>
+      referenceSolution?.code && typeof referenceSolution.code === 'object'
+        ? referenceSolution.code
+        : {},
+    [referenceSolution]
+  )
+  const availableRefLangs = useMemo(
+    () => LANGS.filter((l) => typeof referenceCodeMap[l.value] === 'string' && referenceCodeMap[l.value].trim()),
+    [referenceCodeMap]
+  )
+  const defaultRefLang = useMemo(() => {
+    if (availableRefLangs.some((l) => l.value === debrief.language)) {
+      return debrief.language
+    }
+    return availableRefLangs[0]?.value || 'python'
+  }, [availableRefLangs, debrief.language])
+
+  const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
+  const [refLang, setRefLang] = useState(defaultRefLang)
+  const [compareMode, setCompareMode] = useState(finalCode.trim() ? 'split' : 'reference')
+
+  useEffect(() => {
+    setRefLang(defaultRefLang)
+  }, [defaultRefLang, debrief.session_id])
+
+  useEffect(() => {
+    setCompareMode(finalCode.trim() ? 'split' : 'reference')
+  }, [debrief.session_id, finalCode])
+
   const transcript = useMemo(
     () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
     [debrief.transcript]
@@ -69,7 +121,6 @@ export default function Debrief({
     () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
     [debrief.copilot_log]
   )
-  const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
   const whiteboardScene =
     isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
       ? debrief.whiteboard.scene_json
@@ -160,6 +211,21 @@ export default function Debrief({
     }
   }
 
+  const activeReferenceCode = referenceCodeMap[refLang] || ''
+  const copyReference = async () => {
+    const textToCopy = isDiscussion
+      ? referenceSolution?.guide_markdown || ''
+      : activeReferenceCode
+    if (!textToCopy) return
+    try {
+      await navigator.clipboard.writeText(textToCopy)
+      setRefCopied(true)
+      setTimeout(() => setRefCopied(false), 1500)
+    } catch {
+      /* clipboard may be blocked in insecure contexts */
+    }
+  }
+
   const scored = getScoredRubric(debrief.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
   const weakestKey = scored.reduce(
@@ -175,14 +241,19 @@ export default function Debrief({
     { id: 'overview', label: 'Overview' },
     { id: 'transcript', label: 'Transcript' },
     { id: 'code', label: isBehavioral ? 'Story notes' : isDiscussion ? 'Design notes' : 'Submitted code' },
+    ...(referenceSolution
+      ? [{ id: 'reference', label: isDiscussion ? 'Model architecture' : 'Reference solution' }]
+      : []),
     ...(!isNonCoding || copilotLog.length > 0
       ? [{ id: 'copilot', label: 'AI Assistant' }]
       : []),
   ]
 
+  const isWideSplit = activeTab === 'reference' && compareMode === 'split'
+
   return (
     <div className="min-h-screen bg-canvas text-ink font-body py-12 px-4">
-      <div className="max-w-4xl mx-auto">
+      <div className={`${isWideSplit ? 'max-w-6xl' : 'max-w-4xl'} mx-auto transition-[max-width]`}>
         <header className="mb-8">
           <div className="flex flex-wrap items-start justify-between gap-6">
             <div className="min-w-0 flex-1">
@@ -579,6 +650,235 @@ export default function Debrief({
               </Suspense>
             )}
           </TabPanel>
+
+          {referenceSolution && (
+            <TabPanel value="reference" className="surface-card p-6 md:p-8 mb-8 space-y-5">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <h2 className="app-section-title">
+                {isDiscussion ? 'Model architecture' : 'Reference solution'}
+              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                {!isDiscussion && availableRefLangs.length > 0 && (
+                  <div
+                    role="group"
+                    aria-label="Reference language"
+                    className="inline-flex items-center rounded-card border border-hairline bg-surface-sunken p-1"
+                  >
+                    {availableRefLangs.map((lang) => {
+                      const active = refLang === lang.value
+                      return (
+                        <button
+                          key={lang.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setRefLang(lang.value)}
+                          className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                            active
+                              ? 'bg-primary-600 text-white dark:bg-primary-500'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {REFERENCE_LANG_SHORT[lang.value] || lang.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {(!isDiscussion || finalCode.trim()) && (
+                  <div
+                    role="group"
+                    aria-label="Comparison view"
+                    className="inline-flex items-center rounded-card border border-hairline bg-surface-sunken p-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={compareMode === 'split'}
+                      onClick={() => setCompareMode('split')}
+                      className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                        compareMode === 'split'
+                          ? 'bg-surface-raised text-ink shadow-sm'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Side-by-side
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={compareMode === 'reference'}
+                      onClick={() => setCompareMode('reference')}
+                      className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                        compareMode === 'reference'
+                          ? 'bg-surface-raised text-ink shadow-sm'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {isDiscussion ? 'Guide only' : 'Reference only'}
+                    </button>
+                  </div>
+                )}
+
+                {((isDiscussion && referenceSolution.guide_markdown) || activeReferenceCode) && (
+                  <button
+                    type="button"
+                    onClick={() => void copyReference()}
+                    className="app-btn-secondary app-btn-sm"
+                  >
+                    {refCopied ? (
+                      <Check size={15} aria-hidden="true" />
+                    ) : (
+                      <Copy size={15} aria-hidden="true" />
+                    )}
+                    <span>
+                      {refCopied ? 'Copied' : isDiscussion ? 'Copy guide' : 'Copy reference'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {(referenceSolution.time_complexity ||
+              referenceSolution.space_complexity ||
+              referenceSolution.summary) && (
+              <div className="rounded-card border border-hairline bg-surface-sunken px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                {!isDiscussion &&
+                  (referenceSolution.time_complexity || referenceSolution.space_complexity) && (
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                      {referenceSolution.time_complexity && (
+                        <span className="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-3 py-1 text-caption font-medium text-primary-600 dark:text-primary-400 tabular-nums">
+                          <Clock size={14} aria-hidden="true" />
+                          <span>Time: {referenceSolution.time_complexity}</span>
+                        </span>
+                      )}
+                      {referenceSolution.space_complexity && (
+                        <span className="inline-flex items-center gap-1.5 rounded-pill border border-hairline bg-surface-raised px-3 py-1 text-caption font-medium text-primary-600 dark:text-primary-400 tabular-nums">
+                          <Cpu size={14} aria-hidden="true" />
+                          <span>Space: {referenceSolution.space_complexity}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                {referenceSolution.summary && (
+                  <div className="text-caption text-ink-muted text-pretty">
+                    <Markdown text={referenceSolution.summary} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isDiscussion ? (
+              <div
+                className={`grid gap-6 ${
+                  compareMode === 'split' && finalCode.trim()
+                    ? 'grid-cols-1 lg:grid-cols-2'
+                    : 'grid-cols-1'
+                }`}
+              >
+                {compareMode === 'split' && finalCode.trim() && (
+                  <div className="flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
+                    <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                      Your scratchpad notes
+                    </h3>
+                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
+                      {finalCode}
+                    </pre>
+                  </div>
+                )}
+                <div className="rounded-card border border-hairline bg-surface-raised p-5 text-body text-ink">
+                  <Markdown text={referenceSolution.guide_markdown || ''} />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div
+                  className={`grid gap-5 ${
+                    compareMode === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {compareMode === 'split' && (
+                    <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
+                      <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
+                        <span className="text-caption font-semibold text-ink">
+                          Your submission (
+                          {REFERENCE_LANG_SHORT[debrief.language] ||
+                            LANG_LABEL[debrief.language] ||
+                            debrief.language ||
+                            'Python'}
+                          )
+                        </span>
+                      </div>
+                      {finalCode.trim() ? (
+                        <Suspense
+                          fallback={
+                            <div className="flex h-[420px] items-center justify-center font-mono text-caption text-ink-muted">
+                              Loading code viewer…
+                            </div>
+                          }
+                        >
+                          <DebriefCodeViewer
+                            language={debrief.language || 'python'}
+                            code={finalCode}
+                            className="h-[420px] w-full overflow-hidden bg-canvas"
+                          />
+                        </Suspense>
+                      ) : (
+                        <div className="flex h-[420px] items-center justify-center p-6 text-center text-caption text-ink-muted">
+                          No submitted code was saved for this session.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
+                    <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
+                      <span className="text-caption font-semibold text-ink">
+                        Optimal reference ({REFERENCE_LANG_SHORT[refLang] || refLang})
+                      </span>
+                      {referenceSolution.time_complexity && (
+                        <span className="font-mono text-caption text-primary-600 dark:text-primary-400">
+                          {referenceSolution.time_complexity}
+                        </span>
+                      )}
+                    </div>
+                    <Suspense
+                      fallback={
+                        <div className="flex h-[420px] items-center justify-center font-mono text-caption text-ink-muted">
+                          Loading code viewer…
+                        </div>
+                      }
+                    >
+                      <DebriefCodeViewer
+                        language={refLang}
+                        code={activeReferenceCode}
+                        className="h-[420px] w-full overflow-hidden bg-canvas"
+                      />
+                    </Suspense>
+                  </div>
+                </div>
+
+                {referenceSolution.edge_cases && (
+                  <div className="flex items-start gap-2.5 border-t border-hairline pt-4 text-caption text-ink-muted">
+                    <Info
+                      size={16}
+                      className="mt-0.5 shrink-0 text-primary-600 dark:text-primary-400"
+                      aria-hidden="true"
+                    />
+                    <p className="text-pretty">
+                      <strong className="font-semibold text-ink">Key edge cases: </strong>
+                      {referenceSolution.edge_cases}
+                    </p>
+                  </div>
+                )}
+
+                {referenceSolution.guide_markdown && (
+                  <div className="border-t border-hairline pt-5 text-body text-ink">
+                    <Markdown text={referenceSolution.guide_markdown} />
+                  </div>
+                )}
+              </>
+            )}
+            </TabPanel>
+          )}
 
           <TabPanel
             value="copilot"

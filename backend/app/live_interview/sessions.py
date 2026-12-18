@@ -64,6 +64,8 @@ from .limiter import (
 )
 from .problems import (
     CODING,
+    DISCUSSION,
+    PROBLEMS,
     ROLE_CATALOG,
     ROLE_SKILLS_KEY,
     best_problem_for_role,
@@ -653,6 +655,7 @@ def _session_copilot_log(notepad: Notepad) -> list[dict]:
 def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
     problem = db.get(LiveProblem, session.problem_id)
     notepad = Notepad(**(session.notepad or {}))
+    catalog_entry = PROBLEMS.get(session.problem_id)
     return {
         "problem": (
             {
@@ -669,6 +672,7 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         "whiteboard": notepad.whiteboard_state.model_dump(mode="json"),
         "transcript": _session_transcript(db, session),
         "copilot_log": _session_copilot_log(notepad),
+        "reference_solution": catalog_entry["reference_solution"] if catalog_entry else None,
     }
 
 

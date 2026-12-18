@@ -2146,3 +2146,126 @@ def test_behavioral_session_uses_notes_blocks_runner_and_copilot_and_scores_star
         "reflection_growth",
         "communication",
     }
+
+
+def test_reference_solution_hidden_until_debrief_ready_and_present_on_reopen(env, monkeypatch):
+    client = env["client"]
+    created = _create(client, slug="rate-limiter", language="python")
+    assert created.status_code == 200, created.text
+    assert "reference_solution" not in created.json()
+    sid = created.json()["session_id"]
+
+    # Active hydration and NOT_ENDED debrief must never leak reference solutions.
+    for path in (
+        "/api/live-interview/active",
+        f"/api/live-interview/{sid}",
+        f"/api/live-interview/{sid}/debrief",
+    ):
+        resp = client.get(path)
+        assert resp.status_code == 200, resp.text
+        assert "reference_solution" not in resp.json()
+
+    assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert "reference_solution" not in client.get(f"/api/live-interview/{sid}/debrief").json()
+
+    assert client.post(f"/api/live-interview/{sid}/pause").status_code == 200
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert "reference_solution" not in client.get(f"/api/live-interview/{sid}/debrief").json()
+
+    assert client.post(f"/api/live-interview/{sid}/resume").status_code == 200
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/end",
+            json={"final_code": "class RateLimiter:\n    pass\n"},
+        ).status_code
+        == 200
+    )
+
+    grading_calls = 0
+    coding_payload = {
+        "executive_summary": "Good baseline, optimize per-call cleanup.",
+        "rubric": {
+            "problem_solving": {"score": 4, "max": 5, "summary": "Sound logic."},
+            "code_quality": {"score": 3.5, "max": 5, "summary": "Clean code."},
+            "communication": {"score": 4, "max": 5, "summary": "Clear."},
+            "ai_collaboration": {"score": 4, "max": 5, "summary": "Used hints well."},
+        },
+        "key_moments": [
+            {
+                "id": "m1",
+                "timestamp": "00:10",
+                "headline": "Outlined sliding window",
+                "code_diff": "",
+                "note": "Explained cutoff eviction.",
+            }
+        ],
+        "study_plan": [{"title": "Sliding windows", "detail": "Practice deque eviction."}],
+    }
+
+    def fake_debrief(**_kwargs):
+        nonlocal grading_calls
+        grading_calls += 1
+        return {"content": json.dumps(coding_payload)}
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fake_debrief)
+    first = client.get(f"/api/live-interview/{sid}/debrief")
+    assert first.status_code == 200, first.text
+    first_body = first.json()
+    assert first_body["status"] == "READY"
+    ref = first_body["reference_solution"]
+    assert ref is not None
+    assert ref["time_complexity"] == "O(1) amortized"
+    assert ref["space_complexity"]
+    assert ref["summary"]
+    assert ref["edge_cases"]
+    assert ref["guide_markdown"]
+    assert set(ref["code"]) == {"python", "javascript", "cpp"}
+    assert "class RateLimiter" in ref["code"]["python"]
+    assert grading_calls == 1
+
+    # Reopening a previously completed READY debrief serves reference_solution without re-grading.
+    reopened = client.get(f"/api/live-interview/{sid}/debrief")
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["status"] == "READY"
+    assert reopened.json()["reference_solution"] == ref
+    assert grading_calls == 1
+
+
+def test_discussion_debrief_returns_model_architecture_reference(env, monkeypatch):
+    client = env["client"]
+    sid = _started_session(env, slug="notification-webhook-system", language="notes")
+    assert "reference_solution" not in client.get("/api/live-interview/active").json()
+    assert (
+        client.post(
+            f"/api/live-interview/{sid}/end",
+            json={"final_code": "Outbox -> Kafka -> Delivery workers with DLQ."},
+        ).status_code
+        == 200
+    )
+
+    discussion_payload = {
+        "executive_summary": "Solid webhook architecture.",
+        "rubric": {
+            "problem_framing": {"score": 4, "max": 5, "summary": "Clear scope."},
+            "architecture_depth": {"score": 4, "max": 5, "summary": "Good components."},
+            "tradeoffs_edge_cases": {"score": 4, "max": 5, "summary": "Addressed retries."},
+            "communication": {"score": 4.5, "max": 5, "summary": "Structured."},
+        },
+        "key_moments": [],
+        "study_plan": [{"title": "Tenant isolation", "detail": "Review circuit breakers."}],
+    }
+    monkeypatch.setattr(
+        llm_router,
+        "generate_chat_completion",
+        lambda **_kwargs: {"content": json.dumps(discussion_payload)},
+    )
+    resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "READY"
+    ref = body["reference_solution"]
+    assert ref is not None
+    assert ref["code"] == {}
+    assert ref["summary"]
+    assert "HMAC-SHA256" in ref["guide_markdown"]
