@@ -4,6 +4,7 @@ import { authHeaders, endpointUrl } from '../../../shared/api/endpoints'
 import { streamNamedSse } from '../../../shared/api/streamNamedSse'
 import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
+import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 import { SpeechSynthesisTTS } from '../audio/ttsAdapter'
 import { BrowserSTT } from './useBrowserSpeech'
 import useAudioRecorder from './useAudioRecorder'
@@ -1347,11 +1348,7 @@ export default function useLiveInterview() {
 
   const copySnippet = useCallback(
     async (prompt, text) => {
-      try {
-        await navigator.clipboard.writeText(text)
-      } catch {
-        /* clipboard may be blocked; still log the intent */
-      }
+      await copyTextToClipboard(text)
       const sid = sessionRef.current
       if (sid) {
         void api

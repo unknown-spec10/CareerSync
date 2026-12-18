@@ -10,6 +10,7 @@ import {
 } from '../utils/debriefExport'
 import { LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 import { hasWhiteboardElements } from '../utils/whiteboardScene'
+import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 
 // Debrief report, built from the same primitives as every other app page:
 // app-page-title + eyebrow header, surface-card sections, app-btn actions
@@ -129,12 +130,10 @@ export default function Debrief({
 
   const copyFinalCode = async () => {
     if (!finalCode) return
-    try {
-      await navigator.clipboard.writeText(finalCode)
+    const ok = await copyTextToClipboard(finalCode)
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard may be blocked in insecure contexts */
     }
   }
 
