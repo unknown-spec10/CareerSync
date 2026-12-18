@@ -19,6 +19,7 @@ from ..db import (
     Job,
     JobApplication,
     Upload,
+    User,
     UserFeedback,
     active_job_criteria,
 )
@@ -44,7 +45,7 @@ def apply_to_job(
     job_id: int,
     application_data: JobApplicationCreate,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Student applies to a job.
 
@@ -176,7 +177,7 @@ def apply_to_job(
 def create_external_job_application(
     payload: ExternalJobApplicationCreate,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Log an external (off-platform) job application for the current student."""
     applicant = latest_applicant_for_user(db, current_user.id)

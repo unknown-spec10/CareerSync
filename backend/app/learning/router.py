@@ -19,7 +19,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
-from ..db import Applicant, LearningPath
+from ..db import Applicant, LearningPath, User
 from ..live_interview.common import get_owned_live_session
 from ..schemas import (
     LearningPathGenerateRequest,
@@ -146,7 +146,7 @@ def _get_owned_learning_path(
 def trigger_generate_learning_path(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """
     Generate a personalized learning path based on the completed mock interview session.
@@ -165,7 +165,7 @@ def trigger_generate_learning_path(
 def trigger_standalone_learning_path(
     payload: LearningPathGenerateRequest,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Generate a standalone learning path from a custom goal or a job's missing skills.
 
@@ -195,7 +195,7 @@ def trigger_standalone_learning_path(
 def get_learning_path_by_id(
     path_id: int,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """
     Retrieve a learning path by ID. Verified against logged-in user.
@@ -210,7 +210,7 @@ def get_learning_path_by_id(
 def get_learning_path_by_session(
     session_id: str,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Resolve the active path already generated for a session, if any.
 
@@ -238,9 +238,9 @@ def get_learning_path_by_session(
 def get_learning_paths_by_applicant(
     applicant_id: int,
     db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
-    current_user=Depends(require_role("student")),
 ):
     """
     Retrieve a page of learning paths for a given applicant, newest first.
@@ -295,7 +295,7 @@ def update_learning_path_progress(
     path_id: int,
     payload: LearningPathProgressUpdate,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Toggle or set completion for a single item in a learning path."""
     path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
@@ -336,7 +336,7 @@ def rename_learning_path(
     path_id: int,
     payload: LearningPathTitleUpdate,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Rename a learning path title."""
     path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
@@ -356,7 +356,7 @@ def rename_learning_path(
 def mark_learning_path_completed(
     path_id: int,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Mark a learning path as completed."""
     path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
@@ -379,7 +379,7 @@ def mark_learning_path_completed(
 def soft_delete_learning_path(
     path_id: int,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Soft delete a learning path (deletes permanently after 30 days)."""
     path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
@@ -400,7 +400,7 @@ def soft_delete_learning_path(
 def restore_learning_path(
     path_id: int,
     db: Annotated[DBSession, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Restore a soft-deleted learning path."""
     path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
