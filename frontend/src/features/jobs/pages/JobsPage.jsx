@@ -168,7 +168,6 @@ export default function JobsPage() {
     canLoadMoreMatches,
     moreLoading,
     loadMoreMatches,
-    hasMore: recsHasMore,
     loading: recsLoading,
     fetchError: recsError,
     needsResume,
@@ -280,7 +279,7 @@ export default function JobsPage() {
   // the applied-status read are one incident when the API is down, so they share
   // the surface instead of stacking two notices with the same text.
   const fetchError = jobsError || recsError || appliedStatusError
-  const hasMore = isPersonalizedMode ? recsHasMore : jobsHasMore
+  const hasMore = isPersonalizedMode ? false : jobsHasMore
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
