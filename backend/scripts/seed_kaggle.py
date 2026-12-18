@@ -336,6 +336,8 @@ def load_to_db(out_dir: Path) -> None:
     Commits in batches so partial progress persists across runs.
     """
     sys.path.insert(0, str(REPO_ROOT / "backend"))
+    from sqlalchemy import select  # noqa: E402
+
     from app.auth import get_password_hash  # noqa: E402
     from app.db import (  # noqa: E402
         Applicant,
@@ -357,15 +359,21 @@ def load_to_db(out_dir: Path) -> None:
     db = SessionLocal()
     # One hash for all seed users (shared password) instead of ~2000 bcrypt rounds.
     pw_hash = get_password_hash("12345678")
-    existing_emails = {row[0] for row in db.query(User.email).all()}
-    emp_by_name = {name: eid for eid, name in db.query(Employer.id, Employer.company_name).all()}
-    job_keys = {(row[0], row[1]) for row in db.query(Job.title, Job.employer_id).all()}
-    existing_applicant_keys = {row[0] for row in db.query(Applicant.applicant_id).all() if row[0]}
-    applicant_ids = {
-        row[0]: row[1] for row in db.query(Applicant.applicant_id, Applicant.id).all() if row[0]
+    existing_emails = set(db.scalars(select(User.email)).all())
+    emp_by_name = {
+        name: eid for eid, name in db.execute(select(Employer.id, Employer.company_name)).all()
     }
-    record_applicants = {row[0] for row in db.query(LLMParsedRecord.applicant_id).all()}
-    credited_applicants = {row[0] for row in db.query(CreditAccount.applicant_id).all()}
+    job_keys = {(row[0], row[1]) for row in db.execute(select(Job.title, Job.employer_id)).all()}
+    existing_applicant_keys = {
+        aid for aid in db.scalars(select(Applicant.applicant_id)).all() if aid
+    }
+    applicant_ids = {
+        row[0]: row[1]
+        for row in db.execute(select(Applicant.applicant_id, Applicant.id)).all()
+        if row[0]
+    }
+    record_applicants = set(db.scalars(select(LLMParsedRecord.applicant_id)).all())
+    credited_applicants = set(db.scalars(select(CreditAccount.applicant_id)).all())
     seen_job_keys = set()
     stats = defaultdict(int)
 
@@ -378,7 +386,7 @@ def load_to_db(out_dir: Path) -> None:
                 stats["employers_skipped"] += 1
                 continue
             if e["contact_email"] in existing_emails:
-                user = db.query(User).filter_by(email=e["contact_email"]).one()
+                user = db.scalars(select(User).where(User.email == e["contact_email"])).one()
                 stats["users_skipped"] += 1
             else:
                 user = User(
@@ -439,7 +447,7 @@ def load_to_db(out_dir: Path) -> None:
             app_id = applicant_ids.get(a["applicant_key"])
             if app_id is None:
                 if a["email"] in existing_emails:
-                    user = db.query(User).filter_by(email=a["email"]).one()
+                    user = db.scalars(select(User).where(User.email == a["email"])).one()
                     stats["users_skipped"] += 1
                 else:
                     user = User(

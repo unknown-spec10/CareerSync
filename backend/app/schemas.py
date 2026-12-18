@@ -39,6 +39,7 @@ class VerifyCodeRequest(BaseModel):
 class UserResponse(BaseModel):
     id: int
     email: str
+    pending_email: str | None = None
     name: str | None
     phone: str | None = None
     profile_picture_url: str | None = None
@@ -51,6 +52,23 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class EmailChangeRequest(BaseModel):
+    """Request to start a verified primary email change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    new_email: str = Field(..., min_length=3, max_length=255)
+    current_password: str | None = Field(default=None, max_length=256)
+
+
+class EmailChangeConfirmRequest(BaseModel):
+    """6-digit verification code confirming a pending primary email change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., min_length=1, max_length=16)
 
 
 class UserRegisterResponse(UserResponse):
@@ -128,6 +146,17 @@ def _normalize_optional_text(value: str | None, *, max_length: int, label: str) 
     return cleaned
 
 
+def _normalize_required_text(value: str | None, *, max_length: int, label: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(value.split()).strip()
+    if not cleaned:
+        raise ValueError(f"{label} must not be blank")
+    if len(cleaned) > max_length:
+        raise ValueError(f"{label} must be {max_length} characters or fewer")
+    return cleaned
+
+
 def _validate_external_url(value: str | None) -> str | None:
     if value is None:
         return None
@@ -174,7 +203,46 @@ class JobApplicationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ExternalJobApplicationCreate(BaseModel):
+class _ExternalApplicationFieldsMixin:
+    """Shared field validators for external application create and student update schemas."""
+
+    @field_validator("external_title")
+    @classmethod
+    def _validate_title(cls, value: str | None) -> str | None:
+        return _normalize_required_text(value, max_length=255, label="Job title")
+
+    @field_validator("external_company")
+    @classmethod
+    def _validate_company(cls, value: str | None) -> str | None:
+        return _normalize_required_text(value, max_length=255, label="Company name")
+
+    @field_validator("external_url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return _validate_external_url(value)
+
+    @field_validator("salary_range")
+    @classmethod
+    def _validate_salary(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=120, label="Salary range")
+
+    @field_validator("student_notes")
+    @classmethod
+    def _validate_notes(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+
+    @field_validator("cover_letter")
+    @classmethod
+    def _validate_cover_letter(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Cover letter")
+
+    @field_validator("interview_date", mode="before")
+    @classmethod
+    def _validate_interview_date(cls, value: Any) -> datetime | None:
+        return _parse_optional_interview_date(value)
+
+
+class ExternalJobApplicationCreate(_ExternalApplicationFieldsMixin, BaseModel):
     """Create a student-tracked external job application (no internal Job row)."""
 
     external_title: str = Field(..., min_length=1, max_length=255)
@@ -184,49 +252,10 @@ class ExternalJobApplicationCreate(BaseModel):
     salary_range: str | None = None
     interview_date: datetime | None = None
     student_notes: str | None = None
-
-    @field_validator("external_title")
-    @classmethod
-    def _validate_title(cls, value: str) -> str:
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Job title must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Job title must be 255 characters or fewer")
-        return cleaned
-
-    @field_validator("external_company")
-    @classmethod
-    def _validate_company(cls, value: str) -> str:
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Company name must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Company name must be 255 characters or fewer")
-        return cleaned
-
-    @field_validator("external_url")
-    @classmethod
-    def _validate_url(cls, value: str | None) -> str | None:
-        return _validate_external_url(value)
-
-    @field_validator("salary_range")
-    @classmethod
-    def _validate_salary(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=120, label="Salary range")
-
-    @field_validator("student_notes")
-    @classmethod
-    def _validate_notes(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=5000, label="Student notes")
-
-    @field_validator("interview_date", mode="before")
-    @classmethod
-    def _validate_interview_date(cls, value: Any) -> datetime | None:
-        return _parse_optional_interview_date(value)
+    cover_letter: str | None = None
 
 
-class StudentApplicationUpdate(BaseModel):
+class StudentApplicationUpdate(_ExternalApplicationFieldsMixin, BaseModel):
     """Partial update for student tracking fields and external job metadata."""
 
     status: StudentApplicationStatus | None = None
@@ -236,50 +265,61 @@ class StudentApplicationUpdate(BaseModel):
     external_title: str | None = None
     external_company: str | None = None
     external_url: str | None = None
+    cover_letter: str | None = None
 
-    @field_validator("external_title")
-    @classmethod
-    def _validate_title(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Job title must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Job title must be 255 characters or fewer")
-        return cleaned
 
-    @field_validator("external_company")
-    @classmethod
-    def _validate_company(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split()).strip()
-        if not cleaned:
-            raise ValueError("Company name must not be blank")
-        if len(cleaned) > 255:
-            raise ValueError("Company name must be 255 characters or fewer")
-        return cleaned
+CoverLetterTone = Literal["professional", "enthusiastic", "concise"]
+CoverLetterLength = Literal["short", "medium", "detailed"]
 
-    @field_validator("external_url")
-    @classmethod
-    def _validate_url(cls, value: str | None) -> str | None:
-        return _validate_external_url(value)
 
-    @field_validator("salary_range")
-    @classmethod
-    def _validate_salary(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=120, label="Salary range")
+class CoverLetterGenerateRequest(BaseModel):
+    """Request payload for inline AI cover letter generation."""
 
-    @field_validator("student_notes")
-    @classmethod
-    def _validate_notes(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value, max_length=5000, label="Student notes")
+    job_id: int | None = None
+    job_title: str | None = None
+    company_name: str | None = None
+    job_description: str | None = None
+    tone: CoverLetterTone = "professional"
+    length: CoverLetterLength = "medium"
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
-    @field_validator("interview_date", mode="before")
+    @field_validator("tone", "length", mode="before")
     @classmethod
-    def _validate_interview_date(cls, value: Any) -> datetime | None:
-        return _parse_optional_interview_date(value)
+    def _normalize_preset(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("job_title")
+    @classmethod
+    def _validate_job_title(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=255, label="Job title")
+
+    @field_validator("company_name")
+    @classmethod
+    def _validate_company_name(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=255, label="Company name")
+
+    @field_validator("job_description")
+    @classmethod
+    def _validate_job_description(cls, value: str | None) -> str | None:
+        return _normalize_optional_text(value, max_length=5000, label="Job description")
+
+    @model_validator(mode="after")
+    def _validate_role_context(self) -> "CoverLetterGenerateRequest":
+        if self.job_id is None and (not self.job_title or not self.company_name):
+            raise ValueError("Provide either job_id or both job_title and company_name")
+        return self
+
+
+class CoverLetterGenerateResponse(BaseModel):
+    """Generated cover letter draft and updated credit balance."""
+
+    cover_letter: str
+    tone: CoverLetterTone
+    length: CoverLetterLength
+    credits_charged: int
+    credits_remaining: int
 
 
 # Resume library schemas

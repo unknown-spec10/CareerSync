@@ -9,6 +9,7 @@ Import surface is backward compatible: ``from .routers.auth import router``.
 
 from fastapi import APIRouter
 
+from .email_change import router as email_change_router
 from .oauth import router as oauth_router
 from .password_reset import router as password_reset_router
 from .session import router as session_router
@@ -19,6 +20,7 @@ router.include_router(session_router)
 router.include_router(oauth_router)
 router.include_router(password_reset_router)
 router.include_router(verification_router)
+router.include_router(email_change_router)
 
 __all__ = [
     "router",
@@ -26,4 +28,5 @@ __all__ = [
     "oauth_router",
     "password_reset_router",
     "verification_router",
+    "email_change_router",
 ]

@@ -231,7 +231,7 @@ export default function RegisterPage() {
               role="alert"
               className="mb-5 p-4 bg-error/10 border border-error/20 rounded-card flex items-start space-x-3 text-error-ink text-caption font-medium"
             >
-              <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-error-ink" />
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-error-ink" />
               <span>{error}</span>
             </div>
           )}
@@ -265,7 +265,7 @@ export default function RegisterPage() {
                     role="alert"
                     className="p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
                   >
-                    <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+                    <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
                     <span>
                       Your account was created, but we couldn&apos;t send a verification code to{' '}
                       <span className="font-semibold">{formData.email}</span>. Check your email address, edit it below, or try resending the code.

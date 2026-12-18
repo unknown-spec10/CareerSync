@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Check, Copy, Mail, Send } from 'lucide-react'
 import Modal from './Modal'
+import { copyTextToClipboard } from '../utils/clipboard'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../utils/support'
 
 const TROUBLESHOOTING_STEPS = [
@@ -11,37 +12,12 @@ const TROUBLESHOOTING_STEPS = [
   'If one view is unresponsive, switch to another section from the sidebar and retry.',
 ]
 
-async function copyTextToClipboard(text) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return true
-  }
-
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  try {
-    return typeof document.execCommand === 'function' && document.execCommand('copy')
-  } finally {
-    document.body.removeChild(area)
-  }
-}
-
 export default function HelpSupportModal({ isOpen, onClose }) {
   const location = useLocation()
   const [copyStatus, setCopyStatus] = useState(null)
 
   const handleCopyEmail = async () => {
-    let copied = false
-    try {
-      copied = await copyTextToClipboard(SUPPORT_EMAIL)
-    } catch {
-      copied = false
-    }
+    const copied = await copyTextToClipboard(SUPPORT_EMAIL)
     setCopyStatus(copied ? 'copied' : 'failed')
   }
 

@@ -33,9 +33,19 @@ DISCUSSION_RUBRIC = (
     "communication",
 )
 
+# A behavioral (STAR) round has no code, runner, or assistant; it is scored on
+# STAR story clarity, personal ownership/impact, reflection, and communication.
+BEHAVIORAL_RUBRIC = (
+    "story_structure_star",
+    "ownership_impact",
+    "reflection_growth",
+    "communication",
+)
+
 RUBRIC_BY_MODE = {
     "coding": REQUIRED_RUBRIC,
     "discussion": DISCUSSION_RUBRIC,
+    "behavioral": BEHAVIORAL_RUBRIC,
 }
 
 
@@ -56,7 +66,7 @@ def check_hard_facts(
     best_passed = int(ctx.get("best_passed") or 0)
     copilot_calls = int(ctx.get("copilot_calls") or 0)
     pasted_count = int(ctx.get("ai_pasted_count") or 0)
-    coding = mode != "discussion"
+    coding = mode == "coding"
 
     # --- internal rubric sanity ---
     for name in required_rubric(mode):

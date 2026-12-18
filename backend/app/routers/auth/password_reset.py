@@ -17,6 +17,7 @@ from ...api_deps import get_db
 from ...auth import get_current_user, get_password_hash, has_password, verify_password
 from ...config import settings
 from ...core.time import utcnow
+from ...db import User
 from ..deps import (
     EMAIL_THROTTLE_WINDOW_SECONDS,
     _clear_code_attempts,
@@ -38,8 +39,8 @@ def change_password(
     request: Request,
     new_password: Annotated[str, Body()],
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     current_password: Annotated[str | None, Body()] = None,
-    current_user=Depends(get_current_user),
 ):
     """Change or set user password.
 

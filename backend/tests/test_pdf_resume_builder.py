@@ -8,7 +8,10 @@ from unittest.mock import patch
 import pdfplumber
 import pytest
 from fastapi.testclient import TestClient
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfgen import canvas
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -20,7 +23,7 @@ from app.core.storage import LocalFileStorage
 from app.db import Applicant, Base, LLMParsedRecord, Upload, User
 from app.main import app, get_db
 from app.resume.ingest import PdfTextExtractor
-from app.resume.pdf_generator import VALID_TEMPLATES, generate_resume_pdf
+from app.resume.pdf_generator import VALID_TEMPLATES, _template_styles, generate_resume_pdf
 from app.routers.deps import rate_limiting_storage
 
 DATABASE_URL = "sqlite:///:memory:"
@@ -229,6 +232,186 @@ def fixture_make_client(db_session, tmp_path, monkeypatch):
 
     yield _make
     app.dependency_overrides.clear()
+
+
+_EXPECTED_TEMPLATE_STYLES = {
+    "classic": {
+        "prefix": "Classic",
+        "accent": colors.HexColor("#111827"),
+        "heading": colors.HexColor("#111827"),
+        "muted": colors.HexColor("#4B5563"),
+        "rule_color": colors.HexColor("#111827"),
+        "rule_thickness": 0.75,
+        "header_alignment": TA_CENTER,
+        "fonts": {
+            "name": "Times-Bold",
+            "contact": "Times-Roman",
+            "section": "Times-Bold",
+            "item_title": "Times-Bold",
+            "item_meta": "Times-Italic",
+            "body": "Times-Roman",
+            "bullet": "Times-Roman",
+        },
+        "sizes": {
+            "name": (19, 23, 0, 3),
+            "contact": (9.5, 13, 0, 8),
+            "section": (11, 14, 10, 3),
+            "item_title": (10.5, 13.5, 5, 1),
+            "item_meta": (9.5, 12.5, 0, 2),
+            "body": (10, 13.5, 0, 3),
+            "bullet": (9.8, 13.2, 0, 2),
+        },
+        "section_order": (
+            "summary",
+            "education",
+            "experience",
+            "projects",
+            "skills",
+            "certifications",
+        ),
+    },
+    "technical": {
+        "prefix": "Tech",
+        "accent": colors.HexColor("#0F172A"),
+        "heading": colors.HexColor("#1E3A8A"),
+        "muted": colors.HexColor("#475569"),
+        "rule_color": colors.HexColor("#CBD5E1"),
+        "rule_thickness": 0.6,
+        "header_alignment": TA_LEFT,
+        "fonts": {
+            "name": "Helvetica-Bold",
+            "contact": "Courier",
+            "section": "Helvetica-Bold",
+            "item_title": "Helvetica-Bold",
+            "item_meta": "Helvetica-Oblique",
+            "body": "Helvetica",
+            "bullet": "Helvetica",
+        },
+        "sizes": {
+            "name": (17, 21, 0, 2),
+            "contact": (8.5, 12, 0, 8),
+            "section": (10.5, 13, 9, 3),
+            "item_title": (10, 13, 5, 1),
+            "item_meta": (9, 12, 0, 2),
+            "body": (9.5, 13, 0, 3),
+            "bullet": (9.3, 12.8, 0, 2),
+        },
+        "section_order": (
+            "summary",
+            "skills",
+            "experience",
+            "projects",
+            "education",
+            "certifications",
+        ),
+    },
+    "clean_modern": {
+        "prefix": "Modern",
+        "accent": colors.HexColor("#111827"),
+        "heading": colors.HexColor("#0F766E"),
+        "muted": colors.HexColor("#4B5563"),
+        "rule_color": colors.HexColor("#99F6E4"),
+        "rule_thickness": 1.0,
+        "header_alignment": TA_LEFT,
+        "fonts": {
+            "name": "Helvetica-Bold",
+            "contact": "Helvetica",
+            "section": "Helvetica-Bold",
+            "item_title": "Helvetica-Bold",
+            "item_meta": "Helvetica",
+            "body": "Helvetica",
+            "bullet": "Helvetica",
+        },
+        "sizes": {
+            "name": (19, 23, 0, 3),
+            "contact": (9.2, 13, 0, 9),
+            "section": (10.5, 14, 11, 3),
+            "item_title": (10.2, 13.5, 5, 1),
+            "item_meta": (9.2, 12.5, 0, 2),
+            "body": (9.8, 13.8, 0, 3),
+            "bullet": (9.6, 13.4, 0, 2.5),
+        },
+        "section_order": (
+            "summary",
+            "experience",
+            "projects",
+            "skills",
+            "education",
+            "certifications",
+        ),
+    },
+}
+
+_STYLE_NAME_SUFFIXES = {
+    "name": "Name",
+    "contact": "Contact",
+    "section": "Section",
+    "item_title": "ItemTitle",
+    "item_meta": "ItemMeta",
+    "body": "Body",
+    "bullet": "Bullet",
+}
+
+
+@pytest.mark.parametrize("template_id", VALID_TEMPLATES)
+def test_template_styles_returns_expected_properties_for_all_templates(template_id):
+    styles = _template_styles(template_id)
+    expected = _EXPECTED_TEMPLATE_STYLES[template_id]
+
+    assert set(styles.keys()) == {
+        "name",
+        "contact",
+        "section",
+        "item_title",
+        "item_meta",
+        "body",
+        "bullet",
+        "rule_color",
+        "rule_thickness",
+        "section_order",
+    }
+
+    expected_colors = {
+        "name": expected["accent"],
+        "contact": expected["muted"],
+        "section": expected["heading"],
+        "item_title": expected["accent"],
+        "item_meta": expected["muted"],
+        "body": expected["accent"],
+        "bullet": expected["accent"],
+    }
+
+    for key, suffix in _STYLE_NAME_SUFFIXES.items():
+        style = styles[key]
+        assert isinstance(style, ParagraphStyle)
+        assert style.name == f"{expected['prefix']}{suffix}"
+        assert style.fontName == expected["fonts"][key]
+        font_size, leading, space_before, space_after = expected["sizes"][key]
+        assert style.fontSize == font_size
+        assert style.leading == leading
+        assert style.spaceBefore == space_before
+        assert style.spaceAfter == space_after
+        assert style.textColor == expected_colors[key]
+
+    assert styles["name"].alignment == expected["header_alignment"]
+    assert styles["contact"].alignment == expected["header_alignment"]
+    assert styles["bullet"].leftIndent == 14
+    assert styles["bullet"].firstLineIndent == -8
+    assert styles["rule_color"] == expected["rule_color"]
+    assert styles["rule_thickness"] == expected["rule_thickness"]
+    assert styles["section_order"] == expected["section_order"]
+
+
+def test_template_styles_falls_back_to_clean_modern_for_unknown_template():
+    fallback = _template_styles("nonexistent_template")
+    modern = _template_styles("clean_modern")
+
+    assert set(fallback.keys()) == set(modern.keys())
+    for key in _STYLE_NAME_SUFFIXES:
+        assert fallback[key].__dict__ == modern[key].__dict__
+    assert fallback["rule_color"] == modern["rule_color"]
+    assert fallback["rule_thickness"] == modern["rule_thickness"]
+    assert fallback["section_order"] == modern["section_order"]
 
 
 @pytest.mark.parametrize("template_id", VALID_TEMPLATES)

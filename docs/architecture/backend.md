@@ -31,7 +31,7 @@ trash countdown, the six-card journey cap) but writes nothing that outlives the 
 | `backend/app/tasks/` | `dispatch.py` queues the parse as an in-process FastAPI `BackgroundTask`, **only when `ASYNC_PARSE_ENABLED` is true**. The demo sets it false and parses inside the request ([serverless-decisions.md](serverless-decisions.md)). There is no external queue. |
 | `backend/app/background_tasks.py` | Startup sweeps: the job-expiry sweep, the learning-path legacy-bookkeeping normaliser and 30-day purge, plus the synchronous `expand_unrecognized_skills()` that the offline curation script calls. |
 | `backend/app/admin_seed.py` | Idempotent admin bootstrap from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. |
-| `backend/app/email_verification.py` | Verification/reset codes and account-deletion cancellation links, SMTP delivery over STARTTLS, code TTLs. |
+| `backend/app/email_verification.py` | Verification/reset/primary-email-change codes, email-change security notices and account-deletion cancellation links, SMTP delivery over STARTTLS, code TTLs; logs never include email addresses or codes. |
 | `backend/app/account_lifecycle.py` | Shared account deletion, 7-day grace scheduling/cancellation/purge, bounded ZIP export (including live-interview Notepad/whiteboard state), and storage cleanup. |
 | `backend/app/services/` | Cross-router domain services, currently `job_alerts.py` (shared job-filter clauses plus synchronous post-approval saved-search alert dispatch). |
 | `backend/app/embedding_tasks.py` | The parse-completion task (`parse_resume_task`: persist, embedding, recommendations) plus embedding/index helpers used by scripts and backfills. |
@@ -66,17 +66,18 @@ trash countdown, the six-card journey cap) but writes nothing that outlives the 
 
 Route tables are generated, not maintained by hand: see [api.md](../reference/api.md).
 `main.py` attaches 13 routers; the table has 14 rows because `routers/auth/` is one package of
-four routers and `live_interview/router.py` is an aggregator with no prefix of its own. Health and
+five routers (`session`, `oauth`, `password_reset`, `verification`, `email_change`) and
+`live_interview/router.py` is an aggregator with no prefix of its own. Health and
 static routes are registered on `app` directly rather than in a router: `/`, `/health`,
 `/health/deep`, `/api/health`, `/api/health/deep` and `/static`.
 
 | Module | Prefix | Notes |
 |---|---|---|
-| `routers/auth/` | `/api/auth` | `session` (including account export and scheduled deletion/cancellation), `oauth`, `password_reset`, `verification` — one router each, aggregated in `__init__.py`. |
+| `routers/auth/` | `/api/auth` | `session` (including account export and scheduled deletion/cancellation), `oauth`, `password_reset`, `verification`, `email_change` - one router each, aggregated in `__init__.py`. |
 | `routers/profile.py` | `/api/student` | Student profile, applications board (internal + external create/edit/delete tracking), resume preview/download, resume generation and scorecard. |
 | `routers/resume.py` | `/api`, `/upload`, `/parse` | Upload/parse, ATS PDF generation and LinkedIn PDF import. Legacy `/upload` and `/parse/{applicant_id}` aliases are kept. |
 | `routers/jobs.py` | `/api` | Public job listing/detail, saved searches, in-app job alert notifications. |
-| `routers/applications.py` | `/api` | Apply to a job and create external tracked applications. |
+| `routers/applications.py` | `/api` | Apply to a job, create external tracked applications, and generate inline AI cover-letter drafts (`POST /api/student/cover-letter/generate`, 2 credits, idempotent replay). |
 | `routers/recommendations.py` | `/api` | Cooldown, bypass spend, orchestration. |
 | `routers/credits.py` | `/api/credits` | Balance, transactions, premium toggle. |
 | `routers/admin.py` | `/api/admin` | Users (including scheduled-deletion purge), jobs moderation (synchronous alert dispatch), credits, audit log, config, overview. |

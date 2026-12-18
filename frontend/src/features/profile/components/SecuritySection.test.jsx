@@ -14,7 +14,7 @@ vi.mock('../../../shared/utils/logout', () => ({
 }))
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { patch: vi.fn(), post: vi.fn(), get: vi.fn(), delete: vi.fn() },
+  default: { patch: vi.fn(), get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -436,5 +436,189 @@ describe('SecuritySection — data export and permanent account deletion', () =>
       },
     })
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
+  })
+
+  it('marks password field invalid with aria-describedby and focuses it when submitting empty password deletion', async () => {
+    const user = userEvent.setup()
+    renderSection({ hasPassword: true, userEmail: 'student@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const passwordInput = within(dialog).getByLabelText(/^current password$/i)
+    expect(passwordInput).toHaveAttribute('aria-required', 'true')
+
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'delete-account-password-error')
+    expect(passwordInput).toHaveFocus()
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Please enter your current password to confirm'
+    )
+
+    // Editing clears the field error.
+    await user.type(passwordInput, 's')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('links email and phrase validation errors with aria-invalid, aria-describedby, and focuses first invalid field for OAuth users', async () => {
+    const user = userEvent.setup()
+    renderSection({ hasPassword: false, userEmail: 'oauth@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    const emailInput = within(dialog).getByLabelText(/confirm your email address/i)
+    const phraseInput = within(dialog).getByLabelText(/type delete to confirm/i)
+    expect(emailInput).toHaveAttribute('aria-required', 'true')
+    expect(phraseInput).toHaveAttribute('aria-required', 'true')
+
+    // Submit with both invalid -> focuses email first.
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true')
+    expect(emailInput).toHaveAttribute('aria-describedby', 'delete-account-email-error')
+    expect(phraseInput).toHaveAttribute('aria-invalid', 'true')
+    expect(phraseInput).toHaveAttribute('aria-describedby', 'delete-account-phrase-error')
+    expect(emailInput).toHaveFocus()
+
+    // Fix email and submit with invalid phrase -> focuses phrase.
+    await user.type(emailInput, 'oauth@example.com')
+    expect(emailInput).toHaveAttribute('aria-invalid', 'false')
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    expect(phraseInput).toHaveAttribute('aria-invalid', 'true')
+    expect(phraseInput).toHaveAttribute('aria-describedby', 'delete-account-phrase-error')
+    expect(phraseInput).toHaveFocus()
+  })
+})
+
+describe('SecuritySection — verified primary email change', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('requests, confirms, logs out, and redirects to /login for a password account', async () => {
+    const user = userEvent.setup()
+    const onRefreshProfile = vi.fn()
+    api.post
+      .mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          pending_email: 'priya.sharma@gmail.com',
+          expires_in_minutes: 15,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          message: 'Email address updated. Please sign in again with your new email.',
+          email: 'priya.sharma@gmail.com',
+        },
+      })
+
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      hasPassword: true,
+      onRefreshProfile,
+    })
+
+    expect(screen.getByText('priya.sharma@university.edu')).toBeInTheDocument()
+    expect(screen.getByText('Verified')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/new email address/i), 'priya.sharma@gmail.com')
+    await user.type(screen.getByLabelText(/^account password$/i), 'CurrentPass123!')
+    await user.click(screen.getByRole('button', { name: /send verification code/i }))
+
+    expect(await screen.findByText('priya.sharma@gmail.com')).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/api/auth/email-change/request', {
+      new_email: 'priya.sharma@gmail.com',
+      current_password: 'CurrentPass123!',
+    })
+    expect(onRefreshProfile).toHaveBeenCalledTimes(1)
+
+    await user.type(screen.getByLabelText(/verification code/i), '654321')
+    await user.click(screen.getByRole('button', { name: /confirm email change/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(api.post).toHaveBeenCalledWith('/api/auth/email-change/confirm', {
+      code: '654321',
+    })
+    expect(
+      await screen.findByText('Email address updated. Please sign in again with your new email.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
+  })
+
+  it('disables email change for OAuth-only accounts and explains why', () => {
+    renderSection({
+      userEmail: 'oauth@university.edu',
+      hasPassword: false,
+    })
+
+    expect(screen.getByText('oauth@university.edu')).toBeInTheDocument()
+    expect(screen.getByText(/email changes are not available for accounts that sign in with google/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/new email address/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /send verification code/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('renders pending verification state on mount/reload and supports resend and cancel', async () => {
+    const user = userEvent.setup()
+    const onRefreshProfile = vi.fn()
+    api.post.mockResolvedValueOnce({ data: { status: 'success' } })
+    api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
+
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      pendingEmail: 'priya.sharma@gmail.com',
+      hasPassword: true,
+      onRefreshProfile,
+    })
+
+    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+    expect(screen.getByText('priya.sharma@gmail.com')).toBeInTheDocument()
+    expect(screen.getByLabelText(/verification code/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /resend code/i }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/auth/email-change/resend'))
+    expect(toast.success).toHaveBeenCalledWith(
+      'Verification code resent to priya.sharma@gmail.com'
+    )
+
+    await user.click(screen.getByRole('button', { name: /cancel request/i }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/auth/email-change'))
+    expect(screen.queryByText(/verification code sent to/i)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/new email address/i)).toBeInTheDocument()
+    expect(onRefreshProfile).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows invalid verification code errors inline without calling toast.error or logging out', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Invalid or expired verification code' } },
+    })
+
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      pendingEmail: 'priya.sharma@gmail.com',
+      hasPassword: true,
+    })
+
+    await user.type(screen.getByLabelText(/verification code/i), '000000')
+    await user.click(screen.getByRole('button', { name: /confirm email change/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Invalid or expired verification code')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(mocks.logout).not.toHaveBeenCalled()
   })
 })

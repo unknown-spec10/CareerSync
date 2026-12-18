@@ -7,6 +7,7 @@ export const LANGS = [
 export const MODE_LABEL = {
   coding: 'Coding interview',
   discussion: 'System design & discussion',
+  behavioral: 'Behavioral (STAR)',
 }
 
 export const VALID_MODES = new Set(Object.keys(MODE_LABEL))

@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, delete  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from app.db.base import Base  # noqa: E402
@@ -87,7 +87,7 @@ check(
 check("no NULL explanation remains", all(e["explanation"] for e in out))
 
 # ------------------------------------------------ 2. cached explanation reuse
-db.query(JobRecommendation).delete()
+db.execute(delete(JobRecommendation))
 db.commit()
 rec = JobRecommendation(
     applicant_id=1,
@@ -117,7 +117,7 @@ check(
 )
 
 # ------------------------------------------------ 3. digest never makes a call
-db.query(JobRecommendation).delete()
+db.execute(delete(JobRecommendation))
 db.commit()
 calls["explanation"] = 0
 out = reranking.attach_explanations(applicant, [dict(ENTRY)], db, top_n=5, lightweight=True)
@@ -131,7 +131,7 @@ from app.db.rate_limit import LlmCallBudget  # noqa: E402
 
 # The script's private engine stands in for the app's SessionLocal.
 llm_budget.SessionLocal = Session
-db.query(LlmCallBudget).delete()
+db.execute(delete(LlmCallBudget))
 db.commit()
 
 settings.LLM_MAX_CALLS_PER_DAY = 2

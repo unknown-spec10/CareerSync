@@ -1,8 +1,6 @@
 // Pagination
 export const PAGINATION = {
   DEFAULT_PAGE_SIZE: 20,
-  APPLICANTS_PAGE_SIZE: 20,
-  JOBS_PAGE_SIZE: 20,
 }
 
 // Debounce delays (milliseconds)

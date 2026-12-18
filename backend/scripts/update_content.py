@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import select  # noqa: E402
+
 from app.db import Job, SessionLocal  # noqa: E402
 
 DESCRIPTION_SNIPPETS = {
@@ -27,7 +29,7 @@ def enrich_description(title: str) -> str:
 def main():
     db = SessionLocal()
     try:
-        jobs = db.query(Job).all()
+        jobs = db.scalars(select(Job)).all()
         for job in jobs:
             job.description = enrich_description(job.title or "")
         db.commit()

@@ -31,7 +31,8 @@ BANK_DIR = Path(__file__).parent / "bank"
 
 CODING = "coding"
 DISCUSSION = "discussion"
-MODES = (CODING, DISCUSSION)
+BEHAVIORAL = "behavioral"
+MODES = (CODING, DISCUSSION, BEHAVIORAL)
 
 
 def _read(relative: Path) -> str:
@@ -42,9 +43,37 @@ def _read(relative: Path) -> str:
     except FileNotFoundError:
         raise FileNotFoundError(
             f"problem bank file missing: {path} — every registry slug must ship "
-            "the files its mode declares (coding: statement + starters + harnesses; "
-            "discussion: statement only)"
+            "the files its mode declares (coding: statement + starters + harnesses + references; "
+            "discussion: statement + reference; behavioral: statement only)"
         ) from None
+
+
+def _parse_reference_md(raw: str) -> dict[str, str | None]:
+    """Extract optional leading YAML-style metadata lines and the Markdown guide body."""
+    text = raw.lstrip("\ufeff")
+    meta: dict[str, str] = {}
+    body = text
+    if text.startswith("---\n") or text.startswith("---\r\n"):
+        lines = text.splitlines()
+        end_idx = None
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                end_idx = i
+                break
+        if end_idx is not None:
+            for line in lines[1:end_idx]:
+                if ":" not in line:
+                    continue
+                key, value = line.split(":", 1)
+                meta[key.strip()] = value.strip()
+            body = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
+    return {
+        "time_complexity": meta.get("time_complexity") or None,
+        "space_complexity": meta.get("space_complexity") or None,
+        "summary": meta.get("summary") or None,
+        "edge_cases": meta.get("edge_cases") or None,
+        "guide_markdown": body.strip(),
+    }
 
 
 @dataclass(frozen=True)
@@ -200,11 +229,108 @@ _REGISTRY: dict[str, ProblemSpec] = {
         ("sre", "platform", "backend", "generalist"),
         ("debugging", "observability", "databases", "caching", "incident-response", "networking"),
     ),
+    # Behavioral (STAR) scenarios: same phase machine, no editor, no runner, no whiteboard.
+    "cross-functional-roadmap-conflict": ProblemSpec(
+        "Resolve a Cross-Functional Roadmap Conflict",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "fullstack", "backend", "frontend", "platform"),
+        (
+            "conflict-resolution",
+            "stakeholder-alignment",
+            "influence",
+            "priorities",
+            "trade-offs",
+            "communication",
+        ),
+    ),
+    "leading-under-ambiguity": ProblemSpec(
+        "Lead a High-Stakes Initiative Under Ambiguity",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "backend", "platform", "ml", "data"),
+        (
+            "leadership",
+            "ownership",
+            "prioritization",
+            "ambiguity",
+            "decision-making",
+            "requirements",
+        ),
+    ),
+    "recovering-from-a-failure": ProblemSpec(
+        "Recover from a Major Project or Production Failure",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("sre", "platform", "backend", "generalist", "data"),
+        (
+            "failure-recovery",
+            "accountability",
+            "ownership",
+            "reflection",
+            "postmortem",
+            "resilience",
+        ),
+    ),
+    "resolving-team-conflict": ProblemSpec(
+        "Navigate a Disagreement with a Teammate or Manager",
+        "easy",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "frontend", "fullstack", "backend"),
+        ("conflict", "communication", "collaboration", "empathy", "feedback", "negotiation"),
+    ),
+    "prioritizing-competing-deadlines": ProblemSpec(
+        "Prioritize Competing Deadlines with Limited Resources",
+        "easy",
+        1800,
+        BEHAVIORAL,
+        ("generalist", "data", "frontend", "fullstack", "ml"),
+        (
+            "prioritization",
+            "priorities",
+            "trade-offs",
+            "time-management",
+            "requirements",
+            "execution",
+        ),
+    ),
+    "mentoring-and-raising-the-bar": ProblemSpec(
+        "Mentor a Teammate and Raise the Team's Bar",
+        "medium",
+        1800,
+        BEHAVIORAL,
+        ("backend", "frontend", "fullstack", "platform", "generalist"),
+        ("mentoring", "coaching", "leadership", "growth", "feedback", "teamwork"),
+    ),
 }
 
 
 def _load_problem(slug: str, spec: ProblemSpec) -> dict:
-    problem = {
+    reference_solution: dict | None = None
+    starter_code: dict[str, str] = {}
+    if spec.mode in (CODING, DISCUSSION):
+        reference_meta = _parse_reference_md(_read(Path(slug) / "reference.md"))
+        reference_code: dict[str, str] = {}
+        if spec.mode == CODING:
+            starter_code = {
+                "python": _read(Path(slug) / "starter.py"),
+                "javascript": _read(Path(slug) / "starter.js"),
+                "cpp": _read(Path(slug) / "starter.cpp"),
+            }
+            reference_code = {
+                "python": _read(Path(slug) / "reference.py"),
+                "javascript": _read(Path(slug) / "reference.js"),
+                "cpp": _read(Path(slug) / "reference.cpp"),
+            }
+        reference_solution = {
+            **reference_meta,
+            "code": reference_code,
+        }
+    return {
         "title": spec.title,
         "difficulty": spec.difficulty,
         "duration_sec": spec.duration_sec,
@@ -212,15 +338,9 @@ def _load_problem(slug: str, spec: ProblemSpec) -> dict:
         "role_families": list(spec.role_families),
         "skills": list(spec.skills),
         "statement": _read(Path(slug) / "statement.md"),
-        "starter_code": {},
+        "starter_code": starter_code,
+        "reference_solution": reference_solution,
     }
-    if spec.mode == CODING:
-        problem["starter_code"] = {
-            "python": _read(Path(slug) / "starter.py"),
-            "javascript": _read(Path(slug) / "starter.js"),
-            "cpp": _read(Path(slug) / "starter.cpp"),
-        }
-    return problem
 
 
 # Same shape the seed and the API consume: slug -> title/statement/difficulty/
@@ -555,7 +675,16 @@ def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
         if score:
             reason = ", ".join(_humanize(s) for s in matched_skills)
             family_label = matched_families[0] if matched_families else ""
-            if reason and family_label:
+            if spec.mode == BEHAVIORAL:
+                if reason and family_label:
+                    why = (
+                        f"{family_label.capitalize()} role — behavioral practice covering {reason}."
+                    )
+                elif reason:
+                    why = f"Behavioral practice covering {reason}."
+                else:
+                    why = f"{family_label.capitalize()} role — STAR behavioral practice for this track."
+            elif reason and family_label:
                 why = f"{family_label.capitalize()} role — its stack includes {reason}."
             elif reason:
                 why = f"Its stack includes {reason}."
@@ -585,30 +714,43 @@ def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
     return ranked
 
 
+_BEHAVIORAL_ROLE_HINTS = frozenset(
+    {
+        "product",
+        "design",
+        "designer",
+        "program",
+        "project",
+        "marketing",
+        "sales",
+        "operations",
+        "recruiter",
+        "people",
+        "customer",
+        "success",
+        "analyst",
+    }
+)
+
+
 def recommended_mode(role: dict | None) -> str:
     """The mode the lobby should preselect for a role.
 
-    A role that maps to no engineering family (a product, design or analyst
-    role, or a free-text title we cannot place) is better served by the spoken
-    system-design conversation than by a coding screen.
+    Engineering roles default to coding. Non-engineering roles with explicit
+    system-design stack tags default to discussion. Explicit product/design/
+    non-engineering role titles recommend behavioral; missing, unknown or
+    untagged roles keep the existing discussion fallback.
     """
-    families, _skills = _role_view(role)
+    families, skill_tokens = _role_view(role)
     engineering = {"backend", "frontend", "fullstack", "data", "ml", "platform", "sre"}
-    return CODING if families & engineering else DISCUSSION
-
-
-def match_problem_slug(haystack: str) -> str | None:
-    """Coding problem suggested by a free-text description, or None.
-
-    Thin wrapper over :func:`rank_problems` kept for the resume/role hint: the
-    caller passes a parsed resume's target role and skills, and only a real
-    tag match counts. A resume hint must never be a guess.
-    """
-    if not str(haystack or "").strip():
-        return None
-    # A free-text haystack is both the role title and its own "skill list", so
-    # declared skill words in the text can match; nothing else can.
-    return best_problem_for_role({"title": haystack, "skills": [haystack]}, mode=CODING)
+    if families & engineering:
+        return CODING
+    if skill_tokens and any(row["matched_skills"] for row in rank_problems(role, mode=DISCUSSION)):
+        return DISCUSSION
+    title = str((role or {}).get("title") or (role or {}).get("role_title") or "").strip()
+    if title and _tokens(title) & _BEHAVIORAL_ROLE_HINTS:
+        return BEHAVIORAL
+    return DISCUSSION
 
 
 def best_problem_for_role(role: dict | None, *, mode: str = CODING) -> str | None:

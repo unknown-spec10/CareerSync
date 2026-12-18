@@ -536,3 +536,79 @@ def test_rate_limit_bucket_is_shared_across_parameterized_paths():
         assert getattr(excinfo.value, "status_code", None) == 429
     finally:
         rate_limiting_storage.clear()
+
+
+def test_live_event_limiters_exact_429_details_and_retry_eval_skips_interval_query(
+    env, monkeypatch
+):
+    """Verify exact HTTP 429 messages for copilot/execute/retry-eval and that
+    check_live_retry_eval_limits performs no second query when under cap."""
+    from fastapi import HTTPException
+
+    from app.live_interview.limiter import (
+        check_live_copilot_limits,
+        check_live_execute_limits,
+        check_live_retry_eval_limits,
+    )
+
+    sid = _started_session(env)
+    db = env["db"]
+
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_COPILOT_CALLS_PER_SESSION", 2)
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "COPILOT_MIN_INTERVAL_SECONDS", 5)
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_EXECUTES_PER_SESSION", 2)
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "EXECUTE_MIN_INTERVAL_SECONDS", 5)
+    monkeypatch.setitem(LIVE_INTERVIEW_CONFIG, "MAX_DEBRIEF_RETRIES_PER_SESSION", 2)
+
+    # Copilot: pacing detail, then cap detail.
+    db.add(LiveSessionEvent(session_id=sid, type="COPILOT", payload={}, created_at=utcnow()))
+    db.commit()
+    with pytest.raises(HTTPException) as copilot_wait:
+        check_live_copilot_limits(db, sid)
+    assert copilot_wait.value.status_code == 429
+    assert copilot_wait.value.detail.startswith("Please wait ")
+    assert copilot_wait.value.detail.endswith("s between copilot messages.")
+
+    db.add(LiveSessionEvent(session_id=sid, type="COPILOT", payload={}, created_at=utcnow()))
+    db.commit()
+    with pytest.raises(HTTPException) as copilot_cap:
+        check_live_copilot_limits(db, sid)
+    assert copilot_cap.value.status_code == 429
+    assert copilot_cap.value.detail == "This live session has reached its copilot call limit."
+
+    # Execute: pacing detail, then cap detail.
+    db.add(LiveSessionEvent(session_id=sid, type="CODE_RUN", payload={}, created_at=utcnow()))
+    db.commit()
+    with pytest.raises(HTTPException) as exec_wait:
+        check_live_execute_limits(db, sid)
+    assert exec_wait.value.status_code == 429
+    assert exec_wait.value.detail.startswith("Please wait ")
+    assert exec_wait.value.detail.endswith("s between code executions.")
+
+    db.add(LiveSessionEvent(session_id=sid, type="CODE_RUN", payload={}, created_at=utcnow()))
+    db.commit()
+    with pytest.raises(HTTPException) as exec_cap:
+        check_live_execute_limits(db, sid)
+    assert exec_cap.value.status_code == 429
+    assert exec_cap.value.detail == "This live session has reached its code execution limit."
+
+    # Retry-eval: under cap does not call db.scalars (no interval query), at cap raises exact detail.
+    db.add(LiveSessionEvent(session_id=sid, type="EVAL_RETRY", payload={}, created_at=utcnow()))
+    db.commit()
+    scalars_called = False
+
+    def _fail_scalars(*_args, **_kwargs):
+        nonlocal scalars_called
+        scalars_called = True
+        raise AssertionError("check_live_retry_eval_limits should not run interval query")
+
+    monkeypatch.setattr(db, "scalars", _fail_scalars)
+    check_live_retry_eval_limits(db, sid)
+    assert not scalars_called
+
+    db.add(LiveSessionEvent(session_id=sid, type="EVAL_RETRY", payload={}, created_at=utcnow()))
+    db.commit()
+    with pytest.raises(HTTPException) as retry_cap:
+        check_live_retry_eval_limits(db, sid)
+    assert retry_cap.value.status_code == 429
+    assert retry_cap.value.detail == "This live session has reached its evaluation retry limit."
