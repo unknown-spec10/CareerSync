@@ -23,7 +23,7 @@ export function formatCalendarDate(value, { includeYear = false } = {}) {
     : { month: 'short', day: 'numeric' })
 }
 
-const STAGE_OPTIONS = [
+export const STAGE_OPTIONS = [
   { value: 'applied', label: 'Applied' },
   { value: 'interviewing', label: 'Interviewing' },
   { value: 'offered', label: 'Offered' },
