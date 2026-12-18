@@ -114,6 +114,23 @@ export default [
           selector: 'TemplateElement[value.raw=/(^|\\s)opacity-80(\\s|$)/]',
           message: 'opacity-80 dimming degrades semantic ink contrast in light mode — use semantic ink tokens and font-size/weight hierarchy instead.',
         },
+        // Deprecated Tailwind CSS flex utilities: use canonical shrink-* and grow shorthands.
+        {
+          selector: 'Literal[value=/(^|[\\s:!])flex-shrink(-[a-z0-9\\[\\]._-]+)?(\\s|$)/]',
+          message: 'Deprecated Tailwind flex-shrink utility banned — use shrink or shrink-* (e.g. shrink-0) instead.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/(^|[\\s:!])flex-shrink(-[a-z0-9\\[\\]._-]+)?(\\s|$)/]',
+          message: 'Deprecated Tailwind flex-shrink utility banned — use shrink or shrink-* (e.g. shrink-0) instead.',
+        },
+        {
+          selector: 'Literal[value=/(^|[\\s:!])flex-grow(-[a-z0-9\\[\\]._-]+)?(\\s|$)/]',
+          message: 'Deprecated Tailwind flex-grow utility banned — use grow or grow-* (e.g. grow, grow-0) instead.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/(^|[\\s:!])flex-grow(-[a-z0-9\\[\\]._-]+)?(\\s|$)/]',
+          message: 'Deprecated Tailwind flex-grow utility banned — use grow or grow-* (e.g. grow, grow-0) instead.',
+        },
       ],
     },
   },

@@ -129,7 +129,7 @@ export default function Navbar() {
             </Link>
 
             {/* Desktop Nav Links */}
-            <div className="hidden flex-grow items-center justify-center gap-1 md:flex">
+            <div className="hidden grow items-center justify-center gap-1 md:flex">
               {user ? (
                 navLinks.map((link) => {
                   const Icon = link.icon

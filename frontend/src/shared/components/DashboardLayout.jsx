@@ -569,7 +569,7 @@ export default function DashboardLayout({ children }) {
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
       
       {/* --- DESKTOP SIDEBAR --- */}
-      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
+      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
         
         {/* Brand Header */}
         <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
@@ -766,7 +766,7 @@ export default function DashboardLayout({ children }) {
         {/* sticky top-0 pins the header above the scrolling main portal;
             solid opaque bg + z-30 keep page content from showing through
             behind it. Notification dropdown (z-50) still floats above. */}
-        <header className="sticky top-0 bg-canvas border-b border-hairline h-16 flex-shrink-0 flex items-center px-margin-desktop z-30 shadow-soft-xs transition-all duration-300">
+        <header className="sticky top-0 bg-canvas border-b border-hairline h-16 shrink-0 flex items-center px-margin-desktop z-30 shadow-soft-xs transition-all duration-300">
           <div className="w-full max-w-container-max mx-auto flex justify-between items-center">
             
             {/* Left Header - Mobile menu trigger */}

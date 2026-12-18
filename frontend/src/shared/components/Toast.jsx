@@ -36,7 +36,7 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
       }}
     >
       <div className={`flex items-center gap-3 rounded-card border px-4 py-3 ${colors[type]}`}>
-        <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+        <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
         <p className="flex-1 text-sm font-medium">{message}</p>
         {action?.label && typeof action?.onClick === 'function' && (
           <button
@@ -45,7 +45,7 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
               action.onClick()
               onClose()
             }}
-            className="flex-shrink-0 whitespace-nowrap rounded-card px-2 py-1 text-sm font-bold underline-offset-2 hover:underline focus:outline-none"
+            className="shrink-0 whitespace-nowrap rounded-card px-2 py-1 text-sm font-bold underline-offset-2 hover:underline focus:outline-none"
           >
             {action.label}
           </button>
@@ -54,7 +54,7 @@ export function Toast({ message, type = 'info', duration = 3000, action = null, 
           type="button"
           onClick={onClose}
           aria-label="Close notification"
-          className="flex-shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
+          className="shrink-0 rounded-card p-1 transition-opacity hover:opacity-70"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

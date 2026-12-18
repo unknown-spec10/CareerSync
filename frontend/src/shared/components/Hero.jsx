@@ -235,7 +235,7 @@ export default function Hero() {
               </div>
 
               {/* Circular gauge — decorative only, no measured score */}
-              <div className="relative flex h-28 w-28 flex-shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-sunken">
+              <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-sunken">
                 <svg viewBox="0 0 100 100" className="h-24 w-24 -rotate-90" aria-hidden="true">
                   <circle cx="50" cy="50" r="38" className="stroke-hairline-strong" strokeWidth="7" fill="transparent" />
                   <circle cx="50" cy="50" r="38" className="stroke-primary-500 dark:stroke-primary-400" strokeWidth="7" fill="transparent" strokeDasharray="238.7" strokeDashoffset="35.8" strokeLinecap="round" />

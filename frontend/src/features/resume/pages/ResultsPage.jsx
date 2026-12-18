@@ -139,7 +139,7 @@ export default function ResultsPage() {
             className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
           >
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" aria-hidden="true" />
+              <AlertTriangle className="w-6 h-6 text-warning-ink shrink-0 mt-1" aria-hidden="true" />
               <div className="flex-1">
                 <h3 className="font-semibold text-warning-ink mb-2">Resume Parse Notices</h3>
                 {parseNotices.length > 0 && (
