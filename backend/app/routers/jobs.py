@@ -37,9 +37,6 @@ DESCRIPTION_SQL_PREFIX_LEN = 450
 MAX_SKILL_FILTERS = 10
 MAX_SAVED_SEARCHES_PER_USER = 10
 
-VALID_WORK_TYPES = ("", "remote", "on-site", "hybrid")
-VALID_SORTS = ("relevance", "recent", "title")
-
 
 class SavedSearchCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")

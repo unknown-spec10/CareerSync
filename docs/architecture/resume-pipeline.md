@@ -99,7 +99,7 @@ Each module opens with a "no LLMs, no network" banner and imports nothing that c
 
 ### Skill matching
 
-`extract_skills()` loads the taxonomy once into a module cache (`_load_taxonomy`, `SKILL_TAXONOMY_PATH` then the packaged copy in `backend/app/resume/`), splits candidates, and for each calls `_match_skill()`: exact key → case-insensitive exact → `partial_ratio >= 90` (recorded as `substring`, confidence 0.95) → `WRatio >= SKILL_FUZZY_THRESHOLD` (82.0). Candidates shorter than 3 characters must match exactly. Plausible leftovers are kept as `match_type: "unrecognized"` instead of being discarded; when the skills section is empty the whole resume text is scanned with word-boundary matching for names ≥ 3 chars (exact for shorter).
+`extract_skills()` loads the taxonomy once into a module cache (`_load_taxonomy_bundle`, `SKILL_TAXONOMY_PATH` then the packaged copy in `backend/app/resume/`), splits candidates, and for each calls `_match_skill()`: exact key → case-insensitive exact → `partial_ratio >= 90` (recorded as `substring`, confidence 0.95) → `WRatio >= SKILL_FUZZY_THRESHOLD` (82.0). Candidates shorter than 3 characters must match exactly. Plausible leftovers are kept as `match_type: "unrecognized"` instead of being discarded; when the skills section is empty the whole resume text is scanned with word-boundary matching for names ≥ 3 chars (exact for shorter).
 
 ## Configuration
 

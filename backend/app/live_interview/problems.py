@@ -597,20 +597,6 @@ def recommended_mode(role: dict | None) -> str:
     return CODING if families & engineering else DISCUSSION
 
 
-def match_problem_slug(haystack: str) -> str | None:
-    """Coding problem suggested by a free-text description, or None.
-
-    Thin wrapper over :func:`rank_problems` kept for the resume/role hint: the
-    caller passes a parsed resume's target role and skills, and only a real
-    tag match counts. A resume hint must never be a guess.
-    """
-    if not str(haystack or "").strip():
-        return None
-    # A free-text haystack is both the role title and its own "skill list", so
-    # declared skill words in the text can match; nothing else can.
-    return best_problem_for_role({"title": haystack, "skills": [haystack]}, mode=CODING)
-
-
 def best_problem_for_role(role: dict | None, *, mode: str = CODING) -> str | None:
     """Top ranked slug for a role, or None when no *skill* tag matched.
 
