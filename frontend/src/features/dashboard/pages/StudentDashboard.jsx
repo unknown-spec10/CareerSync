@@ -688,7 +688,7 @@ export default function StudentDashboard() {
             <div className="surface-card p-md">
               <div className="flex items-center gap-sm mb-md">
                 <Mic className="w-5 h-5 text-interactive-purple" />
-                <h3 className="font-display text-title text-ink">Interview Readiness</h3>
+                <Heading level={2} variant="card">Interview Readiness</Heading>
               </div>
               <div className="bg-surface-sunken rounded-card p-sm flex items-center justify-between mb-md">
                 <div className="flex items-center gap-sm">
@@ -728,7 +728,7 @@ export default function StudentDashboard() {
 
             {/* Recent Applications Card */}
             <div className="surface-card p-md flex-1">
-              <h3 className="font-display text-title text-ink mb-md">Recent Applications</h3>
+              <Heading level={2} variant="card" className="mb-md">Recent Applications</Heading>
               
               {jobApplications.length === 0 ? (
                 <div className="text-center py-6 text-caption text-ink-muted">No active applications. Explore jobs to apply.</div>

@@ -114,6 +114,44 @@ describe('Toast', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('defers and pauses an active toast when a dialog opens later, then shows it after close', async () => {
+    const removeToast = vi.fn()
+    render(
+      <ToastContainer
+        toasts={[{ id: 7, message: 'Saved', type: 'success', duration: 3000 }]}
+        removeToast={removeToast}
+      />
+    )
+
+    expect(showPopover).toHaveBeenCalledTimes(1)
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(removeToast).not.toHaveBeenCalled()
+
+    const dialog = document.createElement('dialog')
+    dialog.setAttribute('open', '')
+    await act(async () => {
+      document.body.appendChild(dialog)
+      await Promise.resolve()
+    })
+
+    // While the dialog is open the toast is deferred; its timer does not expire.
+    act(() => { vi.advanceTimersByTime(10000) })
+    expect(removeToast).not.toHaveBeenCalled()
+    expect(showPopover).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      dialog.removeAttribute('open')
+      dialog.dispatchEvent(new Event('close'))
+      await Promise.resolve()
+    })
+    expect(showPopover).toHaveBeenCalledTimes(2)
+
+    act(() => { vi.advanceTimersByTime(2999) })
+    expect(removeToast).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(removeToast).toHaveBeenCalledWith(7)
+  })
+
   it('invokes the action callback and closes the toast when clicked', () => {
     const onClose = vi.fn()
     const onUndo = vi.fn()

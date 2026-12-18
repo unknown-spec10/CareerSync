@@ -195,7 +195,9 @@ export function buildDebriefMarkdown({ title, debrief, mode = 'coding', role = n
   }
 
   const refSolution = debrief?.reference_solution
-  if (refSolution && typeof refSolution === 'object') {
+  // Curated reference solutions exist only for coding/discussion; never export
+  // one for behavioral even if a stale payload still carries it.
+  if (!isBehavioral && refSolution && typeof refSolution === 'object') {
     const guide = typeof refSolution.guide_markdown === 'string' ? refSolution.guide_markdown.trim() : ''
     const summary = typeof refSolution.summary === 'string' ? refSolution.summary.trim() : ''
     const edgeCases = typeof refSolution.edge_cases === 'string' ? refSolution.edge_cases.trim() : ''

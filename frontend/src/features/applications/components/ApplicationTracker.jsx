@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import Heading from '../../../shared/components/Heading'
+import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 
 /**
  * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
@@ -33,8 +34,8 @@ export const STAGE_OPTIONS = [
 ]
 
 // Lane definitions. Order is the rendered column order and the order the
-// status→lane mapping is applied in. Kept local: no module imports the lane or
-// label tables, so they are an implementation detail of this board.
+// status→lane mapping is applied in. STAGE_OPTIONS is exported for the shared
+// application form; the lane/label tables remain private to this board.
 //
 // Colour is carried by the dot and the count badge only; every lane header
 // keeps the same hairline, so five lanes do not read as five products.
@@ -180,6 +181,7 @@ function ApplicationCard({
 }) {
   const [showCoverLetter, setShowCoverLetter] = useState(false)
   const [copiedCoverLetter, setCopiedCoverLetter] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const copyTimerRef = useRef(null)
 
   useEffect(() => {
@@ -335,14 +337,17 @@ function ApplicationCard({
                   <button
                     type="button"
                     onClick={async () => {
-                      try {
-                        await navigator.clipboard?.writeText(coverLetterText)
-                        setCopiedCoverLetter(true)
-                        if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-                        copyTimerRef.current = setTimeout(() => setCopiedCoverLetter(false), 1500)
-                      } catch {
-                        // Clipboard unavailable in restricted context
+                      const ok = await copyTextToClipboard(coverLetterText)
+                      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+                      if (!ok) {
+                        setCopiedCoverLetter(false)
+                        setCopyFailed(true)
+                        copyTimerRef.current = setTimeout(() => setCopyFailed(false), 1500)
+                        return
                       }
+                      setCopyFailed(false)
+                      setCopiedCoverLetter(true)
+                      copyTimerRef.current = setTimeout(() => setCopiedCoverLetter(false), 1500)
                     }}
                     className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2 py-1 text-xs font-medium text-ink transition-colors hov-surface cursor-pointer"
                   >
@@ -351,7 +356,7 @@ function ApplicationCard({
                     ) : (
                       <Copy className="w-3 h-3 text-ink-muted" aria-hidden="true" />
                     )}
-                    <span>{copiedCoverLetter ? 'Copied' : 'Copy'}</span>
+                    <span>{copyFailed ? 'Copy failed' : copiedCoverLetter ? 'Copied' : 'Copy'}</span>
                   </button>
                   {isExternal && onOpenDetails && (
                     <button

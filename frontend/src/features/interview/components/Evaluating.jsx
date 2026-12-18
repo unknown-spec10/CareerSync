@@ -11,7 +11,19 @@ import { LIVE_BASE } from '../utils/interviewConfig'
 // grading poll mid-flight. 130s covers one grading attempt comfortably.
 const DEBRIEF_POLL_TIMEOUT_MS = 130_000
 const MAX_POLL_DURATION_MS = 180_000
-const TERMINAL_HTTP_STATUSES = new Set([400, 401, 403, 404, 422])
+// Transient 4xx responses still deserve a retry; other 4xx responses are
+// terminal. A 401 is owned by the shared API interceptor (hard redirect to
+// /login), so it is handled separately instead of rendering a duplicate screen.
+const RETRYABLE_HTTP_STATUSES = new Set([408, 409, 425, 429])
+
+function isTerminalHttpStatus(status) {
+  return (
+    typeof status === 'number' &&
+    status >= 400 &&
+    status < 500 &&
+    !RETRYABLE_HTTP_STATUSES.has(status)
+  )
+}
 
 function unavailableCopy(status, detail) {
   if (status === 404) {
@@ -24,12 +36,6 @@ function unavailableCopy(status, detail) {
     return {
       title: 'You don’t have access to this debrief',
       body: 'This interview session belongs to another account, so its results can’t be viewed here.',
-    }
-  }
-  if (status === 401) {
-    return {
-      title: 'Sign in required',
-      body: 'Your session has expired. Sign in again or return to Interview Prep to continue.',
     }
   }
   return {
@@ -143,7 +149,13 @@ export default function Evaluating({ sid, onReady }) {
       } catch (err) {
         if (!alive) return
         const status = err?.response?.status ?? err?.status ?? null
-        if (TERMINAL_HTTP_STATUSES.has(status)) {
+        if (status === 401) {
+          // The global API interceptor clears the session and redirects to
+          // /login; stop polling and let that teardown own the navigation.
+          setPollError('Your session has expired. Redirecting to sign in...')
+          return
+        }
+        if (isTerminalHttpStatus(status)) {
           setPollError('')
           setTerminalStatus(status)
           setMessage(getApiError(err, ''))

@@ -42,7 +42,6 @@ export default function SecuritySection({
   const [activePendingEmail, setActivePendingEmail] = useState(pendingEmail || '')
   const [newEmail, setNewEmail] = useState('')
   const [emailChangePassword, setEmailChangePassword] = useState('')
-  const [emailChangeConfirmCurrent, setEmailChangeConfirmCurrent] = useState('')
   const [verificationCode, setVerificationCode] = useState('')
   const [emailChangeError, setEmailChangeError] = useState('')
   const [requestingEmailChange, setRequestingEmailChange] = useState(false)
@@ -94,12 +93,9 @@ export default function SecuritySection({
       setEmailChangeError('Please enter a valid new email address')
       return
     }
-    if (hasPassword && !emailChangePassword) {
+    if (!hasPassword) return
+    if (!emailChangePassword) {
       setEmailChangeError('Please enter your current password to confirm')
-      return
-    }
-    if (!hasPassword && !emailChangeConfirmCurrent.trim()) {
-      setEmailChangeError('Please enter your current email address to confirm')
       return
     }
 
@@ -107,18 +103,14 @@ export default function SecuritySection({
     setRequestingEmailChange(true)
     setEmailChangeError('')
     try {
-      const payload = hasPassword
-        ? { new_email: trimmedNewEmail, current_password: emailChangePassword }
-        : {
-            new_email: trimmedNewEmail,
-            confirm_current_email: emailChangeConfirmCurrent.trim(),
-          }
-      const response = await api.post('/api/auth/email-change/request', payload)
+      const response = await api.post('/api/auth/email-change/request', {
+        new_email: trimmedNewEmail,
+        current_password: emailChangePassword,
+      })
       const nextPending = response?.data?.pending_email || trimmedNewEmail.toLowerCase()
       setActivePendingEmail(nextPending)
       setNewEmail('')
       setEmailChangePassword('')
-      setEmailChangeConfirmCurrent('')
       setVerificationCode('')
       if (typeof onRefreshProfile === 'function') {
         void onRefreshProfile()
@@ -410,7 +402,7 @@ export default function SecuritySection({
           {/* Change Email Address */}
           <div id="change-email" className="p-6 rounded-card border border-hairline scroll-mt-24">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-hairline">
-              <h4 className="font-bold text-ink">Change Email Address</h4>
+              <Heading level={3} variant="subsection">Change Email Address</Heading>
               {userEmail && (
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="text-caption text-ink-muted">
@@ -426,7 +418,21 @@ export default function SecuritySection({
               )}
             </div>
 
-            {activePendingEmail ? (
+            {!hasPassword ? (
+              <div className="mt-5 rounded-card border border-hairline bg-surface-sunken p-4">
+                <p className="text-body text-ink-muted">
+                  Email changes are not available for accounts that sign in with Google. Your
+                  primary email is managed by your sign-in provider. Contact{' '}
+                  <a
+                    href={buildSupportMailto('Change primary email', userEmail)}
+                    className="font-medium text-primary-600 dark:text-primary-400 hover:underline"
+                  >
+                    {SUPPORT_EMAIL}
+                  </a>{' '}
+                  if you need to update it.
+                </p>
+              </div>
+            ) : activePendingEmail ? (
               <div className="mt-5 space-y-5">
                 <div className="rounded-card border border-primary-500/20 bg-primary-500/10 p-4 flex items-start gap-3">
                   <Info
@@ -538,43 +544,20 @@ export default function SecuritySection({
                     />
                   </div>
 
-                  {hasPassword ? (
-                    <PasswordInput
-                      id="email-change-account-password"
-                      label="Account Password"
-                      autoComplete="current-password"
-                      placeholder="Enter current password"
-                      value={emailChangePassword}
-                      onChange={(e) => {
-                        setEmailChangePassword(e.target.value)
-                        if (emailChangeError) setEmailChangeError('')
-                      }}
-                      className={`${fieldClass} pr-10`}
-                      showLabel="Show account password"
-                      hideLabel="Hide account password"
-                    />
-                  ) : (
-                    <div>
-                      <label
-                        htmlFor="email-change-confirm-current-email"
-                        className="app-label block mb-1.5"
-                      >
-                        Confirm Current Email
-                      </label>
-                      <input
-                        id="email-change-confirm-current-email"
-                        type="email"
-                        autoComplete="email"
-                        placeholder={userEmail || 'Enter your current email'}
-                        value={emailChangeConfirmCurrent}
-                        onChange={(e) => {
-                          setEmailChangeConfirmCurrent(e.target.value)
-                          if (emailChangeError) setEmailChangeError('')
-                        }}
-                        className={fieldClass}
-                      />
-                    </div>
-                  )}
+                  <PasswordInput
+                    id="email-change-account-password"
+                    label="Account Password"
+                    autoComplete="current-password"
+                    placeholder="Enter current password"
+                    value={emailChangePassword}
+                    onChange={(e) => {
+                      setEmailChangePassword(e.target.value)
+                      if (emailChangeError) setEmailChangeError('')
+                    }}
+                    className={`${fieldClass} pr-10`}
+                    showLabel="Show account password"
+                    hideLabel="Hide account password"
+                  />
                 </div>
 
                 {emailChangeError && (

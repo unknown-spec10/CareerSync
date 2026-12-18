@@ -118,6 +118,7 @@ export default function ApplicationFormFields({
         />
         {showExternalFields && (
           <FormField
+            ref={fieldRefs.external_url}
             id={`${idPrefix}-url`}
             label="External Job URL"
             labelClassName={LABEL_CLASS}
@@ -125,6 +126,7 @@ export default function ApplicationFormFields({
             maxLength={1000}
             value={values.external_url}
             onChange={change('external_url')}
+            error={fieldErrors.external_url}
             placeholder="https://company.com/careers"
             className={INPUT_CLASS}
           />

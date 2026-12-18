@@ -260,6 +260,8 @@ export default function Lobby({
   const [error, setError] = useState('')
   const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
+  const [resumableChecked, setResumableChecked] = useState(false)
+  const [resumableCheckError, setResumableCheckError] = useState('')
   const [loadingProblems, setLoadingProblems] = useState(true)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyModeFilter, setHistoryModeFilter] = useState('all')
@@ -276,8 +278,14 @@ export default function Lobby({
     try {
       const state = await iv.refreshActive()
       setResumable(state && state.status !== 'none' ? state : null)
-    } catch {
+      setResumableCheckError('')
+    } catch (err) {
       setResumable(null)
+      setResumableCheckError(
+        getApiError(err, 'Could not check for an in-progress interview. Please retry.')
+      )
+    } finally {
+      setResumableChecked(true)
     }
   }, [iv])
 
@@ -385,7 +393,14 @@ export default function Lobby({
   }
 
   const onJoinClick = async () => {
-    if (startingRef.current || hasBlockingResumable) return
+    if (
+      startingRef.current ||
+      hasBlockingResumable ||
+      !resumableChecked ||
+      Boolean(resumableCheckError)
+    ) {
+      return
+    }
     setError('')
     setIsCreditError(false)
     if (iv.needsProfile) {
@@ -409,6 +424,12 @@ export default function Lobby({
         roleTitle: roleChoice?.jobId ? '' : (role?.title || ''),
         roleSkills: roleChoice?.jobId ? [] : (role?.skills || []),
       })
+      if (created?.status === 'active' || created?.status === 'paused') {
+        // The server silently reuses an existing active/paused session. Do not
+        // bypass the explicit Resume/Abandon choice: refresh the banner instead.
+        await refreshResumable()
+        return
+      }
       onJoin?.(created.session_id)
     } catch (err) {
       const status = err?.response?.status ?? err?.status ?? null
@@ -433,6 +454,17 @@ export default function Lobby({
       await refreshResumable()
       void iv.refreshHistory()
     } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? null
+      if (status === 404 || status === 409) {
+        // The session already changed elsewhere (completed/abandoned). Close
+        // this stale confirmation and re-sync the banner instead of leaving a
+        // Retry button pointed at nothing.
+        setAbandonModalOpen(false)
+        setAbandonError('')
+        await refreshResumable()
+        void iv.refreshHistory()
+        return
+      }
       setAbandonError(
         getApiError(err, 'Could not abandon the interview session. Please try again.')
       )
@@ -764,13 +796,28 @@ export default function Lobby({
                   10 credits apply to a new session.
                 </p>
               </div>
+            ) : resumableCheckError ? (
+              <div className="flex flex-col gap-3">
+                {resumableCheckError !== loadError && (
+                  <ErrorNotice message={resumableCheckError} />
+                )}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshResumable()}
+                    className="app-btn-secondary"
+                  >
+                    Retry status check
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-wrap items-center gap-4">
                 <button
                   type="button"
                   onClick={() => void onJoinClick()}
                   className="app-btn-primary"
-                  disabled={iv.needsProfile || starting}
+                  disabled={iv.needsProfile || starting || !resumableChecked}
                   aria-busy={starting || undefined}
                 >
                   {starting ? (

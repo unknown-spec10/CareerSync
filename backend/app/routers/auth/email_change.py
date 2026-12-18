@@ -1,8 +1,9 @@
 """Verified primary email change auth routes.
 
-Allows authenticated users (password or OAuth-only) to migrate their primary
-account email via a 6-digit verification code sent to the new inbox, while
-keeping the existing email active until confirmation succeeds.
+Allows authenticated password accounts to migrate their primary account email
+via a 6-digit verification code sent to the new inbox, while keeping the
+existing email active until confirmation succeeds. OAuth-only accounts are
+rejected: typing the address shown by /me is not re-authentication.
 """
 
 import logging
@@ -48,6 +49,19 @@ def _email_change_ttl_minutes() -> int:
     return max(1, int(settings.EMAIL_CHANGE_CODE_TTL_MINUTES or 15))
 
 
+_OAUTH_ONLY_EMAIL_CHANGE_DETAIL = (
+    "Email change is not available for accounts that sign in with Google."
+)
+
+
+def _require_password_account(user) -> None:
+    if not has_password(user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_OAUTH_ONLY_EMAIL_CHANGE_DETAIL,
+        )
+
+
 def _clear_pending_email_fields(user) -> None:
     user.pending_email = None
     user.pending_email_token = None
@@ -63,9 +77,9 @@ def request_email_change(
 ):
     """Start a verified primary email change by sending a 6-digit code to the new address.
 
-    Requires re-authentication (current password for password accounts; current
-    email address for OAuth-only accounts), enforces per-user and per-email
+    Requires the current account password, enforces per-user and per-email
     hourly send limits, and sends a security notice to the current email.
+    OAuth-only accounts cannot use this self-service flow.
     """
     from ...db import User
     from ...email_verification import (
@@ -77,6 +91,7 @@ def request_email_change(
     rate_limit(request, max_requests=10, window=300, key=f"email-change-req:user:{current_user.id}")
 
     user = get_user_or_404(db, current_user.id)
+    _require_password_account(user)
     current_email = (user.email or "").strip().lower()
     new_email = payload.new_email.strip().lower()
 
@@ -99,23 +114,14 @@ def request_email_change(
             detail="Too many failed verification attempts. Try again later.",
         )
 
-    if has_password(user):
-        if not payload.current_password or not verify_password(
-            payload.current_password, getattr(user, "password_hash", "")
-        ):
-            _record_failed_code_attempt(db, auth_attempt_key)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Current password is incorrect",
-            )
-    else:
-        confirmed_email = (payload.confirm_current_email or "").strip().lower()
-        if confirmed_email != current_email:
-            _record_failed_code_attempt(db, auth_attempt_key)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Entered email does not match your current account email",
-            )
+    if not payload.current_password or not verify_password(
+        payload.current_password, getattr(user, "password_hash", "")
+    ):
+        _record_failed_code_attempt(db, auth_attempt_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
 
     _clear_code_attempts(db, auth_attempt_key)
 
@@ -164,12 +170,15 @@ def request_email_change(
         )
     )
 
-    _record_failed_code_attempt(db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS)
-    _record_failed_code_attempt(
-        db, email_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
-    )
+    if code_sent:
+        _record_failed_code_attempt(
+            db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
+        _record_failed_code_attempt(
+            db, email_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
 
-    logger.info("Email change requested for user %s -> %s", user.id, new_email)
+    logger.info("Email change requested for user %s", user.id)
     return {
         "status": "success",
         "message": f"Verification code sent to {new_email}",
@@ -195,6 +204,7 @@ def resend_email_change_code(
     )
 
     user = get_user_or_404(db, current_user.id)
+    _require_password_account(user)
     pending_email = (getattr(user, "pending_email", None) or "").strip().lower()
     if not pending_email:
         raise HTTPException(
@@ -242,12 +252,15 @@ def resend_email_change_code(
         )
     )
 
-    _record_failed_code_attempt(db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS)
-    _record_failed_code_attempt(
-        db, email_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
-    )
+    if code_sent:
+        _record_failed_code_attempt(
+            db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
+        _record_failed_code_attempt(
+            db, email_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
 
-    logger.info("Email change verification code resent for user %s -> %s", user.id, pending_email)
+    logger.info("Email change verification code resent for user %s", user.id)
     return {
         "status": "success",
         "message": f"Verification code resent to {pending_email}",
@@ -278,6 +291,7 @@ def confirm_email_change(
     )
 
     user = get_user_or_404(db, current_user.id)
+    _require_password_account(user)
     attempt_key = f"email-change-confirm:{user.id}"
 
     if _code_attempts_exceeded(db, attempt_key):
@@ -313,7 +327,10 @@ def confirm_email_change(
         _fail_code_attempt()
 
     stored_code = str(stored_token).split("-", 1)[0]
-    if not compare_digest(stored_code.strip(), payload.code.strip()):
+    submitted_code = payload.code.strip()
+    if not submitted_code.isascii() or not compare_digest(
+        stored_code.encode("utf-8"), submitted_code.encode("utf-8")
+    ):
         _fail_code_attempt()
 
     if is_code_expired(created_at, _email_change_ttl_minutes()):
@@ -345,7 +362,7 @@ def confirm_email_change(
         )
 
     _clear_code_attempts(db, attempt_key)
-    logger.info("Primary email updated for user %s -> %s", user.id, pending_email)
+    logger.info("Primary email updated for user %s", user.id)
     return {
         "status": "success",
         "message": "Email address updated. Please sign in again with your new email.",

@@ -19,6 +19,11 @@ const Heading = forwardRef(function Heading(
   if (!Number.isInteger(level) || level < 1 || level > 6) {
     throw new RangeError(`Heading requires an integer level from 1 to 6; received ${String(level)}`)
   }
+  if (variant === 'section' && level >= 3) {
+    throw new RangeError(
+      'Heading variant="section" is reserved for level 2 page sections; use a lower-level variant for nested headings.'
+    )
+  }
 
   const Tag = `h${level}`
   const variantClass = variant ? VARIANT_CLASSES[variant] || '' : ''

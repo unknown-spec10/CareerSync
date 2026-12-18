@@ -435,27 +435,17 @@ describe('SecuritySection — verified primary email change', () => {
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
   })
 
-  it('prompts OAuth-only users to confirm their current email instead of a password', async () => {
-    const user = userEvent.setup()
-    api.post.mockResolvedValueOnce({
-      data: { status: 'success', pending_email: 'personal@gmail.com' },
-    })
-
+  it('disables email change for OAuth-only accounts and explains why', () => {
     renderSection({
       userEmail: 'oauth@university.edu',
       hasPassword: false,
     })
 
-    expect(screen.queryByLabelText(/account password/i)).not.toBeInTheDocument()
-    await user.type(screen.getByLabelText(/new email address/i), 'personal@gmail.com')
-    await user.type(screen.getByLabelText(/confirm current email/i), 'oauth@university.edu')
-    await user.click(screen.getByRole('button', { name: /send verification code/i }))
-
-    expect(await screen.findByText('personal@gmail.com')).toBeInTheDocument()
-    expect(api.post).toHaveBeenCalledWith('/api/auth/email-change/request', {
-      new_email: 'personal@gmail.com',
-      confirm_current_email: 'oauth@university.edu',
-    })
+    expect(screen.getByText('oauth@university.edu')).toBeInTheDocument()
+    expect(screen.getByText(/email changes are not available for accounts that sign in with google/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/new email address/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /send verification code/i })).not.toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('renders pending verification state on mount/reload and supports resend and cancel', async () => {

@@ -370,6 +370,13 @@ def debrief_messages(
         )
     else:
         rubric_keys = ("problem_solving", "code_quality", "communication", "ai_collaboration")
+    if mode == "behavioral":
+        key_moment_shape = '{"id": string, "timestamp": string, "headline": string, "note": string}'
+    else:
+        key_moment_shape = (
+            '{"id": string, "timestamp": string, "headline": string, '
+            '"code_diff": string, "note": string}'
+        )
     schema = (
         '{"executive_summary": string, '
         '"rubric": {'
@@ -377,8 +384,7 @@ def debrief_messages(
             f'"{key}": {{"score": 0-5, "max": 5, "summary": string}}' for key in rubric_keys
         )
         + "}, "
-        '"key_moments": [{"id": string, "timestamp": string, "headline": string, '
-        '"code_diff": string, "note": string}], '
+        f'"key_moments": [{key_moment_shape}], '
         '"study_plan": [{"title": string, "detail": string}]}'
     )
     role_line = role_block(role_context)

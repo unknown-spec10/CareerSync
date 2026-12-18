@@ -579,6 +579,47 @@ describe('Debrief', () => {
     expect(mdWithoutRef).not.toContain('## Model Architecture')
   })
 
+  it('never renders or exports reference solutions for behavioral debriefs', () => {
+    const leakedBehavioral = {
+      session_id: 'sess-beh-ref',
+      status: 'READY',
+      language: 'notes',
+      final_code: 'Situation: Turnaround.',
+      executive_summary: 'Good story.',
+      rubric: {
+        story_structure_star: { score: 4, max: 5, summary: 'Clear.' },
+        ownership_impact: { score: 4, max: 5, summary: 'Owned.' },
+        reflection_growth: { score: 3, max: 5, summary: 'Learned.' },
+        communication: { score: 4, max: 5, summary: 'Good.' },
+      },
+      reference_solution: {
+        summary: 'LEAKED BEHAVIORAL SUMMARY',
+        guide_markdown: 'LEAKED BEHAVIORAL GUIDE',
+        code: { python: 'print("LEAKED BEHAVIORAL CODE")' },
+      },
+    }
+    render(
+      <Debrief
+        title="Resolve a Conflict"
+        mode="behavioral"
+        role={{ source: 'manual', title: 'Product Manager', company: null, skills: [] }}
+        debrief={leakedBehavioral}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('tab', { name: /reference|model architecture/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/LEAKED BEHAVIORAL/)).not.toBeInTheDocument()
+    const md = buildDebriefMarkdown({
+      title: 'Resolve a Conflict',
+      mode: 'behavioral',
+      debrief: leakedBehavioral,
+    })
+    expect(md).not.toContain('LEAKED BEHAVIORAL')
+    expect(md).not.toContain('## Reference Solution')
+    expect(md).not.toContain('## Model Architecture')
+  })
+
   it('renders Model architecture tab in discussion mode alongside scratchpad notes and exports to Markdown', async () => {
     const user = userEvent.setup()
     const discussionWithRef = {

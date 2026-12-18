@@ -95,43 +95,94 @@ export function ToastContainer({ toasts = [], removeToast }) {
 
     // Never surface a toast over a modal dialog. A dialog owns the top layer and
     // the user's attention; the message stays queued (with its timer paused) and
-    // appears once every open dialog closes.
-    let activeDialog = null
+    // appears once every open dialog closes. This covers both toasts raised while
+    // a dialog is already open and dialogs opened while a toast is on screen.
+    const listenedDialogs = new Set()
+    let activeRegionOpen = false
+
+    const hideRegion = () => {
+      try {
+        if (region.matches(':popover-open')) region.hidePopover?.()
+      } catch {
+        // Popover may already be closed.
+      }
+      activeRegionOpen = false
+    }
+
     const show = () => {
+      if (activeRegionOpen) return
       try {
         if (!region.matches(':popover-open')) region.showPopover()
       } catch {
         // showPopover() throws when already open; nothing to do.
       }
+      activeRegionOpen = true
       setDeferred(false)
     }
 
-    const handleDialogClose = () => {
-      const closedDialog = activeDialog
-      activeDialog = null
-      const remainingOpenDialog = Array.from(document.querySelectorAll('dialog[open]')).find(
-        (dialog) => dialog !== closedDialog
+    const listenForClose = (dialog) => {
+      if (!dialog || listenedDialogs.has(dialog)) return
+      listenedDialogs.add(dialog)
+      dialog.addEventListener('close', handleDialogClose, { once: true })
+    }
+
+    const remainingOpenDialogs = (excluding = null) =>
+      Array.from(document.querySelectorAll('dialog[open]')).filter(
+        (dialog) => dialog !== excluding
       )
-      if (remainingOpenDialog) {
-        activeDialog = remainingOpenDialog
-        activeDialog.addEventListener('close', handleDialogClose, { once: true })
+
+    const handleDialogClose = (event) => {
+      const closedDialog = event.currentTarget
+      listenedDialogs.delete(closedDialog)
+      const remaining = remainingOpenDialogs(closedDialog)
+      if (remaining.length > 0) {
+        setDeferred(true)
+        remaining.forEach(listenForClose)
         return
       }
       show()
     }
 
+    const syncWithDialogs = () => {
+      const openDialogs = remainingOpenDialogs()
+      if (openDialogs.length === 0) {
+        show()
+        return
+      }
+      setDeferred(true)
+      if (activeRegionOpen) hideRegion()
+      openDialogs.forEach(listenForClose)
+    }
+
     const openDialog = document.querySelector('dialog[open]')
     if (openDialog) {
       setDeferred(true)
-      activeDialog = openDialog
-      activeDialog.addEventListener('close', handleDialogClose, { once: true })
-      return () => {
-        activeDialog?.removeEventListener('close', handleDialogClose)
-      }
+      listenForClose(openDialog)
+    } else {
+      show()
     }
 
-    show()
-    return undefined
+    // Dialogs can open after the toast is already queued/visible (e.g. a global
+    // failure toast followed by an error dialog). Observe open-state changes so
+    // the region is deferred/hidden and the timer pauses until it closes.
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => syncWithDialogs())
+        : null
+    observer?.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    })
+
+    return () => {
+      observer?.disconnect()
+      for (const dialog of listenedDialogs) {
+        dialog.removeEventListener('close', handleDialogClose)
+      }
+      listenedDialogs.clear()
+    }
   }, [hasToasts])
 
   // ariaNotify() where it exists; the wrapping live region is the fallback.

@@ -268,6 +268,36 @@ describe('Modal — native dialog contract', () => {
   })
 })
 
+describe('Modal - reduced motion error scrolling', () => {
+  it('uses instant scrolling when the user prefers reduced motion', () => {
+    const scrollIntoView = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    const originalMatchMedia = window.matchMedia
+    Element.prototype.scrollIntoView = scrollIntoView
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true })
+
+    try {
+      render(
+        <Modal isOpen onClose={() => {}} title="Submit Form" error="Unable to save changes.">
+          <p>Form fields</p>
+        </Modal>
+      )
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' })
+    } finally {
+      if (originalScrollIntoView === undefined) {
+        delete Element.prototype.scrollIntoView
+      } else {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+      if (originalMatchMedia === undefined) {
+        delete window.matchMedia
+      } else {
+        window.matchMedia = originalMatchMedia
+      }
+    }
+  })
+})
+
 describe('Modal — deferred close event under StrictMode', () => {
   let restoreDialog
 

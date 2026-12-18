@@ -59,7 +59,6 @@ class EmailChangeRequest(BaseModel):
 
     new_email: str = Field(..., min_length=3, max_length=255)
     current_password: str | None = Field(default=None, max_length=256)
-    confirm_current_email: str | None = Field(default=None, max_length=255)
 
 
 class EmailChangeConfirmRequest(BaseModel):
@@ -267,7 +266,6 @@ class StudentApplicationUpdate(_ExternalApplicationFieldsMixin, BaseModel):
     cover_letter: str | None = None
 
 
-
 CoverLetterTone = Literal["professional", "enthusiastic", "concise"]
 CoverLetterLength = Literal["short", "medium", "detailed"]
 
@@ -281,6 +279,7 @@ class CoverLetterGenerateRequest(BaseModel):
     job_description: str | None = None
     tone: CoverLetterTone = "professional"
     length: CoverLetterLength = "medium"
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
     @field_validator("tone", "length", mode="before")
     @classmethod

@@ -30,13 +30,8 @@ _PINNED_ACTION_RE = re.compile(
     r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$"
 )
 
-# Explicit temporary exception tracked by a separate release-workflow fix so `master` CI
-# remains green until `release-cloudrun.yml` pins `docker/login-action`.
-TEMPORARY_EXCEPTIONS: frozenset[tuple[str, str]] = frozenset(
-    {
-        (".github/workflows/release-cloudrun.yml", "docker/login-action@v3"),
-    }
-)
+# Kept as an explicit empty set so callers can pass overrides without special-casing.
+TEMPORARY_EXCEPTIONS: frozenset[tuple[str, str]] = frozenset()
 
 
 class Violation(NamedTuple):

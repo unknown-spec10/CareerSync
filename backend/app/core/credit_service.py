@@ -704,6 +704,7 @@ class CreditService:
             spend = self.db.get(CreditTransaction, spend_id)
             if spend is not None:
                 spend.transaction_metadata = {
+                    **(spend.transaction_metadata or {}),
                     RESERVATION_STATE_KEY: RESERVATION_RELEASED,
                     "refund_transaction_id": refund.id,
                 }
@@ -737,7 +738,10 @@ class CreditService:
         """Mark a reserved spend committed in its own commit."""
         spend = self.db.get(CreditTransaction, spend_id)
         if spend is not None:
-            spend.transaction_metadata = {RESERVATION_STATE_KEY: RESERVATION_COMMITTED}
+            spend.transaction_metadata = {
+                **(spend.transaction_metadata or {}),
+                RESERVATION_STATE_KEY: RESERVATION_COMMITTED,
+            }
         commit_credits(
             self.db,
             context=f"charge_for_attempt settlement ({activity_type}, applicant={applicant_id})",

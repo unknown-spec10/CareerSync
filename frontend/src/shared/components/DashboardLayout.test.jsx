@@ -492,6 +492,20 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.bg-error')).not.toBeInTheDocument()
   })
 
+  it('keys interviewing notices by application_id from the real applications API shape', async () => {
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [
+        { application_id: 101, job_id: 7, is_external: false, status: 'interviewing', job_title: 'API Engineer' },
+      ],
+    })
+    renderLayoutWithPath()
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+    await act(async () => bell.click())
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:101')
+  })
+
   it('opens CreditsDrawer when clicking the low-credits alert', async () => {
     mockStudentServer({
       credits: { current_credits: 10, weekly_limit: 60 },
@@ -1042,7 +1056,7 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
 
     renderLayoutWithPath('/student/dashboard')
 
-    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     expect(bell).toHaveAttribute('aria-expanded', 'false')
     expect(bell).toHaveAttribute('aria-controls', 'notifications-panel')
 
@@ -1133,7 +1147,7 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     document.addEventListener('click', onDocumentClick)
 
     try {
-      mockStudentServer({ credits: { current_credits: 60, weekly_limit: 60 }, applications: [] })
+      mockStudentServer({ credits: { current_credits: 10, weekly_limit: 60 }, applications: [] })
       renderLayoutWithPath('/student/dashboard')
 
       const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })

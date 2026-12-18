@@ -205,6 +205,13 @@ export default function Tooltip({
       focusedRef.current = false
       pointerDownRef.current = false
       closeImmediately()
+      return
+    }
+    // If the trigger already had keyboard focus while tooltips were disabled
+    // (e.g. the sidebar collapse toggled), open on the enabled render.
+    if (triggerRef.current && document.activeElement === triggerRef.current) {
+      focusedRef.current = true
+      setOpen(true)
     }
   }, [disabled, content, closeImmediately])
 
@@ -249,8 +256,11 @@ export default function Tooltip({
     }
   }, [open, disabled, content, updatePosition, closeImmediately])
 
+  if (disabled || !content) {
+    return children
+  }
   const child = Children.only(children)
-  if (!isValidElement(child) || disabled || !content) {
+  if (!isValidElement(child)) {
     return children
   }
 

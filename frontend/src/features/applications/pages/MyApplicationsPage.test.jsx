@@ -151,6 +151,72 @@ describe('MyApplicationsPage — board layout contract', () => {
     await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs')).toHaveLength(2))
   })
 
+  it('rejects non-http(s) external URLs inline before posting', async () => {
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Job Title'), { target: { value: 'Backend Engineer' } })
+    fireEvent.change(within(dialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    const urlInput = within(dialog).getByLabelText('External Job URL')
+    fireEvent.change(urlInput, { target: { value: 'javascript:alert(1)' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(urlInput).toHaveAttribute('aria-invalid', 'true')
+    expect(urlInput).toHaveAttribute('aria-describedby', 'ext-url-error')
+    expect(urlInput).toHaveFocus()
+    expect(within(dialog).getByText(/Enter a full http\(s\) URL/i)).toBeInTheDocument()
+
+    fireEvent.change(urlInput, { target: { value: 'https://stripe.com/jobs' } })
+    expect(urlInput).toHaveAttribute('aria-invalid', 'false')
+    api.post.mockResolvedValueOnce({ data: { application_id: 1 } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/api/student/applications/external',
+      expect.objectContaining({ external_url: 'https://stripe.com/jobs' })
+    ))
+  })
+
+  it('lets a student edit the cover letter on an internal application from the details modal', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: [
+              {
+                application_id: 77,
+                job_id: 12,
+                is_external: false,
+                job_title: 'Platform Engineer',
+                company: 'Acme',
+                status: 'applied',
+                cover_letter: 'Original internal cover letter.',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockResolvedValueOnce({ data: { status: 'success' } })
+    renderApplications()
+
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    fireEvent.click(within(appliedLane).getByRole('button', { name: /details & notes/i }))
+    const dialog = await screen.findByRole('dialog')
+    const textarea = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    expect(textarea).toHaveValue('Original internal cover letter.')
+    fireEvent.change(textarea, { target: { value: 'Updated internal cover letter.' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/student/applications/77',
+        expect.objectContaining({ cover_letter: 'Updated internal cover letter.' })
+      )
+    )
+  })
+
   it('keeps the last successful board when the background re-read fails (C15)', async () => {
     const REFRESH_FAILURE = 'Applications could not be refreshed.'
     let reads = 0

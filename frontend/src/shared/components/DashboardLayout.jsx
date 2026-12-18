@@ -368,7 +368,8 @@ export default function DashboardLayout({ children }) {
       (a) => a.status?.toLowerCase() === 'interviewing'
     )
     interviewingApps.forEach((interviewing, index) => {
-      const appKey = interviewing.id ?? interviewing.job_id ?? index
+      const appKey =
+        interviewing.application_id ?? interviewing.id ?? interviewing.job_id ?? index
       derivedList.push({
         id: `interviewing-status:${appKey}`,
         title: 'Interview Scheduled',
@@ -392,8 +393,10 @@ export default function DashboardLayout({ children }) {
     const list = [...alertList, ...derivedList]
     const fingerprint = notificationFingerprint(derivedList)
     notificationFingerprintRef.current = fingerprint
-    const derivedHasUnread = derivedList.length > 0 && fingerprint !== readSeenFingerprint(userId)
-    const unreadTotal = (derivedHasUnread ? derivedList.length : 0) + serverUnreadAlertsCount
+    const seenFingerprint = readSeenFingerprint(userId)
+    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|') : [])
+    const unreadDerivedCount = derivedList.filter((item) => !seenIds.has(item.id)).length
+    const unreadTotal = unreadDerivedCount + serverUnreadAlertsCount
 
     setNotifications(list)
     setHasNewNotifications(unreadTotal > 0)

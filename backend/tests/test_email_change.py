@@ -276,22 +276,34 @@ def test_password_user_email_change_end_to_end_preserves_records_and_revokes_tok
     )
 
 
-def test_oauth_user_confirms_current_email_and_keeps_google_signin_link(client, db_session):
+def test_oauth_only_account_cannot_start_email_change(client, db_session):
     user = _make_oauth_user(db_session)
     headers = _auth_header(user, issued_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=5))
 
-    # Wrong current email is rejected.
-    bad_resp = client.post(
-        "/api/auth/email-change/request",
-        json={
-            "new_email": "personal@gmail.com",
-            "confirm_current_email": "wrong@university.edu",
-        },
-        headers=headers,
-    )
-    assert bad_resp.status_code == 400
-    assert "does not match" in bad_resp.json()["detail"].lower()
+    with (
+        patch("app.email_verification.send_email_change_code_email") as code_sender,
+        patch("app.email_verification.send_email_change_notice_email") as notice_sender,
+    ):
+        resp = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "personal@gmail.com"},
+            headers=headers,
+        )
+    assert resp.status_code == 400
+    assert "not available" in resp.json()["detail"].lower()
+    code_sender.assert_not_called()
+    notice_sender.assert_not_called()
 
+    db_session.expire_all()
+    refreshed = db_session.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed.email == "oauth.student@university.edu"
+    assert refreshed.pending_email is None
+    assert refreshed.pending_email_token is None
+
+
+def test_non_ascii_confirmation_code_rejected_without_500(client, db_session):
+    user = _make_password_user(db_session)
+    headers = _auth_header(user)
     sent_codes: list[dict] = []
     with (
         patch(
@@ -300,26 +312,53 @@ def test_oauth_user_confirms_current_email_and_keeps_google_signin_link(client, 
         ),
         patch("app.email_verification.send_email_change_notice_email", return_value=True),
     ):
-        req_resp = client.post(
+        req = client.post(
             "/api/auth/email-change/request",
-            json={
-                "new_email": "personal@gmail.com",
-                "confirm_current_email": "oauth.student@university.edu",
-            },
+            json={"new_email": "next@gmail.com", "current_password": "OldPassword123!"},
             headers=headers,
         )
-    assert req_resp.status_code == 200
-    assert len(sent_codes) == 1
-
-    confirm_resp = client.post(
+    assert req.status_code == 200
+    resp = client.post(
         "/api/auth/email-change/confirm",
-        json={"code": sent_codes[0]["code"]},
+        json={"code": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"},
         headers=headers,
     )
-    assert confirm_resp.status_code == 200
+    assert resp.status_code == 400
+    assert "invalid or expired" in resp.json()["detail"].lower()
 
-    # Google OAuth lookup by login_subject still resolves the same user even when
-    # Google sends the old school email.
+
+def test_failed_code_send_does_not_consume_hourly_cap(client, db_session):
+    user = _make_password_user(db_session)
+    headers = _auth_header(user)
+    with (
+        patch("app.email_verification.send_email_change_code_email", return_value=False),
+        patch("app.email_verification.send_email_change_notice_email", return_value=False),
+    ):
+        first = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "one@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+    assert first.status_code == 200
+    assert first.json()["verification_email_sent"] is False
+
+    with (
+        patch(
+            "app.email_verification.send_email_change_code_email", return_value=True
+        ) as code_sender,
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        second = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "two@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+    assert second.status_code == 200
+    code_sender.assert_called_once()
+
+
+def test_google_signin_subject_still_resolves_account_after_email_is_unchanged(client, db_session):
+    user = _make_oauth_user(db_session)
     resolved = _resolve_oauth_user(
         db_session,
         email="oauth.student@university.edu",
@@ -329,7 +368,7 @@ def test_oauth_user_confirms_current_email_and_keeps_google_signin_link(client, 
         provider="google",
     )
     assert resolved.id == user.id
-    assert resolved.email == "personal@gmail.com"
+    assert resolved.email == "oauth.student@university.edu"
     assert resolved.login_subject == "google-sub-12345"
 
 

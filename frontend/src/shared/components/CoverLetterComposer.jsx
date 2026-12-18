@@ -3,8 +3,16 @@ import { AlertCircle, Check, Copy, Loader2, Sparkles } from 'lucide-react'
 import api from '../api/api'
 import { CACHE_KEYS, invalidate } from '../hooks/useCachedQuery'
 import { getApiError } from '../utils/apiError'
+import { copyTextToClipboard } from '../utils/clipboard'
 
 export const MAX_COVER_LETTER_LENGTH = 5000
+
+function newIdempotencyKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `cover-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 const TONE_OPTIONS = [
   { id: 'professional', label: 'Professional' },
@@ -36,6 +44,7 @@ export default function CoverLetterComposer({
   canGenerate = true,
   generateDisabledReason = '',
   helperText = '',
+  onGeneratingChange,
 }) {
   const textareaId = useId()
   const jobDescId = useId()
@@ -85,17 +94,20 @@ export default function CoverLetterComposer({
     }
 
     setGenerating(true)
+    onGeneratingChange?.(true)
     setError('')
     try {
+      const idempotencyKey = newIdempotencyKey()
       const payload =
         jobId != null
-          ? { job_id: jobId, tone, length }
+          ? { job_id: jobId, tone, length, idempotency_key: idempotencyKey }
           : {
               job_title: trimmedTitle,
               company_name: trimmedCompany,
               job_description: String(jobDescription || '').trim() || null,
               tone,
               length,
+              idempotency_key: idempotencyKey,
             }
       const res = await api.post('/api/student/cover-letter/generate', payload)
       const generated = typeof res?.data?.cover_letter === 'string' ? res.data.cover_letter : ''
@@ -114,19 +126,20 @@ export default function CoverLetterComposer({
       )
     } finally {
       setGenerating(false)
+      onGeneratingChange?.(false)
     }
   }
 
   const handleCopy = async () => {
     if (!hasDraft) return
-    try {
-      await navigator.clipboard?.writeText(safeValue)
-      setCopied(true)
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
-    } catch {
+    const copiedOk = await copyTextToClipboard(safeValue)
+    if (!copiedOk) {
       setError('Could not copy to clipboard. You can still select and copy the text manually.')
+      return
     }
+    setCopied(true)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
   }
 
   const controlsDisabled = disabled || generating

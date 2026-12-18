@@ -66,7 +66,14 @@ export default function Modal({
   useEffect(() => {
     if (!isOpen || !error) return
     if (typeof errorRef.current?.scrollIntoView === 'function') {
-      errorRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      errorRef.current.scrollIntoView({
+        block: 'nearest',
+        behavior: reduceMotion ? 'auto' : 'smooth',
+      })
     }
   }, [isOpen, error])
 

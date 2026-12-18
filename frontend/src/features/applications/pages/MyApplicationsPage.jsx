@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef } from 'react'
 import {
-  Briefcase, Calendar, Check, CheckCircle, Copy, XCircle,
+  Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
   Zap, User, TrendingUp, Search, Plus, Trash2
 } from 'lucide-react'
@@ -58,6 +58,20 @@ function parseInterviewTimestamp(value) {
   return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms
 }
 
+function validateExternalUrl(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Enter a full http(s) URL (for example https://company.com/careers).'
+    }
+    return ''
+  } catch {
+    return 'Enter a full http(s) URL (for example https://company.com/careers).'
+  }
+}
+
 export default function MyApplicationsPage() {
   const toast = useToast()
   const navigate = useNavigate()
@@ -105,8 +119,10 @@ export default function MyApplicationsPage() {
   const [externalFieldErrors, setExternalFieldErrors] = useState({})
   const [externalSubmitError, setExternalSubmitError] = useState('')
   const [creatingExternal, setCreatingExternal] = useState(false)
+  const [externalCoverGenerating, setExternalCoverGenerating] = useState(false)
   const extTitleRef = useRef(null)
   const extCompanyRef = useRef(null)
+  const extUrlRef = useRef(null)
 
   // Application Details & Notes modal state.
   const [detailTarget, setDetailTarget] = useState(null)
@@ -114,9 +130,10 @@ export default function MyApplicationsPage() {
   const [detailFieldErrors, setDetailFieldErrors] = useState({})
   const [detailSubmitError, setDetailSubmitError] = useState('')
   const [savingDetails, setSavingDetails] = useState(false)
-  const [copiedInternalCoverLetter, setCopiedInternalCoverLetter] = useState(false)
+  const [detailCoverGenerating, setDetailCoverGenerating] = useState(false)
   const detailTitleRef = useRef(null)
   const detailCompanyRef = useRef(null)
+  const detailUrlRef = useRef(null)
 
   // Delete external application confirmation dialog state.
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -264,7 +281,7 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseAddModal = () => {
-    if (creatingExternal) return
+    if (creatingExternal || externalCoverGenerating) return
     setAddModalOpen(false)
     setExternalFieldErrors({})
     setExternalSubmitError('')
@@ -288,17 +305,23 @@ export default function MyApplicationsPage() {
 
   const handleCreateExternal = async (e) => {
     e.preventDefault()
-    if (creatingExternal) return
+    if (creatingExternal || externalCoverGenerating) return
     const title = externalForm.external_title.trim()
     const company = externalForm.external_company.trim()
     const nextErrors = {}
     if (!title) nextErrors.external_title = 'Please enter a job title.'
     if (!company) nextErrors.external_company = 'Please enter a company name.'
+    const urlError = validateExternalUrl(externalForm.external_url)
+    if (urlError) nextErrors.external_url = urlError
     if (Object.keys(nextErrors).length > 0) {
       setExternalFieldErrors(nextErrors)
       setExternalSubmitError('')
       focusFirstInvalidField(
-        { external_title: extTitleRef, external_company: extCompanyRef },
+        {
+          external_title: extTitleRef,
+          external_company: extCompanyRef,
+          external_url: extUrlRef,
+        },
         nextErrors
       )
       return
@@ -346,7 +369,6 @@ export default function MyApplicationsPage() {
     setDetailFieldErrors({})
     setDetailSubmitError('')
     setDetailTarget(app)
-    setCopiedInternalCoverLetter(false)
     setDetailForm({
       external_title: app.job_title || app.title || '',
       external_company: app.company || app.company_name || '',
@@ -360,7 +382,7 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseDetails = () => {
-    if (savingDetails || deletingExternal) return
+    if (savingDetails || deletingExternal || detailCoverGenerating) return
     setDetailTarget(null)
     setDetailFieldErrors({})
     setDetailSubmitError('')
@@ -368,7 +390,7 @@ export default function MyApplicationsPage() {
 
   const handleSaveDetails = async (e) => {
     e.preventDefault()
-    if (!detailTarget || savingDetails) return
+    if (!detailTarget || savingDetails || detailCoverGenerating) return
     const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
 
     const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
@@ -390,11 +412,17 @@ export default function MyApplicationsPage() {
       const nextErrors = {}
       if (!title) nextErrors.external_title = 'Please enter a job title.'
       if (!company) nextErrors.external_company = 'Please enter a company name.'
+      const urlError = validateExternalUrl(detailForm.external_url)
+      if (urlError) nextErrors.external_url = urlError
       if (Object.keys(nextErrors).length > 0) {
         setDetailFieldErrors(nextErrors)
         setDetailSubmitError('')
         focusFirstInvalidField(
-          { external_title: detailTitleRef, external_company: detailCompanyRef },
+          {
+            external_title: detailTitleRef,
+            external_company: detailCompanyRef,
+            external_url: detailUrlRef,
+          },
           nextErrors
         )
         return
@@ -402,8 +430,8 @@ export default function MyApplicationsPage() {
       payload.external_title = title
       payload.external_company = company
       payload.external_url = detailForm.external_url.trim() || null
-      payload.cover_letter = detailForm.cover_letter.trim() || null
     }
+    payload.cover_letter = detailForm.cover_letter.trim() || null
 
     setDetailFieldErrors({})
     setDetailSubmitError('')
@@ -766,12 +794,12 @@ export default function MyApplicationsPage() {
         error={externalSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!creatingExternal}
+        closeOnOverlayClick={!creatingExternal && !externalCoverGenerating}
         footer={
           <div className="flex items-center justify-end gap-3">
             <button
               type="button"
-              disabled={creatingExternal}
+              disabled={creatingExternal || externalCoverGenerating}
               onClick={handleCloseAddModal}
               className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -780,7 +808,7 @@ export default function MyApplicationsPage() {
             <button
               type="submit"
               form="add-external-job-form"
-              disabled={creatingExternal}
+              disabled={creatingExternal || externalCoverGenerating}
               className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
             >
               {creatingExternal ? 'Adding...' : 'Add Application'}
@@ -794,7 +822,11 @@ export default function MyApplicationsPage() {
           values={externalForm}
           onFieldChange={handleExternalFieldChange}
           fieldErrors={externalFieldErrors}
-          fieldRefs={{ external_title: extTitleRef, external_company: extCompanyRef }}
+          fieldRefs={{
+            external_title: extTitleRef,
+            external_company: extCompanyRef,
+            external_url: extUrlRef,
+          }}
           noValidate
           onSubmit={handleCreateExternal}
           showExternalFields
@@ -810,7 +842,8 @@ export default function MyApplicationsPage() {
             companyName={externalForm.external_company}
             value={externalForm.cover_letter}
             onChange={(val) => setExternalForm((prev) => ({ ...prev, cover_letter: val }))}
-            disabled={creatingExternal}
+            disabled={creatingExternal || externalCoverGenerating}
+            onGeneratingChange={setExternalCoverGenerating}
             rows={5}
             helperText="Draft, refine, and copy your cover letter for the external career portal, then save it with this application."
           />
@@ -825,14 +858,14 @@ export default function MyApplicationsPage() {
         error={detailSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!savingDetails && !deletingExternal}
+        closeOnOverlayClick={!savingDetails && !deletingExternal && !detailCoverGenerating}
         footer={
           <div className="flex items-center justify-between gap-3">
             <div>
               {detailIsExternal && (
                 <button
                   type="button"
-                  disabled={savingDetails || deletingExternal}
+                  disabled={savingDetails || deletingExternal || detailCoverGenerating}
                   onClick={() => {
                     setDeleteError('')
                     setDeleteTarget(detailTarget)
@@ -847,7 +880,7 @@ export default function MyApplicationsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                disabled={savingDetails || deletingExternal}
+                disabled={savingDetails || deletingExternal || detailCoverGenerating}
                 onClick={handleCloseDetails}
                 className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -856,7 +889,7 @@ export default function MyApplicationsPage() {
               <button
                 type="submit"
                 form="application-details-form"
-                disabled={savingDetails || deletingExternal}
+                disabled={savingDetails || deletingExternal || detailCoverGenerating}
                 className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {savingDetails ? 'Saving...' : 'Save Changes'}
@@ -871,7 +904,11 @@ export default function MyApplicationsPage() {
           values={detailForm}
           onFieldChange={handleDetailFieldChange}
           fieldErrors={detailFieldErrors}
-          fieldRefs={{ external_title: detailTitleRef, external_company: detailCompanyRef }}
+          fieldRefs={{
+            external_title: detailTitleRef,
+            external_company: detailCompanyRef,
+            external_url: detailUrlRef,
+          }}
           noValidate
           onSubmit={handleSaveDetails}
           showExternalFields={detailIsExternal}
@@ -881,49 +918,25 @@ export default function MyApplicationsPage() {
             notes: 'Focus areas, interview feedback, or follow-up tasks...',
           }}
         >
-          {detailIsExternal ? (
-            <CoverLetterComposer
-              showJobDescriptionInput
-              jobTitle={detailForm.external_title}
-              companyName={detailForm.external_company}
-              value={detailForm.cover_letter}
-              onChange={(val) => setDetailForm((prev) => ({ ...prev, cover_letter: val }))}
-              disabled={savingDetails || deletingExternal}
-              rows={5}
-            />
-          ) : detailTarget?.cover_letter ? (
-            <div className="space-y-2 rounded-card border border-hairline bg-surface-sunken p-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-caption font-medium text-ink">Submitted Cover Letter</p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard?.writeText(detailTarget.cover_letter)
-                      setCopiedInternalCoverLetter(true)
-                      setTimeout(() => setCopiedInternalCoverLetter(false), 1500)
-                    } catch {
-                      toast.error('Could not copy cover letter to clipboard.')
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-card border border-hairline bg-surface-raised px-2.5 py-1 text-xs font-medium text-ink hov-surface cursor-pointer"
-                >
-                  {copiedInternalCoverLetter ? (
-                    <Check className="h-3.5 w-3.5 text-success-ink" aria-hidden="true" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-                  )}
-                  <span>{copiedInternalCoverLetter ? 'Copied' : 'Copy'}</span>
-                </button>
-              </div>
-              <p className="whitespace-pre-wrap break-words text-caption text-ink-muted">
-                {detailTarget.cover_letter}
-              </p>
-              <p className="text-xs text-ink-subtle">
-                Submitted cover letters are locked so your employer record stays accurate.
-              </p>
-            </div>
-          ) : null}
+          <CoverLetterComposer
+            jobId={detailIsExternal ? null : detailTarget?.job_id ?? null}
+            showJobDescriptionInput={detailIsExternal}
+            jobTitle={detailForm.external_title}
+            companyName={detailForm.external_company}
+            value={detailForm.cover_letter}
+            onChange={(val) => {
+              setDetailForm((prev) => ({ ...prev, cover_letter: val }))
+              if (detailSubmitError) setDetailSubmitError('')
+            }}
+            disabled={savingDetails || deletingExternal || detailCoverGenerating}
+            onGeneratingChange={setDetailCoverGenerating}
+            rows={5}
+            helperText={
+              detailIsExternal
+                ? 'Draft, refine, and copy your cover letter for the external career portal, then save it with this application.'
+                : 'Draft or refine your cover letter and save it with this application.'
+            }
+          />
         </ApplicationFormFields>
       </Modal>
 

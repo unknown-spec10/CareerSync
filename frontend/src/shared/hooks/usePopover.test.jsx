@@ -163,6 +163,25 @@ describe('usePopover — fallback mode (!supportsPopover)', () => {
     expect(outsideBtn).toHaveFocus()
   })
 
+  it('closes on Escape without stealing focus when focus is outside the popover', async () => {
+    const user = userEvent.setup()
+    render(<PopoverHarness id="fallback-panel" label="Saved items" />)
+
+    const trigger = screen.getByRole('button', { name: 'Toggle panel' })
+    const panel = screen.getByTestId('popover-panel')
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    const outsideBtn = screen.getByRole('button', { name: 'Outside button' })
+    outsideBtn.focus()
+    expect(outsideBtn).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(panel).toHaveAttribute('hidden')
+    expect(outsideBtn).toHaveFocus()
+  })
+
   it('supports close({ restoreFocus: true }) and close({ restoreFocus: false }) and labelledBy', async () => {
     const user = userEvent.setup()
     render(<PopoverHarness labelledBy="custom-heading" />)

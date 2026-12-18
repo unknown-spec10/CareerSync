@@ -32,12 +32,12 @@ describe('Heading', () => {
   it('merges custom className with variant classes and forwards extra props and ref', () => {
     const ref = createRef()
     render(
-      <Heading ref={ref} level={3} variant="section" id="custom-id" tabIndex={-1} className="mb-4 flex items-center">
+      <Heading ref={ref} level={2} variant="section" id="custom-id" tabIndex={-1} className="mb-4 flex items-center">
         Forwarded Heading
       </Heading>
     )
 
-    const heading = screen.getByRole('heading', { level: 3, name: 'Forwarded Heading' })
+    const heading = screen.getByRole('heading', { level: 2, name: 'Forwarded Heading' })
     expect(heading).toHaveClass('app-section-title', 'mb-4', 'flex', 'items-center')
     expect(heading).toHaveAttribute('id', 'custom-id')
     expect(heading).toHaveAttribute('tabindex', '-1')
@@ -61,6 +61,15 @@ describe('Heading', () => {
       expect(() => render(<Heading level={0}>Invalid</Heading>)).toThrow(RangeError)
       expect(() => render(<Heading level={7}>Invalid</Heading>)).toThrow(RangeError)
       expect(() => render(<Heading>Missing</Heading>)).toThrow(RangeError)
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('rejects section variant on h3-h6 to prevent skipped heading levels', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(() => render(<Heading level={3} variant="section">Bad</Heading>)).toThrow(RangeError)
     } finally {
       errorSpy.mockRestore()
     }

@@ -290,7 +290,7 @@ describe('Evaluating sequential polling', () => {
     expect(onReady).not.toHaveBeenCalled()
   })
 
-  it.each([400, 401, 422])(
+  it.each([400, 422])(
     'stops polling immediately on terminal HTTP %i without Retry Evaluation',
     async (status) => {
       api.get.mockRejectedValueOnce({
@@ -320,6 +320,31 @@ describe('Evaluating sequential polling', () => {
       expect(api.get).toHaveBeenCalledTimes(1)
     }
   )
+
+  it('leaves a 401 to the global API interceptor, shows an expiry notice, and stops polling', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 401, data: { detail: 'Token expired' } },
+    })
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-expired" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/session has expired/i)
+    expect(screen.queryByText(/Unable to load this debrief/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
 
   it('keeps retrying every 2500ms on transient 503 and network errors', async () => {
     api.get

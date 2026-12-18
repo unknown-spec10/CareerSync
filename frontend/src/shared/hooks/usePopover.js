@@ -74,15 +74,21 @@ export function usePopover({ id, label, labelledBy, onOpen } = {}) {
     return () => panel.removeEventListener('toggle', handleToggle)
   }, [supportsPopover])
 
-  // Keyboard Escape dismissal (both native and fallback) always restores focus
-  // to the trigger so focus never drops to `document.body`.
+  // Keyboard Escape dismissal closes the popover. Restore focus to the trigger
+  // only when focus is inside the popover/trigger; otherwise leave focus where
+  // the user put it and avoid claiming Escape from another dialog.
   useEffect(() => {
     if (!isOpen) return undefined
 
     const handleKeyDown = (event) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      close({ restoreFocus: true })
+      const active = document.activeElement
+      const focusInside = Boolean(
+        (panelRef.current && panelRef.current.contains(active)) ||
+          (triggerRef.current && triggerRef.current.contains(active))
+      )
+      if (focusInside) event.preventDefault()
+      close({ restoreFocus: focusInside })
     }
 
     document.addEventListener('keydown', handleKeyDown)

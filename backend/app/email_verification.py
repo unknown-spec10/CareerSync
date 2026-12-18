@@ -292,7 +292,7 @@ def send_email_change_code_email(
     ):
         return False
 
-    logger.info("Email change verification code sent to %s", to_email)
+    logger.info("Email change verification code sent")
     return True
 
 
@@ -338,7 +338,7 @@ def send_email_change_notice_email(to_email: str, new_email: str, user_name: str
     ):
         return False
 
-    logger.info("Email change security notice sent to %s", to_email)
+    logger.info("Email change security notice sent")
     return True
 
 

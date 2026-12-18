@@ -319,11 +319,15 @@ describe('ApplyReviewModal', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /draft with ai/i }))
 
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/student/cover-letter/generate', {
-        job_id: sampleJob.id,
-        tone: 'concise',
-        length: 'short',
-      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/cover-letter/generate',
+        expect.objectContaining({
+          job_id: sampleJob.id,
+          tone: 'concise',
+          length: 'short',
+          idempotency_key: expect.any(String),
+        })
+      )
     })
 
     const textarea = within(dialog).getByLabelText(/cover letter \(optional\)/i)

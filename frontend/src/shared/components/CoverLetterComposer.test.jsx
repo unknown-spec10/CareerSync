@@ -46,11 +46,15 @@ describe('CoverLetterComposer', () => {
     await userEvent.click(screen.getByRole('button', { name: /draft with ai/i }))
 
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/student/cover-letter/generate', {
-        job_id: 42,
-        tone: 'enthusiastic',
-        length: 'short',
-      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/cover-letter/generate',
+        expect.objectContaining({
+          job_id: 42,
+          tone: 'enthusiastic',
+          length: 'short',
+          idempotency_key: expect.any(String),
+        })
+      )
     })
 
     const textarea = screen.getByLabelText(/cover letter \(optional\)/i)
@@ -113,13 +117,17 @@ describe('CoverLetterComposer', () => {
     await userEvent.click(screen.getByRole('button', { name: /draft with ai/i }))
 
     await waitFor(() => {
-      expect(api.post).toHaveBeenCalledWith('/api/student/cover-letter/generate', {
-        job_title: 'Product Engineer',
-        company_name: 'Linear',
-        job_description: 'Build fast keyboard-first UI.',
-        tone: 'professional',
-        length: 'medium',
-      })
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/cover-letter/generate',
+        expect.objectContaining({
+          job_title: 'Product Engineer',
+          company_name: 'Linear',
+          job_description: 'Build fast keyboard-first UI.',
+          tone: 'professional',
+          length: 'medium',
+          idempotency_key: expect.any(String),
+        })
+      )
     })
   })
 })

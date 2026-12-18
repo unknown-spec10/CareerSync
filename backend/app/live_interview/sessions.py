@@ -64,7 +64,6 @@ from .limiter import (
 )
 from .problems import (
     CODING,
-    DISCUSSION,
     PROBLEMS,
     ROLE_CATALOG,
     ROLE_SKILLS_KEY,
@@ -672,7 +671,11 @@ def _debrief_review_data(db: DBSession, session: LiveSession) -> dict:
         "whiteboard": notepad.whiteboard_state.model_dump(mode="json"),
         "transcript": _session_transcript(db, session),
         "copilot_log": _session_copilot_log(notepad),
-        "reference_solution": catalog_entry["reference_solution"] if catalog_entry else None,
+        "reference_solution": (
+            catalog_entry.get("reference_solution")
+            if catalog_entry and (session.mode or "coding") != "behavioral"
+            else None
+        ),
     }
 
 

@@ -853,19 +853,20 @@ describe('Accessible primitives adoption across feature modules', () => {
     )
 
     const toggle = screen.getByRole('button', { name: /tailor this pdf version/i })
-    const panelId = toggle.getAttribute('aria-controls')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(panelId).toBeTruthy()
-    expect(document.getElementById(panelId)).toBeNull()
+    expect(toggle).not.toHaveAttribute('aria-controls')
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const panelId = toggle.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
     const panel = document.getElementById(panelId)
     expect(panel).not.toBeNull()
     expect(within(panel).getByLabelText('Tailored Summary')).toBeInTheDocument()
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).not.toHaveAttribute('aria-controls')
     expect(document.getElementById(panelId)).toBeNull()
   })
 
@@ -907,12 +908,10 @@ describe('Accessible primitives adoption across feature modules', () => {
 
     const previewButtons = screen.getAllByRole('button', { name: /view preview/i })
     expect(previewButtons).toHaveLength(2)
-    const panelId = previewButtons[0].getAttribute('aria-controls')
-    expect(panelId).toBeTruthy()
     expect(previewButtons[0]).toHaveAttribute('aria-expanded', 'false')
     expect(previewButtons[1]).toHaveAttribute('aria-expanded', 'false')
-    expect(previewButtons[1]).toHaveAttribute('aria-controls', panelId)
-    expect(document.getElementById(panelId)).toBeNull()
+    expect(previewButtons[0]).not.toHaveAttribute('aria-controls')
+    expect(previewButtons[1]).not.toHaveAttribute('aria-controls')
 
     rerender(
       <MemoryRouter>
@@ -932,9 +931,10 @@ describe('Accessible primitives adoption across feature modules', () => {
     const hideBtn = screen.getByRole('button', { name: /hide preview/i })
     const viewBtn = screen.getByRole('button', { name: /view preview/i })
     expect(hideBtn).toHaveAttribute('aria-expanded', 'true')
-    expect(hideBtn).toHaveAttribute('aria-controls', panelId)
+    const panelId = hideBtn.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
     expect(viewBtn).toHaveAttribute('aria-expanded', 'false')
-    expect(viewBtn).toHaveAttribute('aria-controls', panelId)
+    expect(viewBtn).not.toHaveAttribute('aria-controls')
 
     const panel = document.getElementById(panelId)
     expect(panel).not.toBeNull()
@@ -951,10 +951,12 @@ describe('Accessible primitives adoption across feature modules', () => {
     )
 
     const trigger = screen.getByRole('button', { name: 'More details' })
-    const panelId = trigger.getAttribute('aria-controls')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).not.toHaveAttribute('aria-controls')
     await user.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const panelId = trigger.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
     expect(document.getElementById(panelId)).toHaveTextContent('Expanded content')
   })
 })

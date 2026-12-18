@@ -143,6 +143,42 @@ describe('Tooltip', () => {
     expect(walletTrigger).toHaveAccessibleDescription('42 available · 60/week')
   })
 
+  it('passes non-element children through unchanged while disabled or without content', () => {
+    const { rerender } = render(
+      <Tooltip content="Help" disabled>
+        Plain text child
+      </Tooltip>
+    )
+    expect(screen.getByText('Plain text child')).toBeInTheDocument()
+
+    rerender(
+      <Tooltip content="">
+        <button type="button">Trigger</button>
+      </Tooltip>
+    )
+    expect(screen.getByRole('button', { name: 'Trigger' })).toBeInTheDocument()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('opens the re-enabled tooltip when its trigger already holds focus', () => {
+    const { rerender } = render(
+      <Tooltip content="Hint" disabled>
+        <button type="button">Trigger</button>
+      </Tooltip>
+    )
+    const trigger = screen.getByRole('button', { name: 'Trigger' })
+    act(() => trigger.focus())
+    expect(trigger).toHaveFocus()
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    rerender(
+      <Tooltip content="Hint" disabled={false}>
+        <button type="button">Trigger</button>
+      </Tooltip>
+    )
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Hint')
+  })
+
   it('does not render a tooltip when disabled and closes immediately if disabled while open', () => {
     const { rerender } = render(
       <Tooltip content="Expand Sidebar" disabled>

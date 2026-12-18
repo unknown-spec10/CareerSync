@@ -11,6 +11,7 @@ persists nothing) when the provider is unavailable — never a fake profile.
 import datetime
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -27,7 +28,7 @@ from .problems import BEHAVIORAL, CODING, DISCUSSION, PROBLEMS, rank_problems, r
 
 logger = logging.getLogger(__name__)
 
-AI_GURU_PROMPT = """You are analyzing the technical live interview performance of a candidate to build a living, cumulative model of their strengths, weaknesses, role readiness, and technical growth.
+AI_GURU_PROMPT = """You are analyzing the live interview performance of a candidate (coding, system-design discussion, and behavioral STAR formats) to build a living, cumulative model of their strengths, weaknesses, role readiness, and growth.
 
 Inputs provided:
 1. Candidate Resume details: {resume_context}
@@ -48,7 +49,7 @@ Strictest Rules for JSON Output:
    - 'example_coverage': Do they give concrete examples or keep answers abstract?
    - 'time_pressure': How do they perform under pressure?
    - 'context_assumption': Do they explain things clearly or assume too much pre-existing context?
-6. In 'technical_skills', map specific skills evaluated (e.g. "Problem Solving", "Code Quality", "Communication", "AI Collaboration"). For each:
+6. In 'technical_skills', map specific skills evaluated (e.g. "Problem Solving", "Code Quality", "Communication", "AI Collaboration", "STAR Story Structure", "Ownership & Impact", "Reflection & Growth"). For each:
    - 'level': "Strong" | "Good" | "Moderate" | "Needs Work"
    - 'score_history': list of average scores (0.0 to 1.0) across all sessions where it was tested, in chronological order.
    - 'trend_summary': a one-sentence summary of their trajectory for this skill.
@@ -310,28 +311,43 @@ def generate_live_ai_guru_profile(
         return None
 
 
-_BEHAVIORAL_KEYWORDS = (
-    "star",
-    "behavioral",
-    "behavioural",
-    "leadership",
-    "conflict",
-    "ownership",
-    "communication",
-    "stakeholder",
-    "mentor",
-    "coaching",
-    "influence",
-    "cross-functional",
-    "prioritiz",
-    "ambiguity",
-    "reflection",
-    "accountability",
-    "disagreement",
-    "storytelling",
-    "teamwork",
-    "collaboration",
+_BEHAVIORAL_TOKEN_WORDS = frozenset(
+    {
+        "star",
+        "behavioral",
+        "behavioural",
+        "leadership",
+        "conflict",
+        "ownership",
+        "stakeholder",
+        "mentor",
+        "mentoring",
+        "coaching",
+        "influence",
+        "ambiguity",
+        "storytelling",
+        "teamwork",
+        "collaboration",
+    }
 )
+_BEHAVIORAL_PHRASES = (
+    "prioritiz",
+    "cross-functional",
+    "cross functional",
+    "star method",
+    "star format",
+    "star interview",
+    "star story",
+)
+
+
+def _has_behavioral_keyword(lower: str) -> bool:
+    """Whole-token behavioral match; never substring-match 'star' in 'start'."""
+    tokens = set(re.findall(r"[a-z0-9]+", lower))
+    if tokens & _BEHAVIORAL_TOKEN_WORDS:
+        return True
+    return any(phrase in lower for phrase in _BEHAVIORAL_PHRASES)
+
 
 _BEHAVIORAL_KEYWORD_SLUGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (
@@ -407,7 +423,7 @@ def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: in
     """Deterministically map a weakness description to a problem slug in PROBLEMS."""
     lower = weakness.lower()
 
-    if any(kw in lower for kw in _BEHAVIORAL_KEYWORDS):
+    if _has_behavioral_keyword(lower):
         ranked_behavioral = rank_problems(
             {"title": weakness, "skills": [weakness]}, mode=BEHAVIORAL
         )
@@ -418,11 +434,6 @@ def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: in
         for keywords, slug in _BEHAVIORAL_KEYWORD_SLUGS:
             if slug in PROBLEMS and slug not in used_slugs and any(kw in lower for kw in keywords):
                 return slug
-        for row in ranked_behavioral:
-            if row["id"] in PROBLEMS and row["id"] not in used_slugs:
-                return row["id"]
-        if ranked_behavioral:
-            return ranked_behavioral[0]["id"]
 
     if any(kw in lower for kw in _DISCUSSION_KEYWORDS):
         ranked_discussion = rank_problems(
@@ -438,7 +449,13 @@ def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: in
         if ranked_discussion:
             return ranked_discussion[0]["id"]
 
-    ranked = rank_problems({"title": weakness, "skills": [weakness]})
+    # Generic weaknesses should not be pulled into behavioral practice merely
+    # because a STAR scenario happens to share a skill tag (e.g. "Communication").
+    ranked = [
+        row
+        for row in rank_problems({"title": weakness, "skills": [weakness]})
+        if row.get("mode") != BEHAVIORAL
+    ]
     if ranked and ranked[0]["score"] > 0:
         chosen = _prefer_unused_slug(ranked, used_slugs)
         if chosen:

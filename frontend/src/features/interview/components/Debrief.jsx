@@ -217,12 +217,10 @@ export default function Debrief({
       ? referenceSolution?.guide_markdown || ''
       : activeReferenceCode
     if (!textToCopy) return
-    try {
-      await navigator.clipboard.writeText(textToCopy)
+    const ok = await copyTextToClipboard(textToCopy)
+    if (ok) {
       setRefCopied(true)
       setTimeout(() => setRefCopied(false), 1500)
-    } catch {
-      /* clipboard may be blocked in insecure contexts */
     }
   }
 

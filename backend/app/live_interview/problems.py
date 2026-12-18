@@ -310,19 +310,25 @@ _REGISTRY: dict[str, ProblemSpec] = {
 
 
 def _load_problem(slug: str, spec: ProblemSpec) -> dict:
-    reference_meta = _parse_reference_md(_read(Path(slug) / "reference.md"))
-    reference_code: dict[str, str] = {}
+    reference_solution: dict | None = None
     starter_code: dict[str, str] = {}
-    if spec.mode == CODING:
-        starter_code = {
-            "python": _read(Path(slug) / "starter.py"),
-            "javascript": _read(Path(slug) / "starter.js"),
-            "cpp": _read(Path(slug) / "starter.cpp"),
-        }
-        reference_code = {
-            "python": _read(Path(slug) / "reference.py"),
-            "javascript": _read(Path(slug) / "reference.js"),
-            "cpp": _read(Path(slug) / "reference.cpp"),
+    if spec.mode in (CODING, DISCUSSION):
+        reference_meta = _parse_reference_md(_read(Path(slug) / "reference.md"))
+        reference_code: dict[str, str] = {}
+        if spec.mode == CODING:
+            starter_code = {
+                "python": _read(Path(slug) / "starter.py"),
+                "javascript": _read(Path(slug) / "starter.js"),
+                "cpp": _read(Path(slug) / "starter.cpp"),
+            }
+            reference_code = {
+                "python": _read(Path(slug) / "reference.py"),
+                "javascript": _read(Path(slug) / "reference.js"),
+                "cpp": _read(Path(slug) / "reference.cpp"),
+            }
+        reference_solution = {
+            **reference_meta,
+            "code": reference_code,
         }
     return {
         "title": spec.title,
@@ -333,10 +339,7 @@ def _load_problem(slug: str, spec: ProblemSpec) -> dict:
         "skills": list(spec.skills),
         "statement": _read(Path(slug) / "statement.md"),
         "starter_code": starter_code,
-        "reference_solution": {
-            **reference_meta,
-            "code": reference_code,
-        },
+        "reference_solution": reference_solution,
     }
 
 
@@ -711,12 +714,32 @@ def rank_problems(role: dict | None, *, mode: str | None = None) -> list[dict]:
     return ranked
 
 
+_BEHAVIORAL_ROLE_HINTS = frozenset(
+    {
+        "product",
+        "design",
+        "designer",
+        "program",
+        "project",
+        "marketing",
+        "sales",
+        "operations",
+        "recruiter",
+        "people",
+        "customer",
+        "success",
+        "analyst",
+    }
+)
+
+
 def recommended_mode(role: dict | None) -> str:
     """The mode the lobby should preselect for a role.
 
     Engineering roles default to coding. Non-engineering roles with explicit
-    system-design stack tags default to discussion; all other non-engineering
-    roles (Product Manager, Design, Analyst, or no role) default to behavioral.
+    system-design stack tags default to discussion. Explicit product/design/
+    non-engineering role titles recommend behavioral; missing, unknown or
+    untagged roles keep the existing discussion fallback.
     """
     families, skill_tokens = _role_view(role)
     engineering = {"backend", "frontend", "fullstack", "data", "ml", "platform", "sre"}
@@ -724,7 +747,10 @@ def recommended_mode(role: dict | None) -> str:
         return CODING
     if skill_tokens and any(row["matched_skills"] for row in rank_problems(role, mode=DISCUSSION)):
         return DISCUSSION
-    return BEHAVIORAL
+    title = str((role or {}).get("title") or (role or {}).get("role_title") or "").strip()
+    if title and _tokens(title) & _BEHAVIORAL_ROLE_HINTS:
+        return BEHAVIORAL
+    return DISCUSSION
 
 
 def best_problem_for_role(role: dict | None, *, mode: str = CODING) -> str | None:

@@ -111,11 +111,12 @@ def test_role_catalog_is_valid_and_decides_the_default_mode():
         assert spec["skills"], name
     assert recommended_mode({"title": "Backend Engineer"}) == "coding"
     assert recommended_mode({"title": "Data Engineer"}) == "coding"
-    # Non-engineering roles without system-design stack tags default to behavioral;
-    # non-engineering roles with explicit system-design stack tags default to discussion.
+    # Explicit non-engineering roles can recommend behavioral; missing/unknown roles
+    # keep the existing discussion fallback.
     assert recommended_mode({"title": "Product Manager"}) == BEHAVIORAL
     assert recommended_mode({"title": "Product Designer"}) == BEHAVIORAL
-    assert recommended_mode(None) == BEHAVIORAL
+    assert recommended_mode(None) == DISCUSSION
+    assert recommended_mode({"title": "Astronaut"}) == DISCUSSION
     assert (
         recommended_mode({"title": "Solutions Architect", "skills": ["distributed-systems"]})
         == DISCUSSION

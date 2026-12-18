@@ -66,6 +66,7 @@ export default function ApplyReviewModal({
   const [generatingPdf, setGeneratingPdf] = useState(false)
   const [generateError, setGenerateError] = useState('')
   const [generatedResume, setGeneratedResume] = useState(null)
+  const [generatingCover, setGeneratingCover] = useState(false)
 
   const jobId = job?.id ?? null
 
@@ -190,7 +191,7 @@ export default function ApplyReviewModal({
   }
 
   const handleSubmit = () => {
-    if (isSubmitting || !profileReady) return
+    if (isSubmitting || generatingCover || !profileReady) return
     const trimmed = coverLetter.trim()
     onSubmit(trimmed || null)
   }
@@ -199,21 +200,21 @@ export default function ApplyReviewModal({
     <Modal
       isOpen={isOpen}
       onClose={() => {
-        if (!isSubmitting) onClose()
+        if (!isSubmitting && !generatingCover) onClose()
       }}
       title="Review your application"
       error={submitError}
       size="md"
       className="!max-w-[660px]"
-      showCloseButton={!isSubmitting}
-      closeOnOverlayClick={!isSubmitting}
-      closeOnEscape={!isSubmitting}
+      showCloseButton={!isSubmitting && !generatingCover}
+      closeOnOverlayClick={!isSubmitting && !generatingCover}
+      closeOnEscape={!isSubmitting && !generatingCover}
       footer={
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isSubmitting || generatingCover}
             className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
           >
             Cancel
@@ -221,7 +222,7 @@ export default function ApplyReviewModal({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={isSubmitting || !profileReady}
+            disabled={isSubmitting || generatingCover || !profileReady}
             aria-busy={isSubmitting}
             className="app-btn-primary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -441,7 +442,8 @@ export default function ApplyReviewModal({
           jobId={job.id}
           value={coverLetter}
           onChange={setCoverLetter}
-          disabled={isSubmitting}
+          disabled={isSubmitting || generatingCover}
+          onGeneratingChange={setGeneratingCover}
           canGenerate={profileReady}
           generateDisabledReason={
             missingApplicantProfile

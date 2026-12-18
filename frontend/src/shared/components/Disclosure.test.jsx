@@ -34,20 +34,23 @@ describe('Disclosure', () => {
     )
 
     const trigger = screen.getByRole('button', { name: 'Show options' })
-    const panelId = trigger.getAttribute('aria-controls')
     expect(trigger).toHaveAttribute('type', 'button')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    expect(panelId).toBeTruthy()
+    // The closed panel is unmounted, so aria-controls must be omitted rather than dangling.
+    expect(trigger).not.toHaveAttribute('aria-controls')
     expect(screen.queryByText('Advanced options body')).not.toBeInTheDocument()
 
     await user.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const panelId = trigger.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
     const panel = document.getElementById(panelId)
     expect(panel).not.toBeNull()
     expect(panel).toHaveTextContent('Advanced options body')
 
     await user.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(trigger).not.toHaveAttribute('aria-controls')
     expect(document.getElementById(panelId)).toBeNull()
   })
 
@@ -69,9 +72,9 @@ describe('Disclosure', () => {
     const btnA = screen.getByRole('button', { name: 'Preview A' })
     const btnB = screen.getByRole('button', { name: 'Preview B' })
     expect(btnA).toHaveAttribute('aria-expanded', 'false')
-    expect(btnA).toHaveAttribute('aria-controls', 'shared-preview-panel')
+    expect(btnA).not.toHaveAttribute('aria-controls')
     expect(btnB).toHaveAttribute('aria-expanded', 'false')
-    expect(btnB).toHaveAttribute('aria-controls', 'shared-preview-panel')
+    expect(btnB).not.toHaveAttribute('aria-controls')
 
     await user.click(btnA)
     expect(onSelect).toHaveBeenCalledWith('a')
@@ -89,7 +92,9 @@ describe('Disclosure', () => {
     )
 
     expect(btnA).toHaveAttribute('aria-expanded', 'true')
+    expect(btnA).toHaveAttribute('aria-controls', 'shared-preview-panel')
     expect(btnB).toHaveAttribute('aria-expanded', 'false')
+    expect(btnB).not.toHaveAttribute('aria-controls')
     expect(document.getElementById('shared-preview-panel')).toHaveTextContent('Shared preview content')
   })
 
@@ -98,12 +103,13 @@ describe('Disclosure', () => {
     render(<HookHarness />)
 
     const button = screen.getByRole('button', { name: 'Toggle details' })
-    const panelId = button.getAttribute('aria-controls')
     expect(button).toHaveAttribute('aria-expanded', 'false')
-    expect(panelId).toBeTruthy()
+    expect(button).not.toHaveAttribute('aria-controls')
 
     await user.click(button)
     expect(button).toHaveAttribute('aria-expanded', 'true')
+    const panelId = button.getAttribute('aria-controls')
+    expect(panelId).toBeTruthy()
     expect(document.getElementById(panelId)).toHaveTextContent('Hook panel content')
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
@@ -508,6 +508,129 @@ describe('InterviewPage (role-first lobby)', () => {
     )
     expect(screen.getAllByRole('button', { name: /Abandon & start new/i }).length).toBe(2)
   })
+
+  it('renders an identical load and /active failure message once while keeping the status retry', async () => {
+    useLiveInterview.mockReturnValue(
+      baseState({
+        role: null,
+        ranked: [],
+        problems: [],
+        history: [],
+        problemsError: 'Service unavailable right now',
+        historyError: 'Service unavailable right now',
+        refreshActive: vi
+          .fn()
+          .mockRejectedValueOnce({
+            response: { status: 500, data: { detail: 'Service unavailable right now' } },
+          })
+          .mockResolvedValueOnce({ status: 'none' }),
+      })
+    )
+    renderPage()
+
+    await screen.findByText(/Service unavailable right now/i)
+    expect(screen.getAllByText(/Service unavailable right now/i)).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /Retry status check/i })).toBeInTheDocument()
+  })
+
+  it('keeps Start disabled until the /active resumable check settles', async () => {
+    let resolveActive
+    const pending = new Promise((resolve) => {
+      resolveActive = resolve
+    })
+    const state = baseState({ refreshActive: vi.fn(() => pending) })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    const startBtn = await screen.findByRole('button', { name: 'Start the interview' })
+    expect(startBtn).toBeDisabled()
+
+    await act(async () => {
+      resolveActive({ status: 'none' })
+    })
+    expect(startBtn).toBeEnabled()
+  })
+
+  it('blocks Start and offers Retry when the /active check fails', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi
+        .fn()
+        .mockRejectedValueOnce({ response: { status: 503, data: { detail: 'Status check unavailable' } } })
+        .mockResolvedValueOnce({ status: 'none' }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    expect(await screen.findByText(/Status check unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start the interview' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Retry status check/i }))
+    expect(await screen.findByRole('button', { name: 'Start the interview' })).toBeEnabled()
+    expect(state.refreshActive).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not navigate when join reuses an active session; refreshes the banner instead', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      refreshActive: vi
+        .fn()
+        .mockResolvedValueOnce({ status: 'none' })
+        .mockResolvedValueOnce({
+          status: 'active',
+          session_id: 'sess-existing',
+          problem: { title: 'Rate Limiter' },
+          role: { title: 'Backend Engineer' },
+          mode: 'coding',
+        }),
+      join: vi.fn().mockResolvedValue({ status: 'active', session_id: 'sess-existing' }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    expect(state.join).toHaveBeenCalledTimes(1)
+    expect(state.refreshActive).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('WORKSPACE_MARKER')).not.toBeInTheDocument()
+    const banner = await screen.findByRole('status')
+    expect(within(banner).getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-existing'
+    )
+  })
+
+  it.each([404, 409])(
+    'refreshes resumable state and closes the stale abandon modal on HTTP %i',
+    async (status) => {
+      const user = userEvent.setup()
+      const state = baseState({
+        refreshActive: vi
+          .fn()
+          .mockResolvedValueOnce({
+            status: 'active',
+            session_id: 'sess-gone',
+            problem: { title: 'Rate Limiter' },
+            role: { title: 'Backend Engineer' },
+            mode: 'coding',
+          })
+          .mockResolvedValueOnce({ status: 'none' }),
+      })
+      useLiveInterview.mockReturnValue(state)
+      api.post.mockRejectedValueOnce({ response: { status, data: { detail: 'Session already ended' } } })
+      renderPage()
+
+      const banner = await screen.findByRole('status')
+      await user.click(within(banner).getByRole('button', { name: /Abandon & start new/i }))
+      const dialog = screen.getByRole('dialog', { hidden: true })
+      await user.click(within(dialog).getByRole('button', { name: /Abandon session/i }))
+
+      await waitFor(() => expect(state.refreshActive).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Start the interview' })).toBeEnabled()
+    }
+  )
 
   it('keeps Start the interview enabled when an existing resumable session has status created', async () => {
     const user = userEvent.setup()
