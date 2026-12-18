@@ -226,4 +226,129 @@ describe('Evaluating sequential polling', () => {
     expect(api.get).toHaveBeenCalledTimes(callsAtTimeout + 1)
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
   })
+
+  it('stops polling immediately on HTTP 404 and renders recovery view without Retry Evaluation', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Interview session not found.' } },
+    })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-missing" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/Interview session not found/i)
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(onReady).not.toHaveBeenCalled()
+  })
+
+  it('stops polling immediately on HTTP 403 and explains that the session belongs to another account', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 403, data: { detail: 'Not your session.' } },
+    })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-other" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/don’t have access to this debrief/i)
+    expect(alert).toHaveTextContent(/another account/i)
+    expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview'
+    )
+    expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000)
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(onReady).not.toHaveBeenCalled()
+  })
+
+  it.each([400, 401, 422])(
+    'stops polling immediately on terminal HTTP %i without Retry Evaluation',
+    async (status) => {
+      api.get.mockRejectedValueOnce({
+        response: { status, data: { detail: `Client error ${status}` } },
+      })
+
+      render(
+        <MemoryRouter>
+          <Evaluating sid={`sess-${status}`} onReady={vi.fn()} />
+        </MemoryRouter>
+      )
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
+        'href',
+        '/dashboard/interview'
+      )
+      expect(screen.queryByRole('button', { name: /Retry Evaluation/i })).not.toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      expect(api.get).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('keeps retrying every 2500ms on transient 503 and network errors', async () => {
+    api.get
+      .mockRejectedValueOnce({ response: { status: 503, data: { detail: 'Service unavailable' } } })
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ data: { status: 'READY', session_id: 'sess-transient' } })
+    const onReady = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-transient" onReady={onReady} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Service unavailable')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Connection problem/i)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(api.get).toHaveBeenCalledTimes(3)
+    expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
+  })
 })

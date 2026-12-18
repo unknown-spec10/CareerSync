@@ -243,6 +243,10 @@ export default function Lobby({
   const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
   const [abandonModalOpen, setAbandonModalOpen] = useState(false)
   const [abandoning, setAbandoning] = useState(false)
+  const [abandonError, setAbandonError] = useState('')
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
+  const abandoningRef = useRef(false)
   const preferredSlugRef = useRef(initialProblemSlug)
 
   const refreshResumable = useCallback(async () => {
@@ -341,10 +345,24 @@ export default function Lobby({
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
   const discussion = mode === 'discussion'
+  const hasBlockingResumable =
+    resumable?.status === 'active' || resumable?.status === 'paused'
   // Problem and history reads can fail together; show the shared failure once.
   const loadError = iv.problemsError || iv.historyError
 
+  const openAbandonModal = () => {
+    setAbandonError('')
+    setAbandonModalOpen(true)
+  }
+
+  const closeAbandonModal = () => {
+    if (abandoningRef.current || abandoning) return
+    setAbandonError('')
+    setAbandonModalOpen(false)
+  }
+
   const onJoinClick = async () => {
+    if (startingRef.current || hasBlockingResumable) return
     setError('')
     setIsCreditError(false)
     if (iv.needsProfile) {
@@ -356,6 +374,8 @@ export default function Lobby({
       setError('Choose a problem before starting.')
       return
     }
+    startingRef.current = true
+    setStarting(true)
     try {
       const created = await iv.join({
         problemSlug: slug,
@@ -371,24 +391,32 @@ export default function Lobby({
       const status = err?.response?.status ?? err?.status ?? null
       setIsCreditError(status === 402)
       setError(getApiError(err, 'Could not start the interview. Please try again.'))
+    } finally {
+      startingRef.current = false
+      setStarting(false)
     }
   }
 
   const onConfirmAbandon = async () => {
-    if (!resumable?.session_id || abandoning) return
+    if (!resumable?.session_id || abandoningRef.current) return
+    abandoningRef.current = true
     setAbandoning(true)
+    setAbandonError('')
     const sid = resumable.session_id
     try {
       await api.post(`/api/live-interview/${sid}/abandon`)
       clearLiveSessionDraft(sid)
-    } catch {
-      /* refresh below surfaces the true state either way */
-    } finally {
-      setAbandoning(false)
       setAbandonModalOpen(false)
+      await refreshResumable()
+      void iv.refreshHistory()
+    } catch (err) {
+      setAbandonError(
+        getApiError(err, 'Could not abandon the interview session. Please try again.')
+      )
+    } finally {
+      abandoningRef.current = false
+      setAbandoning(false)
     }
-    await refreshResumable()
-    void iv.refreshHistory()
   }
 
   const rolePicker = roleEditorOpen ? (
@@ -491,7 +519,7 @@ export default function Lobby({
             </Link>
             <button
               type="button"
-              onClick={() => setAbandonModalOpen(true)}
+              onClick={openAbandonModal}
               className="app-btn-secondary app-btn-sm"
             >
               Abandon &amp; start new
@@ -671,21 +699,69 @@ export default function Lobby({
             />
           )}
 
-          <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
-            <button
-              type="button"
-              onClick={() => void onJoinClick()}
-              className="app-btn-primary"
-              disabled={iv.needsProfile}
-            >
-              Start the interview
-              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </button>
-            <p className="text-caption text-ink-muted">
-              {iv.needsProfile
-                ? 'The interview bank unlocks once your profile exists.'
-                : '10 credits, charged once — turns and coach prompts are free.'}
-            </p>
+          <div className="border-t border-hairline pt-6">
+            {hasBlockingResumable ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-body text-ink-muted">
+                  Finish or abandon your {resumable.status === 'paused' ? 'paused' : 'active'}{' '}
+                  <span className="font-semibold text-ink">
+                    {resumable.problem?.title || 'in-progress'}
+                  </span>{' '}
+                  session before starting{' '}
+                  {selected?.title && selected.title !== resumable.problem?.title ? (
+                    <span className="font-semibold text-ink">{selected.title}</span>
+                  ) : (
+                    'a new interview'
+                  )}
+                  .
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Link
+                    to={`/dashboard/interview/${resumable.session_id}`}
+                    className="app-btn-primary"
+                  >
+                    {resumable.problem?.title
+                      ? `Resume ${resumable.problem.title}`
+                      : 'Resume interview'}
+                    <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={openAbandonModal}
+                    className="app-btn-secondary"
+                  >
+                    Abandon &amp; start new
+                  </button>
+                </div>
+                <p className="text-caption text-ink-muted">
+                  10 credits apply to a new session.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => void onJoinClick()}
+                  className="app-btn-primary"
+                  disabled={iv.needsProfile || starting}
+                  aria-busy={starting || undefined}
+                >
+                  {starting ? (
+                    'Starting...'
+                  ) : (
+                    <>
+                      Start the interview
+                      <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+                <p className="text-caption text-ink-muted">
+                  {iv.needsProfile
+                    ? 'The interview bank unlocks once your profile exists.'
+                    : '10 credits, charged once — turns and coach prompts are free.'}
+                </p>
+              </div>
+            )}
           </div>
         </section>
 
@@ -953,9 +1029,7 @@ export default function Lobby({
 
       <Modal
         isOpen={abandonModalOpen}
-        onClose={() => {
-          if (!abandoning) setAbandonModalOpen(false)
-        }}
+        onClose={closeAbandonModal}
         title="Abandon interview?"
         size="sm"
         closeOnOverlayClick={!abandoning}
@@ -965,7 +1039,7 @@ export default function Lobby({
             <button
               type="button"
               disabled={abandoning}
-              onClick={() => setAbandonModalOpen(false)}
+              onClick={closeAbandonModal}
               className="app-btn-secondary app-btn-sm"
             >
               Keep session
@@ -989,6 +1063,7 @@ export default function Lobby({
           is permanent and cannot be undone. The 10 credits charged when this session was created
           are non-refundable.
         </p>
+        {abandonError && <ErrorNotice className="mt-4" message={abandonError} />}
       </Modal>
     </div>
   )
