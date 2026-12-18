@@ -9,9 +9,13 @@ const VIEWER_OPTIONS = {
   renderLineHighlight: 'none',
 }
 
-export default function DebriefCodeViewer({ language = 'python', code = '' }) {
+export default function DebriefCodeViewer({
+  language = 'python',
+  code = '',
+  className = 'h-[440px] w-full overflow-hidden rounded-card border border-hairline bg-canvas',
+}) {
   return (
-    <div className="h-[440px] w-full overflow-hidden rounded-card border border-hairline bg-canvas">
+    <div className={className}>
       <Editor
         height="100%"
         theme="live-dark"

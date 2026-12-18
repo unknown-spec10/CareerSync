@@ -42,9 +42,37 @@ def _read(relative: Path) -> str:
     except FileNotFoundError:
         raise FileNotFoundError(
             f"problem bank file missing: {path} — every registry slug must ship "
-            "the files its mode declares (coding: statement + starters + harnesses; "
-            "discussion: statement only)"
+            "the files its mode declares (coding: statement + starters + harnesses + references; "
+            "discussion: statement + reference)"
         ) from None
+
+
+def _parse_reference_md(raw: str) -> dict[str, str | None]:
+    """Extract optional leading YAML-style metadata lines and the Markdown guide body."""
+    text = raw.lstrip("\ufeff")
+    meta: dict[str, str] = {}
+    body = text
+    if text.startswith("---\n") or text.startswith("---\r\n"):
+        lines = text.splitlines()
+        end_idx = None
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                end_idx = i
+                break
+        if end_idx is not None:
+            for line in lines[1:end_idx]:
+                if ":" not in line:
+                    continue
+                key, value = line.split(":", 1)
+                meta[key.strip()] = value.strip()
+            body = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
+    return {
+        "time_complexity": meta.get("time_complexity") or None,
+        "space_complexity": meta.get("space_complexity") or None,
+        "summary": meta.get("summary") or None,
+        "edge_cases": meta.get("edge_cases") or None,
+        "guide_markdown": body.strip(),
+    }
 
 
 @dataclass(frozen=True)
@@ -204,7 +232,21 @@ _REGISTRY: dict[str, ProblemSpec] = {
 
 
 def _load_problem(slug: str, spec: ProblemSpec) -> dict:
-    problem = {
+    reference_meta = _parse_reference_md(_read(Path(slug) / "reference.md"))
+    reference_code: dict[str, str] = {}
+    starter_code: dict[str, str] = {}
+    if spec.mode == CODING:
+        starter_code = {
+            "python": _read(Path(slug) / "starter.py"),
+            "javascript": _read(Path(slug) / "starter.js"),
+            "cpp": _read(Path(slug) / "starter.cpp"),
+        }
+        reference_code = {
+            "python": _read(Path(slug) / "reference.py"),
+            "javascript": _read(Path(slug) / "reference.js"),
+            "cpp": _read(Path(slug) / "reference.cpp"),
+        }
+    return {
         "title": spec.title,
         "difficulty": spec.difficulty,
         "duration_sec": spec.duration_sec,
@@ -212,15 +254,12 @@ def _load_problem(slug: str, spec: ProblemSpec) -> dict:
         "role_families": list(spec.role_families),
         "skills": list(spec.skills),
         "statement": _read(Path(slug) / "statement.md"),
-        "starter_code": {},
+        "starter_code": starter_code,
+        "reference_solution": {
+            **reference_meta,
+            "code": reference_code,
+        },
     }
-    if spec.mode == CODING:
-        problem["starter_code"] = {
-            "python": _read(Path(slug) / "starter.py"),
-            "javascript": _read(Path(slug) / "starter.js"),
-            "cpp": _read(Path(slug) / "starter.cpp"),
-        }
-    return problem
 
 
 # Same shape the seed and the API consume: slug -> title/statement/difficulty/

@@ -293,4 +293,131 @@ describe('Debrief', () => {
     expect(screen.getByText('Legacy text only')).toBeInTheDocument()
     expect(whiteboardViewerSpy).not.toHaveBeenCalled()
   })
+
+  it('renders Reference solution tab for coding debriefs with language switching, side-by-side compare, copy, and Markdown export', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    const debriefWithRef = {
+      ...debrief,
+      language: 'javascript',
+      final_code: 'class RateLimiter { allow() { return true; } }\n',
+      reference_solution: {
+        time_complexity: 'O(1) amortized',
+        space_complexity: 'O(C * L)',
+        summary: 'Maintain a per-client queue of admitted timestamps and pop expired entries.',
+        edge_cases: 'Rejected requests are never stored.',
+        guide_markdown: '## Approach & Intuition\nUse a per-client deque to evict old entries.',
+        code: {
+          python: 'class RateLimiter:\n    def allow(self, client_id, ts):\n        return True\n',
+          javascript: 'class RateLimiter {\n  allow(clientId, ts) { return true; }\n}\n',
+          cpp: 'class RateLimiter { public: bool allow(const std::string&, long long) { return true; } };\n',
+        },
+      },
+    }
+
+    render(<Debrief title="Rate Limiter" debrief={debriefWithRef} onNewMock={vi.fn()} />)
+
+    await user.click(screen.getByRole('tab', { name: 'Reference solution' }))
+    expect(screen.getByText('Time: O(1) amortized')).toBeInTheDocument()
+    expect(screen.getByText('Space: O(C * L)')).toBeInTheDocument()
+    expect(screen.getByText(/Rejected requests are never stored/)).toBeInTheDocument()
+    expect(screen.getByText(/Use a per-client deque/)).toBeInTheDocument()
+
+    // Defaults to session language (JavaScript) and Side-by-side mode (2 viewers).
+    expect(screen.getByRole('button', { name: 'JavaScript' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Your submission (JavaScript)')).toBeInTheDocument()
+    expect(screen.getByText('Optimal reference (JavaScript)')).toBeInTheDocument()
+    expect(await screen.findAllByTestId('mock-code-viewer')).toHaveLength(2)
+
+    // Switch reference language to C++ — submission pane stays JavaScript, reference switches to C++.
+    await user.click(screen.getByRole('button', { name: 'C++' }))
+    expect(screen.getByRole('button', { name: 'C++' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Optimal reference (C++)')).toBeInTheDocument()
+    const viewers = screen.getAllByTestId('mock-code-viewer')
+    expect(viewers[0]).toHaveAttribute('data-language', 'javascript')
+    expect(viewers[1]).toHaveAttribute('data-language', 'cpp')
+
+    // Copy reference copies the currently selected language (C++).
+    await user.click(screen.getByRole('button', { name: 'Copy reference' }))
+    expect(writeText).toHaveBeenCalledWith(debriefWithRef.reference_solution.code.cpp)
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+
+    // Toggle to Reference only hides submission pane.
+    await user.click(screen.getByRole('button', { name: 'Reference only' }))
+    expect(screen.queryByText('Your submission (JavaScript)')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('mock-code-viewer')).toHaveLength(1)
+
+    // Markdown export includes Reference Solution in session language (JavaScript).
+    const md = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief: debriefWithRef,
+      mode: 'coding',
+    })
+    expect(md).toContain('## Reference Solution')
+    expect(md).toContain('- **Time complexity:** O(1) amortized')
+    expect(md).toContain('- **Space complexity:** O(C * L)')
+    expect(md).toContain('### Optimal Implementation (JavaScript)')
+    expect(md).toContain('```javascript')
+    expect(md).toContain('allow(clientId, ts)')
+    expect(md).toContain('**Key edge cases:** Rejected requests are never stored.')
+
+    // Markdown export degrades cleanly when reference_solution is absent.
+    const mdWithoutRef = buildDebriefMarkdown({
+      title: 'Rate Limiter',
+      debrief,
+      mode: 'coding',
+    })
+    expect(mdWithoutRef).not.toContain('## Reference Solution')
+    expect(mdWithoutRef).not.toContain('## Model Architecture')
+  })
+
+  it('renders Model architecture tab in discussion mode alongside scratchpad notes and exports to Markdown', async () => {
+    const user = userEvent.setup()
+    const discussionWithRef = {
+      ...debrief,
+      language: 'notes',
+      final_code: 'My notes:\n- Outbox pattern\n- Per-endpoint circuit breaker',
+      reference_solution: {
+        time_complexity: null,
+        space_complexity: null,
+        summary: 'Decouple ingestion from delivery with a durable log and per-endpoint isolation.',
+        edge_cases: null,
+        guide_markdown: '## Architecture Overview\nSign every webhook with HMAC-SHA256.',
+        code: {},
+      },
+    }
+
+    render(
+      <Debrief
+        title="Design a Reliable Webhook Delivery System"
+        mode="discussion"
+        debrief={discussionWithRef}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('tab', { name: 'Reference solution' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
+    expect(screen.getByText('Your scratchpad notes')).toBeInTheDocument()
+    expect(screen.getByText(/Outbox pattern/)).toBeInTheDocument()
+    expect(screen.getByText(/Sign every webhook with HMAC-SHA256/)).toBeInTheDocument()
+    expect(codeViewerSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Guide only' }))
+    expect(screen.queryByText('Your scratchpad notes')).not.toBeInTheDocument()
+
+    const md = buildDebriefMarkdown({
+      title: 'Design a Reliable Webhook Delivery System',
+      debrief: discussionWithRef,
+      mode: 'discussion',
+    })
+    expect(md).toContain('## Model Architecture')
+    expect(md).toContain('Sign every webhook with HMAC-SHA256.')
+    expect(md).not.toContain('## Reference Solution')
+  })
 })
