@@ -664,4 +664,78 @@ describe('Debrief', () => {
     expect(md).toContain('Sign every webhook with HMAC-SHA256.')
     expect(md).not.toContain('## Reference Solution')
   })
+
+  it('announces submitted code and reference solution copy success and failure via persistent LiveRegion without moving focus', async () => {
+    const user = userEvent.setup()
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    render(
+      <Debrief
+        title="Rate Limiter"
+        debrief={{
+          ...debrief,
+          final_code: 'def allow(): return True',
+          reference_solution: {
+            summary: 'Token bucket.',
+            code: { python: 'class Bucket:\n    pass' },
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    // Submitted code copy
+    await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
+    const copyCodeBtn = screen.getByRole('button', { name: /copy code/i })
+    await user.click(copyCodeBtn)
+
+    const liveRegions = screen.getAllByRole('status')
+    expect(
+      liveRegions.some(
+        (el) =>
+          el.getAttribute('aria-live') === 'polite' &&
+          el.textContent.includes('Submitted code copied to clipboard.')
+      )
+    ).toBe(true)
+    expect(copyCodeBtn).toHaveTextContent('Copied')
+    expect(copyCodeBtn).toHaveFocus()
+
+    // Reference solution copy success and failure
+    await user.click(screen.getByRole('tab', { name: 'Reference solution' }))
+    const copyRefBtn = screen.getByRole('button', { name: /copy reference/i })
+    await user.click(copyRefBtn)
+
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(
+          (el) =>
+            el.getAttribute('aria-live') === 'polite' &&
+            el.textContent.includes('Reference solution copied to clipboard.')
+        )
+    ).toBe(true)
+    expect(copyRefBtn).toHaveTextContent('Copied')
+    expect(copyRefBtn).toHaveFocus()
+
+    await user.click(copyRefBtn)
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(
+          (el) =>
+            el.getAttribute('aria-live') === 'polite' &&
+            el.textContent.includes('Copy failed. Select and copy the text manually.')
+        )
+    ).toBe(true)
+    expect(copyRefBtn).toHaveTextContent('Copy failed')
+    expect(copyRefBtn).toHaveFocus()
+  })
 })

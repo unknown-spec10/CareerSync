@@ -12,8 +12,10 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
@@ -120,6 +122,7 @@ export default function MyApplicationsPage() {
   const [externalSubmitError, setExternalSubmitError] = useState('')
   const [creatingExternal, setCreatingExternal] = useState(false)
   const [externalCoverGenerating, setExternalCoverGenerating] = useState(false)
+  const [addCloseBlockedMessage, setAddCloseBlockedMessage] = useState('')
   const extTitleRef = useRef(null)
   const extCompanyRef = useRef(null)
   const extUrlRef = useRef(null)
@@ -128,6 +131,7 @@ export default function MyApplicationsPage() {
   const [detailTarget, setDetailTarget] = useState(null)
   const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
   const [detailFieldErrors, setDetailFieldErrors] = useState({})
+  const [detailCloseBlockedMessage, setDetailCloseBlockedMessage] = useState('')
   const [detailSubmitError, setDetailSubmitError] = useState('')
   const [savingDetails, setSavingDetails] = useState(false)
   const [detailCoverGenerating, setDetailCoverGenerating] = useState(false)
@@ -281,10 +285,18 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseAddModal = () => {
-    if (creatingExternal || externalCoverGenerating) return
+    if (creatingExternal) {
+      setAddCloseBlockedMessage('Submission in progress. Closing is paused until it finishes.')
+      return
+    }
+    if (externalCoverGenerating) {
+      setAddCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
+      return
+    }
     setAddModalOpen(false)
     setExternalFieldErrors({})
     setExternalSubmitError('')
+    setAddCloseBlockedMessage('')
   }
 
   const handleExternalFieldChange = (field, value) => {
@@ -329,6 +341,7 @@ export default function MyApplicationsPage() {
 
     setExternalFieldErrors({})
     setExternalSubmitError('')
+    setAddCloseBlockedMessage('')
     setCreatingExternal(true)
     try {
       await api.post('/api/student/applications/external', {
@@ -382,10 +395,22 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseDetails = () => {
-    if (savingDetails || deletingExternal || detailCoverGenerating) return
+    if (savingDetails) {
+      setDetailCloseBlockedMessage('Saving changes. Closing is paused until it finishes.')
+      return
+    }
+    if (deletingExternal) {
+      setDetailCloseBlockedMessage('Deleting application. Closing is paused until it finishes.')
+      return
+    }
+    if (detailCoverGenerating) {
+      setDetailCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
+      return
+    }
     setDetailTarget(null)
     setDetailFieldErrors({})
     setDetailSubmitError('')
+    setDetailCloseBlockedMessage('')
   }
 
   const handleSaveDetails = async (e) => {
@@ -435,6 +460,7 @@ export default function MyApplicationsPage() {
 
     setDetailFieldErrors({})
     setDetailSubmitError('')
+    setDetailCloseBlockedMessage('')
     setSavingDetails(true)
     try {
       await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
@@ -481,6 +507,25 @@ export default function MyApplicationsPage() {
   const detailIsExternal = Boolean(detailTarget && (detailTarget.is_external || detailTarget.job_id == null))
   const detailNormalizedStatus = String(detailTarget?.status || 'applied').toLowerCase()
   const detailIsTerminalForWithdraw = ['accepted', 'declined', 'rejected'].includes(detailNormalizedStatus)
+
+  const addModalBusy = creatingExternal || externalCoverGenerating
+  const addCancelAction = useBusyAction(addModalBusy)
+  const addSubmitAction = useBusyAction(creatingExternal, { disabled: externalCoverGenerating })
+  const addModalLiveMessage =
+    (addModalBusy ? addCloseBlockedMessage : '') ||
+    (creatingExternal ? 'Adding external application…' : '')
+
+  const detailModalBusy = savingDetails || deletingExternal || detailCoverGenerating
+  const detailDeleteAction = useBusyAction(deletingExternal, {
+    disabled: savingDetails || detailCoverGenerating,
+  })
+  const detailCancelAction = useBusyAction(detailModalBusy)
+  const detailSaveAction = useBusyAction(savingDetails, {
+    disabled: deletingExternal || detailCoverGenerating,
+  })
+  const detailModalLiveMessage =
+    (detailModalBusy ? detailCloseBlockedMessage : '') ||
+    (savingDetails ? 'Saving application details…' : '')
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
@@ -794,28 +839,28 @@ export default function MyApplicationsPage() {
         error={externalSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!creatingExternal && !externalCoverGenerating}
+        closeOnOverlayClick={!addModalBusy}
         footer={
           <div className="flex items-center justify-end gap-3">
             <button
               type="button"
-              disabled={creatingExternal || externalCoverGenerating}
-              onClick={handleCloseAddModal}
-              className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              {...addCancelAction.getButtonProps({ onClick: handleCloseAddModal })}
+              className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="submit"
               form="add-external-job-form"
-              disabled={creatingExternal || externalCoverGenerating}
-              className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              {...addSubmitAction.getButtonProps()}
+              className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             >
               {creatingExternal ? 'Adding...' : 'Add Application'}
             </button>
           </div>
         }
       >
+        <LiveRegion message={addModalLiveMessage} />
         <ApplicationFormFields
           formId="add-external-job-form"
           idPrefix="ext"
@@ -858,19 +903,20 @@ export default function MyApplicationsPage() {
         error={detailSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!savingDetails && !deletingExternal && !detailCoverGenerating}
+        closeOnOverlayClick={!detailModalBusy}
         footer={
           <div className="flex items-center justify-between gap-3">
             <div>
               {detailIsExternal && (
                 <button
                   type="button"
-                  disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                  onClick={() => {
-                    setDeleteError('')
-                    setDeleteTarget(detailTarget)
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                  {...detailDeleteAction.getButtonProps({
+                    onClick: () => {
+                      setDeleteError('')
+                      setDeleteTarget(detailTarget)
+                    },
+                  })}
+                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Delete
@@ -880,17 +926,16 @@ export default function MyApplicationsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                onClick={handleCloseDetails}
-                className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                {...detailCancelAction.getButtonProps({ onClick: handleCloseDetails })}
+                className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 form="application-details-form"
-                disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                {...detailSaveAction.getButtonProps()}
+                className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 {savingDetails ? 'Saving...' : 'Save Changes'}
               </button>
@@ -898,6 +943,7 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
+        <LiveRegion message={detailModalLiveMessage} />
         <ApplicationFormFields
           formId="application-details-form"
           idPrefix="detail"

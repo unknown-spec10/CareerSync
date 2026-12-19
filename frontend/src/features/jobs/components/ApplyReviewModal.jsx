@@ -11,8 +11,10 @@ import {
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
 
 const MAX_DISPLAY_SKILLS = 6
@@ -67,6 +69,7 @@ export default function ApplyReviewModal({
   const [generateError, setGenerateError] = useState('')
   const [generatedResume, setGeneratedResume] = useState(null)
   const [generatingCover, setGeneratingCover] = useState(false)
+  const [closeBlockedMessage, setCloseBlockedMessage] = useState('')
 
   const jobId = job?.id ?? null
 
@@ -75,7 +78,14 @@ export default function ApplyReviewModal({
     setCoverLetter('')
     setGenerateError('')
     setGeneratedResume(null)
+    setCloseBlockedMessage('')
   }, [isOpen, jobId])
+
+  useEffect(() => {
+    if (!isSubmitting && !generatingCover) {
+      setCloseBlockedMessage('')
+    }
+  }, [isSubmitting, generatingCover])
 
   useEffect(() => {
     if (!isOpen) return
@@ -112,6 +122,11 @@ export default function ApplyReviewModal({
       cancelled = true
     }
   }, [isOpen, initialProfile, reloadCount])
+
+  const modalBusy = isSubmitting || generatingCover
+  const cancelAction = useBusyAction(modalBusy)
+  const submitAction = useBusyAction(isSubmitting, { disabled: generatingCover })
+  const pdfAction = useBusyAction(generatingPdf, { disabled: isSubmitting })
 
   if (!isOpen || !job) return null
 
@@ -196,35 +211,51 @@ export default function ApplyReviewModal({
     onSubmit(trimmed || null)
   }
 
+  const handleRequestClose = () => {
+    if (isSubmitting) {
+      setCloseBlockedMessage('Submission in progress. Closing is paused until it finishes.')
+      return
+    }
+    if (generatingCover) {
+      setCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
+      return
+    }
+    onClose()
+  }
+
+  const modalLiveMessage =
+    closeBlockedMessage ||
+    (isSubmitting
+      ? 'Submitting your application…'
+      : generatingPdf
+        ? 'Generating PDF resume from your profile…'
+        : '')
+
   return (
     <Modal
       isOpen={isOpen}
-      onClose={() => {
-        if (!isSubmitting && !generatingCover) onClose()
-      }}
+      onClose={handleRequestClose}
       title="Review your application"
       error={submitError}
       size="md"
       className="!max-w-[660px]"
-      showCloseButton={!isSubmitting && !generatingCover}
-      closeOnOverlayClick={!isSubmitting && !generatingCover}
-      closeOnEscape={!isSubmitting && !generatingCover}
+      showCloseButton
+      closeOnOverlayClick={!modalBusy}
+      closeOnEscape={!modalBusy}
       footer={
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={onClose}
-            disabled={isSubmitting || generatingCover}
-            className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-50"
+            {...cancelAction.getButtonProps({ onClick: handleRequestClose })}
+            className="app-btn-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="button"
-            onClick={handleSubmit}
-            disabled={isSubmitting || generatingCover || !profileReady}
-            aria-busy={isSubmitting}
-            className="app-btn-primary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!profileReady}
+            {...submitAction.getButtonProps({ onClick: handleSubmit })}
+            className="app-btn-primary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           >
             <span>{isSubmitting ? 'Submitting…' : 'Submit Application'}</span>
             {isSubmitting ? (
@@ -236,6 +267,7 @@ export default function ApplyReviewModal({
         </div>
       }
     >
+      <LiveRegion message={modalLiveMessage} announceOnMount={isSubmitting} />
       <div className="space-y-5">
         {/* Role Summary Strip */}
         <div className="rounded-card border border-hairline bg-surface-sunken px-4 py-3">
@@ -387,10 +419,8 @@ export default function ApplyReviewModal({
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={handleGenerateFromProfile}
-                    disabled={generatingPdf || isSubmitting}
-                    aria-busy={generatingPdf}
-                    className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+                    {...pdfAction.getButtonProps({ onClick: handleGenerateFromProfile })}
+                    className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                   >
                     {generatingPdf ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

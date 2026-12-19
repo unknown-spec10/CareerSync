@@ -479,4 +479,43 @@ describe('ApplicationTracker — status-change boundary', () => {
     expect(within(interviewing).getByRole('button', { name: /^copy$/i })).toBeInTheDocument()
     expect(within(interviewing).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
   })
+
+  it('announces cover letter copy success and failure via LiveRegion while keeping focus on Copy', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    renderTracker({
+      applications: [
+        {
+          application_id: 401,
+          job_id: 60,
+          job_title: 'Frontend Engineer',
+          company: 'Vercel',
+          status: 'applied',
+          cover_letter: 'Saved cover letter content.',
+        },
+      ],
+    })
+
+    const applied = lane('Applied')
+    const liveRegion = within(applied).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    const copyBtn = within(applied).getByRole('button', { name: /^copy$/i })
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Cover letter copied to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copied')
+    expect(copyBtn).toHaveFocus()
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copy failed')
+    expect(copyBtn).toHaveFocus()
+  })
 })

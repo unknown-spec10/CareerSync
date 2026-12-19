@@ -908,4 +908,95 @@ describe('MyApplicationsPage — board layout contract', () => {
     const deleteAlert = await within(confirmDialog).findByRole('alert')
     expect(deleteAlert).toHaveTextContent('Could not delete external role.')
   })
+
+  it('keeps Add Application and Save Changes focusable with aria-disabled/aria-busy and announces progress via LiveRegion without double-submitting', async () => {
+    api.get.mockResolvedValue({
+      data: {
+        applications: [
+          {
+            application_id: 55,
+            is_external: true,
+            job_title: 'Staff Engineer',
+            company: 'Stripe',
+            status: 'interviewing',
+          },
+        ],
+      },
+    })
+    let resolvePost
+    let resolvePatch
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        })
+    )
+    api.patch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+
+    renderApplications()
+
+    // 1. Add External Job modal busy state
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+
+    const addSubmitBtn = within(addDialog).getByRole('button', { name: 'Add Application' })
+    addSubmitBtn.focus()
+    fireEvent.click(addSubmitBtn)
+
+    await waitFor(() => {
+      expect(addSubmitBtn).toHaveAttribute('aria-busy', 'true')
+      expect(addSubmitBtn).toHaveAttribute('aria-disabled', 'true')
+    })
+    expect(addSubmitBtn).not.toBeDisabled()
+    expect(addSubmitBtn).toHaveFocus()
+    expect(
+      within(addDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Adding external application…'))
+    ).toBe(true)
+
+    // Clicking again while in flight does not double-submit.
+    fireEvent.click(addSubmitBtn)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    resolvePost({ data: { application_id: 999 } })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /add external job/i })).not.toBeInTheDocument()
+    })
+
+    // 2. Application Details modal busy state
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const saveBtn = within(detailDialog).getByRole('button', { name: 'Save Changes' })
+    saveBtn.focus()
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(saveBtn).toHaveAttribute('aria-busy', 'true')
+      expect(saveBtn).toHaveAttribute('aria-disabled', 'true')
+    })
+    expect(saveBtn).not.toBeDisabled()
+    expect(saveBtn).toHaveFocus()
+    expect(
+      within(detailDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Saving application details…'))
+    ).toBe(true)
+
+    fireEvent.click(saveBtn)
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    resolvePatch({ data: {} })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
 })

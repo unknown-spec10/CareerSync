@@ -3,6 +3,8 @@ import { Link, useInRouterContext } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'lucide-react'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
 import { LIVE_BASE } from '../utils/interviewConfig'
 
@@ -85,6 +87,9 @@ export default function Evaluating({ sid, onReady }) {
   const [retrying, setRetrying] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
   const timerRef = useRef(null)
+  const headingRef = useRef(null)
+  const prevPhaseRef = useRef(phase)
+  const retryAction = useBusyAction(retrying)
 
   useEffect(() => {
     setPhase('pending')
@@ -93,6 +98,12 @@ export default function Evaluating({ sid, onReady }) {
     setMessage('')
     setPollError('')
   }, [sid])
+
+  useEffect(() => {
+    if (prevPhaseRef.current === phase) return
+    prevPhaseRef.current = phase
+    headingRef.current?.focus({ preventScroll: false })
+  }, [phase])
 
   useEffect(() => {
     if (retrying || phase !== 'pending') return
@@ -195,126 +206,167 @@ export default function Evaluating({ sid, onReady }) {
     setPollEpoch((n) => n + 1)
   }
 
+  const isCreated = sessionStatus === 'created'
+  const unavailableInfo = phase === 'unavailable' ? unavailableCopy(terminalStatus, message) : null
+
+  const liveAnnouncement = (() => {
+    if (phase === 'not_ended') {
+      return isCreated
+        ? 'Status updated: session has not started yet.'
+        : 'Status updated: session is still active. Resume to finish.'
+    }
+    if (phase === 'abandoned') {
+      return 'Status updated: session ended without a debrief.'
+    }
+    if (phase === 'unavailable') {
+      return 'Status updated: debrief is unavailable.'
+    }
+    if (phase === 'timeout') {
+      return 'Status updated: automatic checking paused after 3 minutes.'
+    }
+    if (phase === 'error') {
+      return retrying
+        ? 'Retrying evaluation…'
+        : 'Status updated: grading could not complete. Retry is available.'
+    }
+    return 'Status updated: checking evaluation progress…'
+  })()
+
+  let content
   if (phase === 'not_ended') {
-    const isCreated = sessionStatus === 'created'
-    return (
-      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div className="flex flex-col items-center gap-lg text-center max-w-md">
-          <Clock size={32} className="text-primary-600 dark:text-primary-400" aria-hidden="true" />
-          <p className="font-display text-title text-ink">
-            {isCreated ? 'Interview not started yet' : 'Interview still in progress'}
-          </p>
-          <p className="font-body text-body text-ink-muted text-pretty">
-            This session has not been ended yet, so evaluation has not started. Resume the
-            interview to finish and receive your debrief.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-sm">
-            <SafeLink to={`/dashboard/interview/${sid}`} className="app-btn-primary app-btn-sm">
-              <span>Resume interview</span>
-              <ArrowRight size={16} aria-hidden="true" />
-            </SafeLink>
-            <BackToLobbyLink />
-          </div>
+    content = (
+      <div role="status" className="flex flex-col items-center gap-lg text-center max-w-md">
+        <Clock size={32} className="text-primary-600 dark:text-primary-400" aria-hidden="true" />
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-display text-title text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+        >
+          {isCreated ? 'Interview not started yet' : 'Interview still in progress'}
+        </h1>
+        <p className="font-body text-body text-ink-muted text-pretty">
+          This session has not been ended yet, so evaluation has not started. Resume the
+          interview to finish and receive your debrief.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-sm">
+          <SafeLink to={`/dashboard/interview/${sid}`} className="app-btn-primary app-btn-sm">
+            <span>Resume interview</span>
+            <ArrowRight size={16} aria-hidden="true" />
+          </SafeLink>
+          <BackToLobbyLink />
         </div>
-      </main>
+      </div>
     )
-  }
-
-  if (phase === 'abandoned') {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div className="flex flex-col items-center gap-lg text-center max-w-md">
-          <Ban size={32} className="text-ink-muted" aria-hidden="true" />
-          <p className="font-display text-title text-ink">Interview abandoned</p>
-          <p className="font-body text-body text-ink-muted text-pretty">
-            This session was abandoned before evaluation, so no debrief was generated.
-          </p>
-          <BackToLobbyLink variant="primary" />
-        </div>
-      </main>
+  } else if (phase === 'abandoned') {
+    content = (
+      <div role="status" className="flex flex-col items-center gap-lg text-center max-w-md">
+        <Ban size={32} className="text-ink-muted" aria-hidden="true" />
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-display text-title text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+        >
+          Interview abandoned
+        </h1>
+        <p className="font-body text-body text-ink-muted text-pretty">
+          This session was abandoned before evaluation, so no debrief was generated.
+        </p>
+        <BackToLobbyLink variant="primary" />
+      </div>
     )
-  }
-
-  if (phase === 'unavailable') {
-    const copy = unavailableCopy(terminalStatus, message)
-    return (
-      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
-          <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">{copy.title}</p>
-          <p className="font-body text-body text-ink-muted text-pretty">{copy.body}</p>
-          <BackToLobbyLink variant="primary" />
-        </div>
-      </main>
+  } else if (phase === 'unavailable') {
+    content = (
+      <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
+        <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-display text-title text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+        >
+          {unavailableInfo.title}
+        </h1>
+        <p className="font-body text-body text-ink-muted text-pretty">{unavailableInfo.body}</p>
+        <BackToLobbyLink variant="primary" />
+      </div>
     )
-  }
-
-  if (phase === 'timeout') {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div className="flex flex-col items-center gap-lg text-center max-w-md">
-          <Clock size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">
-            Evaluation is taking longer than expected
-          </p>
-          <p className="font-body text-body text-ink-muted text-pretty">
-            We paused automatic checking after 3 minutes. Your transcript and code are safe — check
-            again now or come back from Interview Prep in a moment.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-sm">
-            <button
-              type="button"
-              onClick={onCheckAgain}
-              className="app-btn-primary app-btn-sm"
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              <span>Check again</span>
-            </button>
-            <BackToLobbyLink />
-          </div>
+  } else if (phase === 'timeout') {
+    content = (
+      <div role="status" className="flex flex-col items-center gap-lg text-center max-w-md">
+        <Clock size={32} className="text-warning-ink" aria-hidden="true" />
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-display text-title text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+        >
+          Evaluation is taking longer than expected
+        </h1>
+        <p className="font-body text-body text-ink-muted text-pretty">
+          We paused automatic checking after 3 minutes. Your transcript and code are safe — check
+          again now or come back from Interview Prep in a moment.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-sm">
+          <button
+            type="button"
+            onClick={onCheckAgain}
+            className="app-btn-primary app-btn-sm"
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            <span>Check again</span>
+          </button>
+          <BackToLobbyLink />
         </div>
-      </main>
+      </div>
     )
-  }
-
-  if (phase === 'error') {
-    return (
-      <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-        <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
-          <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">Evaluation failed</p>
-          <p className="font-body text-body text-ink-muted text-pretty">
-            {message} You can retry — your transcript and code are preserved.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-sm">
-            <button
-              type="button"
-              onClick={() => void onRetry()}
-              disabled={retrying}
-              className="app-btn-primary app-btn-sm"
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              <span>Retry Evaluation</span>
-            </button>
-            <BackToLobbyLink />
-          </div>
+  } else if (phase === 'error') {
+    content = (
+      <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
+        <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-display text-title text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+        >
+          Evaluation failed
+        </h1>
+        <p className="font-body text-body text-ink-muted text-pretty">
+          {message} You can retry — your transcript and code are preserved.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-sm">
+          <button
+            type="button"
+            {...retryAction.getButtonProps({ onClick: () => void onRetry() })}
+            className="app-btn-primary app-btn-sm aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+          >
+            <RefreshCw size={16} className={retrying ? 'animate-spin' : undefined} aria-hidden="true" />
+            <span>{retrying ? 'Retrying…' : 'Retry Evaluation'}</span>
+          </button>
+          <BackToLobbyLink />
         </div>
-      </main>
+      </div>
+    )
+  } else {
+    content = (
+      <div className="flex flex-col items-center gap-lg max-w-md w-full">
+        <div role="status" className="flex flex-col items-center gap-lg text-center">
+          <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            className="font-body text-body text-ink-muted text-pretty focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 rounded-sm"
+          >
+            Evaluating session, code diffs, and AI collaboration...
+          </h1>
+          <BackToLobbyLink />
+        </div>
+        {pollError && <ErrorNotice className="w-full" message={pollError} />}
+      </div>
     )
   }
 
   return (
     <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
-      <div className="flex flex-col items-center gap-lg max-w-md w-full">
-        <div role="status" className="flex flex-col items-center gap-lg text-center">
-          <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
-          <p className="font-body text-body text-ink-muted text-pretty">
-            Evaluating session, code diffs, and AI collaboration...
-          </p>
-          <BackToLobbyLink />
-        </div>
-        {pollError && <ErrorNotice className="w-full" message={pollError} />}
-      </div>
+      <LiveRegion message={liveAnnouncement} />
+      {content}
     </main>
   )
 }

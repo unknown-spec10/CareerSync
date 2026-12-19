@@ -576,9 +576,11 @@ describe('JobsPage — job listing & application contract', () => {
         cover_letter: null,
       })
     })
-    // A's request is pending: A's card button and modal submit button are disabled.
+    // A's request is pending: A's card button is disabled and the modal submit button is busy/aria-disabled.
     expect(applyButtons[0]).toBeDisabled()
-    expect(within(dialogA).getByRole('button', { name: /submitting/i })).toBeDisabled()
+    const submittingBtn = within(dialogA).getByRole('button', { name: /submitting/i })
+    expect(submittingBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(submittingBtn).toHaveAttribute('aria-busy', 'true')
 
     await act(async () => {
       resolveA({ data: { status: 'ok' } })
