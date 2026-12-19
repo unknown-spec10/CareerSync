@@ -47,6 +47,7 @@ const JobCard = React.memo(({
   isTriageBusy = false,
   canApply = true,
   showApplicantFeatures,
+  jobsSearch = '',
   onApply,
   onOpenDetails,
   onToggleSave,
@@ -63,6 +64,7 @@ const JobCard = React.memo(({
       ? normalizeMatchScore(rawScore)
       : null
   const matchScore = normalizedScore !== null ? Math.round(normalizedScore) : null
+  const showTopMatch = Boolean(showApplicantFeatures && rec && !rec.is_fallback)
   const showTriageActions = Boolean(showApplicantFeatures && (onToggleSave || onDismiss))
 
   return (
@@ -74,8 +76,17 @@ const JobCard = React.memo(({
           <div className="w-10 h-10 bg-primary-50 border border-primary-100 dark:border-primary-500/30 dark:bg-primary-500/10 rounded-card flex items-center justify-center shrink-0 shadow-soft-xs">
             <Briefcase className="w-5 h-5 text-primary-700 dark:text-primary-300" />
           </div>
-          {(matchScore !== null || showTriageActions) && (
+          {(showTopMatch || matchScore !== null || showTriageActions) && (
             <div className="flex items-center gap-1.5 shrink-0">
+              {showTopMatch && (
+                <span
+                  data-testid="top-match-badge"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-pill border border-success/25 bg-success/10 text-success-ink text-xs font-semibold whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Top Match</span>
+                </span>
+              )}
               {matchScore !== null && (
                 <span className={`${MATCH_BADGE_BASE} ${getMatchScoreTierClass(matchScore)}`}>
                   {matchScore}% Match
@@ -120,7 +131,8 @@ const JobCard = React.memo(({
         <div className="min-w-0">
           <Heading level={headingLevel} className="font-display text-title leading-tight mb-1 text-ink line-clamp-2">
             <Link
-              to={`/job/${job.id}`}
+              to={`/job/${job.id}${jobsSearch}`}
+              state={{ jobsSearch }}
               className="hover:text-primary-600 dark:hover:text-primary-400 hover:underline underline-offset-2 transition-colors focus-visible:rounded-sm"
             >
               {job.title}

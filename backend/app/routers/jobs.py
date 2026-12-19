@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, cast, desc, func, select, update
+from sqlalchemy import String, cast, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -20,6 +20,7 @@ from ..db import (
     Employer,
     Job,
     JobAlertNotification,
+    JobApplication,
     JobMetadata,
     JobRecommendation,
     SavedSearch,
@@ -223,7 +224,11 @@ def get_jobs(
     q: Annotated[str | None, Query(max_length=200)] = None,
     work_type: Annotated[str | None, Query(max_length=50)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
+    max_experience: float | None = None,
+    max_cgpa: float | None = None,
+    hide_applied: bool = False,
     sort: str | None = "recent",
+    current_user: Annotated[User | None, Depends(get_current_user_optional)] = None,
 ):
     """Get all active jobs with advanced search, filtering, and sorting support.
 
@@ -257,7 +262,39 @@ def get_jobs(
                 cast(Job.required_skills, String).ilike(f"%{escape_like(s)}%", escape="\\")
             )
 
-    # 5. Sorting. `relevance` keeps the applied ranking order: the public list has no
+    # 5. Eligibility filters (max experience & max CGPA)
+    if max_experience is not None:
+        filters.append(
+            or_(
+                Job.min_experience_years.is_(None),
+                Job.min_experience_years <= max_experience,
+            )
+        )
+
+    if max_cgpa is not None:
+        filters.append(
+            or_(
+                Job.min_cgpa.is_(None),
+                Job.min_cgpa <= max_cgpa,
+            )
+        )
+
+    # 6. Hide jobs the authenticated student has already applied to.
+    # Applicant is always derived from the verified session user, never a query param.
+    if (
+        hide_applied
+        and current_user is not None
+        and getattr(current_user, "role", None) == "student"
+    ):
+        user_id = getattr(current_user, "id", None)
+        applicant = latest_applicant_for_user(db, user_id)
+        if applicant is not None:
+            applied_job_ids = select(JobApplication.job_id).where(
+                JobApplication.applicant_id == applicant.id
+            )
+            filters.append(~Job.id.in_(applied_job_ids))
+
+    # 7. Sorting. `relevance` keeps the applied ranking order: the public list has no
     # persisted relevance score, so it and `recent` both order newest-first. An unknown
     # value (including the retired `popular`) is the documented default, `recent`.
     sort_orders = {

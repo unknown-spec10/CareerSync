@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import {
   Briefcase,
   MapPin,
@@ -13,9 +13,9 @@ import {
   Loader2,
   RefreshCcw,
   ArrowRight,
+  ExternalLink,
   Zap,
   Send,
-  ExternalLink,
   Mic,
   Upload,
   Bookmark,
@@ -61,6 +61,8 @@ function safeExternalWebsite(url) {
 
 export default function JobsPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const toast = useToast()
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
@@ -143,27 +145,14 @@ export default function JobsPage() {
   const applyingIdsRef = useRef(new Set())
   const appliedJobIdsRef = useRef(new Set())
 
-  const [filters, setFilters] = useState({
-    q: '',
-    location: '',
-    work_type: '',
-    sort: isStudent ? 'relevance' : 'recent',
-    saved_only: false,
-  })
-  const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
-
-  const pageSize = 9
-  const [page, setPage] = useState(1)
-
-  // Client-side batching for the combined student list (recommended first,
-  // then more_matches): 21 per batch keeps the 3-column grid aligned.
-
-  const BATCH_SIZE = 21
-  const [visibleCount, setVisibleCount] = useState(BATCH_SIZE)
+  const rawView = searchParams.get('view')
+  const rawSavedOnly = isStudent && rawView !== 'all' && searchParams.get('saved_only') === 'true'
 
   // Personalized recommendations run for students; when a new student has no
   // applicant profile yet (404 -> needsResume), JobsPage falls back to the
   // public job catalog via useJobs so they can browse roles immediately.
+  // Keeping this enabled in `All Jobs` mode enriches catalog cards with
+  // `Top Match` / skill-match badges without spending credits.
   const {
     rawRecommendations,
     recommendationDetailsByJobId,
@@ -193,46 +182,92 @@ export default function JobsPage() {
   } = useRecommendations({
     enabled: isStudent,
     toast: recommendationsToast,
-    savedOnly: filters.saved_only,
+    savedOnly: rawSavedOnly,
   })
 
+  // Dual-mode catalog: signed-in students with an applicant profile default to
+  // 'recommended' and can switch freely to 'all' (full paginated catalog)
+  // without spending credits. Students without a resume (needsResume) and
+  // non-students browse the public catalog directly.
   const isPersonalizedMode = isStudent && !needsResume
+  const viewMode = isPersonalizedMode
+    ? (rawView === 'all' ? 'all' : 'recommended')
+    : 'all'
+  const isRecommendedMode = isPersonalizedMode && viewMode === 'recommended'
+  const isAllJobsMode = !isRecommendedMode
 
-  // Keep sort aligned with mode transitions: public/needsResume browsing does
-  // not offer `relevance`, while completing a resume upload restores it.
-  const prevNeedsResumeRef = useRef(needsResume)
-  useEffect(() => {
-    const prev = prevNeedsResumeRef.current
-    prevNeedsResumeRef.current = needsResume
-    if (needsResume && !prev) {
-      setFilters((current) => (
-        current.sort === 'relevance' ? { ...current, sort: 'recent' } : current
-      ))
-    } else if (!needsResume && prev && isStudent) {
-      setFilters((current) => (
-        current.sort === 'recent' ? { ...current, sort: 'relevance' } : current
-      ))
-    }
-  }, [needsResume, isStudent])
+  const defaultSort = isRecommendedMode ? 'relevance' : 'recent'
+  const qParam = searchParams.get('q') || ''
+  const locationParam = searchParams.get('location') || ''
+  const workTypeParam = searchParams.get('work_type') || ''
+  const maxExperienceParam = searchParams.get('max_experience') || ''
+  const maxCgpaParam = searchParams.get('max_cgpa') || ''
+  const hideAppliedParam = isPersonalizedMode && searchParams.get('hide_applied') === 'true'
+  const savedOnlyParam = isRecommendedMode && rawSavedOnly
+  const rawSortParam = searchParams.get('sort') || ''
+  const validSorts = isRecommendedMode ? ['relevance', 'recent', 'title'] : ['recent', 'title']
+  const sortParam = validSorts.includes(rawSortParam) ? rawSortParam : defaultSort
+
+  const filters = useMemo(() => ({
+    q: qParam,
+    location: locationParam,
+    work_type: workTypeParam,
+    max_experience: maxExperienceParam,
+    max_cgpa: maxCgpaParam,
+    hide_applied: hideAppliedParam,
+    saved_only: savedOnlyParam,
+    sort: sortParam,
+  }), [
+    qParam,
+    locationParam,
+    workTypeParam,
+    maxExperienceParam,
+    maxCgpaParam,
+    hideAppliedParam,
+    savedOnlyParam,
+    sortParam,
+  ])
+  const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
+  const debouncedSearch = useDebounce(location.search, DEBOUNCE_DELAYS.FILTER)
+
+  const pageSize = 9
+  const [page, setPage] = useState(1)
+
+  // Client-side batching for the combined student list (recommended first,
+  // then more_matches): 21 per batch keeps the 3-column grid aligned.
+  const BATCH_SIZE = 21
+  const [visibleCount, setVisibleCount] = useState(BATCH_SIZE)
 
   // Normalize `relevance` -> `recent` on the public query so entering
-  // needsResume mode issues one GET /api/jobs with `sort=recent` instead of
-  // firing a second request after the filter debounce settles.
+  // All Jobs / needsResume mode issues one GET /api/jobs with `sort=recent`
+  // instead of firing a second request after the filter debounce settles.
   const publicSort = debouncedFilters.sort === 'relevance' ? 'recent' : debouncedFilters.sort
   const jobsFilters = useMemo(() => ({
     q: debouncedFilters.q,
     location: debouncedFilters.location,
     work_type: debouncedFilters.work_type,
+    max_experience: debouncedFilters.max_experience,
+    max_cgpa: debouncedFilters.max_cgpa,
+    hide_applied: debouncedFilters.hide_applied,
     sort: publicSort,
-  }), [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type, publicSort])
+  }), [
+    debouncedFilters.q,
+    debouncedFilters.location,
+    debouncedFilters.work_type,
+    debouncedFilters.max_experience,
+    debouncedFilters.max_cgpa,
+    debouncedFilters.hide_applied,
+    publicSort,
+  ])
 
   const {
     jobs,
+    total: jobsTotal,
     hasMore: jobsHasMore,
     loading: jobsLoading,
     fetchError: jobsError,
     fetchJobs,
-  } = useJobs({ enabled: !isPersonalizedMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
+  } = useJobs({ enabled: isAllJobsMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
 
   const refreshResume = useCallback(
     async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
@@ -281,21 +316,23 @@ export default function JobsPage() {
     return handleRecomputeRecommendations(bypass)
   }
 
-  const loading = jobsLoading || recsLoading
-  // One banner for the whole screen: the list read, the recommendation read and
-  // the applied-status read are one incident when the API is down, so they share
-  // the surface instead of stacking two notices with the same text.
-  const fetchError = jobsError || recsError || appliedStatusError
-  const hasMore = isPersonalizedMode ? false : jobsHasMore
+  const recsTotal = rawRecommendations.length + moreMatches.length
+  const loading = isRecommendedMode ? recsLoading : jobsLoading
+  // One banner for the whole screen: the active list read and the
+  // applied-status read share one surface instead of stacking notices.
+  const fetchError = (isRecommendedMode ? recsError : jobsError) || appliedStatusError
+  const hasMore = isRecommendedMode ? false : jobsHasMore
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
   const loadingRef = useRef(loading)
+  const isAllJobsModeRef = useRef(isAllJobsMode)
 
   useEffect(() => {
     hasMoreRef.current = hasMore
     loadingRef.current = loading
-  }, [hasMore, loading])
+    isAllJobsModeRef.current = isAllJobsMode
+  }, [hasMore, loading, isAllJobsMode])
 
   // Keep the synchronous applied-id mirror aligned with the shared read so the
   // apply guard sees the same set the badges render. A failed read joins the
@@ -425,20 +462,26 @@ export default function JobsPage() {
   ])
 
   const handleApplySavedSearch = useCallback((search) => {
-    const requestedSort = search.sort || (isPersonalizedMode ? 'relevance' : 'recent')
-    const normalizedSort = !isPersonalizedMode && requestedSort === 'relevance'
+    const requestedSort = search.sort || (isRecommendedMode ? 'relevance' : 'recent')
+    const normalizedSort = !isRecommendedMode && requestedSort === 'relevance'
       ? 'recent'
       : requestedSort
-    setFilters({
-      q: search.q || '',
-      location: search.location || '',
-      work_type: search.work_type || '',
-      sort: normalizedSort,
-      saved_only: false,
-    })
+    setSearchParams((prev) => {
+      const next = new URLSearchParams()
+      if (isPersonalizedMode && prev.get('view') === 'all') {
+        next.set('view', 'all')
+      }
+      if (search.q) next.set('q', String(search.q))
+      if (search.location) next.set('location', String(search.location))
+      if (search.work_type) next.set('work_type', String(search.work_type))
+      if (normalizedSort && normalizedSort !== defaultSort) {
+        next.set('sort', normalizedSort)
+      }
+      return next
+    }, { replace: true })
     setPage(1)
     toastSuccess(`Applied saved search "${search.name}".`)
-  }, [isPersonalizedMode, toastSuccess])
+  }, [isPersonalizedMode, isRecommendedMode, defaultSort, setSearchParams, toastSuccess])
 
   const handleToggleSavedSearchAlerts = useCallback(async (search) => {
     if (busySavedSearchIds.has(search.id)) return
@@ -612,14 +655,35 @@ export default function JobsPage() {
     }
   }, [])
 
+  const setViewMode = (nextView) => {
+    if (!isPersonalizedMode) return
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (nextView === 'all') {
+        next.set('view', 'all')
+        next.delete('saved_only')
+        const currentSort = next.get('sort')
+        if (currentSort === 'relevance' || currentSort === 'recent') {
+          next.delete('sort')
+        }
+      } else {
+        next.delete('view')
+        if (next.get('sort') === 'relevance') {
+          next.delete('sort')
+        }
+      }
+      return next
+    }, { replace: true })
+  }
+
   const resetFilters = () => {
-    setFilters({
-      q: '',
-      location: '',
-      work_type: '',
-      sort: isPersonalizedMode ? 'relevance' : 'recent',
-      saved_only: false,
-    })
+    setSearchParams((prev) => {
+      const next = new URLSearchParams()
+      if (isPersonalizedMode && prev.get('view') === 'all') {
+        next.set('view', 'all')
+      }
+      return next
+    }, { replace: true })
   }
 
   const handleDismissJob = useCallback((jobId) => {
@@ -630,13 +694,34 @@ export default function JobsPage() {
   }, [selectedJob, handleDismiss])
 
   const updateFilter = (key, value) => {
-    setFilters((prev) => ({
-      ...prev,
-      [key]: value,
-    }))
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (key === 'hide_applied') {
+        if (value) next.set('hide_applied', 'true')
+        else next.delete('hide_applied')
+      } else if (key === 'saved_only') {
+        if (value) next.set('saved_only', 'true')
+        else next.delete('saved_only')
+      } else if (key === 'sort') {
+        if (!value || value === defaultSort) next.delete('sort')
+        else next.set('sort', value)
+      } else {
+        if (!value) next.delete(key)
+        else next.set(key, String(value))
+      }
+      return next
+    }, { replace: true })
   }
 
-  const activeFilterCount = [filters.q, filters.location, filters.work_type].filter(Boolean).length
+  const activeFilterCount = [
+    filters.q,
+    filters.location,
+    filters.work_type,
+    filters.max_experience,
+    filters.max_cgpa,
+    filters.hide_applied ? '1' : '',
+    filters.saved_only ? '1' : '',
+  ].filter(Boolean).length
 
   // Filter + sort shared by the `recommended` cards and the `more_matches`
   // show-more section (no per-list slicing constants — counts come from the API).
@@ -697,8 +782,40 @@ export default function JobsPage() {
       }
     }
 
+    // Max experience filter
+    if (filters.max_experience !== '') {
+      const maxExp = Number(filters.max_experience)
+      if (!Number.isNaN(maxExp)) {
+        const jobMinExp = job.min_experience_years ?? 0
+        if (jobMinExp > maxExp) return false
+      }
+    }
+
+    // Max CGPA filter (null/unset min_cgpa means no cutoff, so it passes)
+    if (filters.max_cgpa !== '') {
+      const maxCgpa = Number(filters.max_cgpa)
+      if (!Number.isNaN(maxCgpa)) {
+        if (job.min_cgpa !== null && job.min_cgpa !== undefined && Number(job.min_cgpa) > maxCgpa) {
+          return false
+        }
+      }
+    }
+
+    // Hide applied filter
+    if (filters.hide_applied && appliedJobIds.has(job.id)) {
+      return false
+    }
+
     return true
-  }, [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type])
+  }, [
+    debouncedFilters.q,
+    debouncedFilters.location,
+    debouncedFilters.work_type,
+    filters.max_experience,
+    filters.max_cgpa,
+    filters.hide_applied,
+    appliedJobIds,
+  ])
 
   const compareRecs = useCallback((a, b) => {
     const jobA = a.job || a
@@ -745,17 +862,21 @@ export default function JobsPage() {
   }, [combinedSortedRecs, visibleCount])
 
   const displayJobs = useMemo(() => {
-    return isPersonalizedMode
-      ? visibleRecs.map(rec => rec.job).filter(Boolean)
-      : jobs
-  }, [isPersonalizedMode, visibleRecs, jobs])
+    if (isRecommendedMode) {
+      return visibleRecs.map(rec => rec.job).filter(Boolean)
+    }
+    if (filters.hide_applied) {
+      return jobs.filter((job) => !appliedJobIds.has(job.id))
+    }
+    return jobs
+  }, [isRecommendedMode, visibleRecs, jobs, filters.hide_applied, appliedJobIds])
 
   // "See more" is available while unshown client items remain, or while the
   // server still holds unfetched more_matches pages (offset paging in
   // useRecommendations stays intact; purpose=browse is preserved there).
-  const showSeeMore = isPersonalizedMode && (hasMoreBatched || canLoadMoreMatches)
-  const studentExhausted = isPersonalizedMode && !hasMoreBatched && !canLoadMoreMatches
-  const isListExhausted = isPersonalizedMode ? studentExhausted : !hasMore
+  const showSeeMore = isRecommendedMode && (hasMoreBatched || canLoadMoreMatches)
+  const studentExhausted = isRecommendedMode && !hasMoreBatched && !canLoadMoreMatches
+  const isListExhausted = isRecommendedMode ? studentExhausted : !hasMore
 
   const jobsStatusMessage = useMemo(() => {
     if (fetchError || loading) return ''
@@ -784,7 +905,7 @@ export default function JobsPage() {
   ])
 
   // Retry re-issues whichever fetch owns the banner's error: the shared
-  // applications read (students only), the public listings (non-students or
+  // applications read (students only), the public listings (`All Jobs` mode or
   // students in needsResume fallback) or the recommendation pipeline (students).
   // The applications read is only a failure surface for a student; retrying it
   // for a visitor would issue a student-only request with no credential.
@@ -794,10 +915,10 @@ export default function JobsPage() {
     if (isStudent && applicationsError) {
       refetchApplications()
     }
-    if (recsError) {
+    if (isStudent && recsError) {
       fetchRecommendations()
     }
-    if (jobsError) {
+    if (isAllJobsMode && jobsError) {
       fetchJobs()
     }
   }
@@ -811,11 +932,16 @@ export default function JobsPage() {
     }
   }, [hasMoreBatched, canLoadMoreMatches, loadMoreMatches])
 
-  // Infinite Scroll Hook
+  // Infinite Scroll Hook (active only in paginated All Jobs mode)
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMoreRef.current && !loadingRef.current) {
+        if (
+          entries[0].isIntersecting &&
+          isAllJobsModeRef.current &&
+          hasMoreRef.current &&
+          !loadingRef.current
+        ) {
           setPage((p) => p + 1)
         }
       },
@@ -864,22 +990,60 @@ export default function JobsPage() {
         )}
 
         {/* Header Row */}
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between mb-6 gap-4">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between mb-6 gap-4">
           <div>
             <h1 className="app-page-title mb-xs">
-              {isPersonalizedMode
+              {isRecommendedMode
                 ? 'Recommended Match Roles'
-                : isStudent && needsResume
-                  ? 'Browse Open Roles'
-                  : 'Browse Listings'}
+                : isPersonalizedMode
+                  ? 'All Open Roles'
+                  : isStudent && needsResume
+                    ? 'Browse Open Roles'
+                    : 'Browse Listings'}
             </h1>
             <p className="app-page-subtitle">
-              {isPersonalizedMode
+              {isRecommendedMode
                 ? 'Personalized job matches ranked by your skills, experience, and preferences.'
-                : isStudent && needsResume
-                  ? 'Showing all active listings. Upload your resume to unlock personalized match scores.'
-                  : 'Discover opportunities that match your skills and career goals.'}
+                : isPersonalizedMode
+                  ? 'Explore the full open job catalog with eligibility filters and match badges.'
+                  : isStudent && needsResume
+                    ? 'Showing all active listings. Upload your resume to unlock personalized match scores.'
+                    : 'Discover opportunities that match your skills and career goals.'}
             </p>
+            {isPersonalizedMode && (
+              <div
+                role="tablist"
+                aria-label="Job Catalog Mode"
+                className="inline-flex items-center bg-surface-sunken p-1 rounded-card border border-hairline mt-3"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isRecommendedMode}
+                  onClick={() => setViewMode('recommended')}
+                  className={`px-4 py-1.5 rounded-md text-caption font-semibold transition-all ${
+                    isRecommendedMode
+                      ? 'bg-primary-600 text-white shadow-soft-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  Recommended{recsTotal > 0 ? ` (${recsTotal})` : ''}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isAllJobsMode}
+                  onClick={() => setViewMode('all')}
+                  className={`px-4 py-1.5 rounded-md text-caption font-semibold transition-all ${
+                    isAllJobsMode
+                      ? 'bg-primary-600 text-white shadow-soft-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  All Jobs{jobsTotal > 0 ? ` (${jobsTotal})` : ''}
+                </button>
+              </div>
+            )}
           </div>
 
           {isStudent && (
@@ -929,6 +1093,7 @@ export default function JobsPage() {
           resetFilters={resetFilters}
           activeFilterCount={activeFilterCount}
           showApplicantFeatures={isPersonalizedMode}
+          viewMode={viewMode}
           savedCount={savedCount}
           isStudent={isStudent}
           savedSearches={savedSearches}
@@ -973,9 +1138,9 @@ export default function JobsPage() {
 
         <div
           id="jobs-results-panel"
-          role={isPersonalizedMode ? 'tabpanel' : undefined}
+          role={isRecommendedMode ? 'tabpanel' : undefined}
           aria-labelledby={
-            isPersonalizedMode
+            isRecommendedMode
               ? filters.saved_only
                 ? 'jobs-recommendations-saved-tab'
                 : 'jobs-recommendations-all-tab'
@@ -998,6 +1163,7 @@ export default function JobsPage() {
               isTriageBusy={triageBusyIds.has(job.id)}
               canApply={canApply}
               showApplicantFeatures={isPersonalizedMode}
+              jobsSearch={debouncedSearch}
               onApply={handleOpenApplyReview}
               onOpenDetails={handleOpenDetails}
               onToggleSave={handleToggleSave}
@@ -1016,7 +1182,7 @@ export default function JobsPage() {
         )}
 
         <div ref={observerTarget} className="mt-12 text-center">
-          {(isPersonalizedMode ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
+          {(isRecommendedMode ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
             <p className="text-caption text-ink-muted">No more jobs to load</p>
           )}
         </div>
@@ -1140,7 +1306,8 @@ export default function JobsPage() {
               )}
               <div className="flex items-center gap-2.5">
                 <Link
-                  to={`/job/${selectedJob.id}`}
+                  to={`/job/${selectedJob.id}${location.search}`}
+                  state={{ jobsSearch: location.search }}
                   onClick={() => setSelectedJobDetails(null)}
                   className="app-btn-secondary"
                 >
@@ -1436,7 +1603,8 @@ export default function JobsPage() {
                       </Link>
                     )}
                     <Link
-                      to={`/job/${selectedJob.id}`}
+                      to={`/job/${selectedJob.id}${location.search}`}
+                      state={{ jobsSearch: location.search }}
                       onClick={() => setSelectedJobDetails(null)}
                       className="app-btn-secondary inline-flex items-center justify-center gap-2"
                     >
