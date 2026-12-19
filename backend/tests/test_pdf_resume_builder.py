@@ -688,3 +688,194 @@ def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
         files={"file": ("Profile.pdf", _build_linkedin_sample_pdf(), "application/pdf")},
     )
     assert denied.status_code == 403
+
+
+def test_generate_student_resume_releases_db_tx_before_pdf_and_storage_io(
+    make_client, db_session, tmp_path, monkeypatch
+):
+    """DB transaction must be closed during PDF rendering, snapshot, and object upload."""
+    import app.resume.uploads as uploads_mod
+    import app.routers.profile as profile_router
+
+    observed: dict[str, list[bool]] = {
+        "generate_resume_pdf": [],
+        "_snapshot_objects": [],
+        "upload_fileobj": [],
+    }
+
+    real_generate = profile_router.generate_resume_pdf
+    real_snapshot = uploads_mod._snapshot_objects
+    real_storage = LocalFileStorage(tmp_path)
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _wrapped_generate(*args, **kwargs):
+        observed["generate_resume_pdf"].append(db_session.in_transaction())
+        return real_generate(*args, **kwargs)
+
+    def _wrapped_snapshot(*args, **kwargs):
+        observed["_snapshot_objects"].append(db_session.in_transaction())
+        return real_snapshot(*args, **kwargs)
+
+    def _wrapped_upload_fileobj(*args, **kwargs):
+        observed["upload_fileobj"].append(db_session.in_transaction())
+        return real_upload_fileobj(*args, **kwargs)
+
+    monkeypatch.setattr(profile_router, "generate_resume_pdf", _wrapped_generate)
+    monkeypatch.setattr(uploads_mod, "_snapshot_objects", _wrapped_snapshot)
+    monkeypatch.setattr(real_storage, "upload_fileobj", _wrapped_upload_fileobj)
+    monkeypatch.setattr("app.core.storage.get_storage_client", lambda: real_storage)
+
+    client = make_client(4101)
+    resp = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "label": "Pool Safe Resume"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["label"] == "Pool Safe Resume"
+
+    assert observed["generate_resume_pdf"] == [False]
+    assert observed["_snapshot_objects"] == [False]
+    assert observed["upload_fileobj"] == [False]
+
+
+def test_concurrent_resume_generation_does_not_exhaust_bounded_pool(tmp_path, monkeypatch):
+    """A 1-connection pool must not time out while another request renders PDF or uploads."""
+    import threading
+
+    from sqlalchemy.pool import QueuePool
+
+    import app.routers.profile as profile_router
+    from app.schemas import ResumeGenerateRequest
+
+    db_path = tmp_path / "bounded_pdf_pool.db"
+    bounded_engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 10},
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=1.5,
+    )
+    BoundedSession = sessionmaker(autocommit=False, autoflush=False, bind=bounded_engine)
+    Base.metadata.create_all(bind=bounded_engine)
+
+    storage_root = tmp_path / "storage"
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", str(storage_root))
+    monkeypatch.setattr(profile_router, "DATA_ROOT", storage_root)
+
+    with BoundedSession() as seed_db:
+        for idx, (uid, aid, email) in enumerate(
+            (
+                (6101, 7101, "pool_student_1@example.com"),
+                (6102, 7102, "pool_student_2@example.com"),
+            ),
+            start=1,
+        ):
+            seed_db.add(
+                User(
+                    id=uid,
+                    email=email,
+                    password_hash="fakehash",
+                    role="student",
+                    name=f"Pool Student {idx}",
+                    is_active=True,
+                    is_verified=True,
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                Applicant(
+                    id=aid,
+                    user_id=uid,
+                    applicant_id=f"app_pool_pdf_{idx}",
+                    display_name=f"Pool Student {idx}",
+                    location_city="Bengaluru",
+                    location_state="Karnataka",
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                LLMParsedRecord(
+                    applicant_id=aid,
+                    raw_llm_output={"source": "manual"},
+                    normalized=SAMPLE_NORMALIZED,
+                    parse_status=PARSE_STATUS_ACCEPTED,
+                    needs_review=False,
+                )
+            )
+        seed_db.commit()
+
+    entered_render = threading.Event()
+    allow_render_finish = threading.Event()
+    entered_upload = threading.Event()
+    allow_upload_finish = threading.Event()
+
+    real_generate = profile_router.generate_resume_pdf
+    real_storage = LocalFileStorage(storage_root)
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _blocking_generate(*args, **kwargs):
+        if kwargs.get("fallback_personal", {}).get("email") == "pool_student_1@example.com":
+            entered_render.set()
+            assert allow_render_finish.wait(timeout=5.0), "timed out waiting for render gate"
+        return real_generate(*args, **kwargs)
+
+    def _blocking_upload_fileobj(fileobj, key):
+        if "app_pool_pdf_1/" in key:
+            entered_upload.set()
+            assert allow_upload_finish.wait(timeout=5.0), "timed out waiting for upload gate"
+        return real_upload_fileobj(fileobj, key)
+
+    monkeypatch.setattr(profile_router, "generate_resume_pdf", _blocking_generate)
+    monkeypatch.setattr(real_storage, "upload_fileobj", _blocking_upload_fileobj)
+    monkeypatch.setattr("app.core.storage.get_storage_client", lambda: real_storage)
+    monkeypatch.setattr(profile_router, "rate_limit", lambda *args, **kwargs: None)
+
+    class _FakeRequest:
+        headers: dict[str, str] = {}
+        client = None
+
+    def _run_generate(user_id: int, label: str):
+        with BoundedSession() as db:
+            user = db.get(User, user_id)
+            assert user is not None
+            return profile_router.generate_student_resume(
+                request=_FakeRequest(),
+                payload=ResumeGenerateRequest(template="classic", label=label),
+                current_user=user,
+                db=db,
+            )
+
+    errors: list[BaseException] = []
+    results: dict[int, object] = {}
+
+    def _worker_one():
+        try:
+            results[6101] = _run_generate(6101, "Student 1 PDF")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_worker_one)
+    t1.start()
+    try:
+        # While worker 1 is blocked inside PDF rendering, worker 2 must be able to
+        # check out the sole pooled connection and complete a full generation.
+        assert entered_render.wait(timeout=5.0)
+        results[6102] = _run_generate(6102, "Student 2 During Render")
+        allow_render_finish.set()
+
+        # While worker 1 is blocked inside storage upload, worker 2 must still be
+        # able to check out the sole pooled connection without pool exhaustion.
+        assert entered_upload.wait(timeout=5.0)
+        results[6103] = _run_generate(6102, "Student 2 During Upload")
+    finally:
+        allow_render_finish.set()
+        allow_upload_finish.set()
+        t1.join(timeout=5.0)
+        bounded_engine.dispose()
+
+    assert not errors, f"Worker 1 failed: {errors!r}"
+    assert results[6101].label == "Student 1 PDF"
+    assert results[6102].label == "Student 2 During Render"
+    assert results[6103].label == "Student 2 During Upload"
