@@ -1133,7 +1133,9 @@ export default function Interview({
                   >
                     <WhiteboardPane
                       key={iv.session.session_id}
-                      sceneJson={iv.whiteboardScene || ''}
+                      sceneJson={iv.getWhiteboardScene ? '' : iv.whiteboardScene || ''}
+                      getSceneJson={iv.getWhiteboardScene}
+                      registerFlush={iv.registerWhiteboardFlush}
                       onChange={iv.onWhiteboardChange}
                       disabled={isPaused || isWrapUp}
                     />
