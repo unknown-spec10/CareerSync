@@ -36,6 +36,7 @@ const getCompletionGuidance = (completion, missingCount) => {
 export default function ProfileHeader({
   profile,
   editing,
+  isDirty = true,
   savingProfile,
   onToggleEdit,
   onSaveProfile,
@@ -209,7 +210,8 @@ export default function ProfileHeader({
             <button
               type="button"
               onClick={onToggleEdit}
-              className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
+              disabled={editing && savingProfile}
+              className={`inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60 ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
             >
               <Edit2 className="h-4 w-4 shrink-0" />
               {editing ? 'Cancel' : 'Edit Profile'}
@@ -227,7 +229,7 @@ export default function ProfileHeader({
               <button
                 type="button"
                 onClick={onSaveProfile}
-                disabled={savingProfile}
+                disabled={savingProfile || !isDirty}
                 aria-busy={savingProfile}
                 className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
               >

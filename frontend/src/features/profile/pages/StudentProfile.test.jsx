@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { createMemoryRouter, Link, RouterProvider } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import { expectSequentialHeadings } from '../../../test/headingOrder'
@@ -102,12 +102,27 @@ function mockProfileApi() {
   })
 }
 
-const renderPage = (initialEntries = ['/student/profile']) =>
-  render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <StudentProfile />
-    </MemoryRouter>
+const renderPage = (initialEntries = ['/student/profile'], { withNavLink = false } = {}) => {
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/student/profile',
+        element: (
+          <>
+            {withNavLink && <Link to="/student/dashboard">Go to Dashboard</Link>}
+            <StudentProfile />
+          </>
+        ),
+      },
+      {
+        path: '/student/dashboard',
+        element: <div>Dashboard Destination</div>,
+      },
+    ],
+    { initialEntries }
   )
+  return { ...render(<RouterProvider router={router} />), router }
+}
 
 describe('StudentProfile', () => {
   beforeEach(() => {
@@ -390,6 +405,7 @@ describe('StudentProfile', () => {
 
     // Save profile edits -> scorecard refreshes once, preview closes & cached token invalidates.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
@@ -540,6 +556,8 @@ describe('StudentProfile', () => {
     expect(screen.getByDisplayValue('Grace Hopper')).toBeInTheDocument()
 
     await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
+    const discardDialog = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    await user.click(within(discardDialog).getByRole('button', { name: /discard changes/i }))
 
     // Cancel discards the edit: the disabled inputs show what was on screen
     // before editing started, not the abandoned draft.
@@ -550,6 +568,7 @@ describe('StudentProfile', () => {
 
     // …and a later Save must persist the restored value, never the discarded one.
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'SQL{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
@@ -658,7 +677,10 @@ describe('StudentProfile', () => {
 
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
     await user.clear(nameInput)
+    await user.type(nameInput, `${malicious}!`)
+    await user.clear(nameInput)
     await user.type(nameInput, malicious)
+    await user.type(screen.getByLabelText('Add a skill'), 'SQL{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     await waitFor(() => {
@@ -780,8 +802,10 @@ describe('StudentProfile', () => {
     await user.click(within(eduInstitution.closest('form')).getByRole('button', { name: /^add$/i }))
     expect(screen.getByText('Stanford University')).toBeInTheDocument()
 
-    // Cancel discards all section edits
+    // Cancel discards all section edits after confirmation
     await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
+    const discardDialog = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    await user.click(within(discardDialog).getByRole('button', { name: /discard changes/i }))
     expect(screen.queryByText('TypeScript')).not.toBeInTheDocument()
     expect(screen.getByText('React')).toBeInTheDocument()
     expect(screen.queryByText('Stanford University')).not.toBeInTheDocument()
@@ -1029,6 +1053,7 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     expect(
@@ -1166,7 +1191,7 @@ describe('StudentProfile', () => {
       const cgpaLink = screen.getByRole('button', { name: 'Add CGPA (Education)' })
       await user.click(cgpaLink)
 
-      expect(screen.getByRole('region', { name: /unsaved profile changes/i })).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: /profile editing controls/i })).toBeInTheDocument()
       expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' })
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView
@@ -1189,26 +1214,32 @@ describe('StudentProfile', () => {
 
     // Hidden when not editing
     expect(
-      screen.queryByRole('region', { name: /unsaved profile changes/i })
+      screen.queryByRole('region', { name: /profile editing controls|unsaved profile changes/i })
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
 
-    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
-    expect(within(stickyBar).getByText(/editing profile · unsaved changes/i)).toBeInTheDocument()
+    const stickyBar = screen.getByRole('region', { name: /profile editing controls/i })
+    expect(within(stickyBar).getByText(/editing profile · no changes yet/i)).toBeInTheDocument()
+    expect(within(stickyBar).getByRole('button', { name: /save changes/i })).toBeDisabled()
 
-    // Modify name and click Cancel on sticky bar -> restores snapshot
+    // Modify name -> sticky bar flips to dirty and Cancel asks for confirmation
     await user.clear(nameInput)
     await user.type(nameInput, 'Katherine Johnson')
-    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    const dirtyStickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    expect(within(dirtyStickyBar).getByText(/1 section edited · unsaved changes/i)).toBeInTheDocument()
+    await user.click(within(dirtyStickyBar).getByRole('button', { name: /^cancel$/i }))
+    const discardDialog = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    await user.click(within(discardDialog).getByRole('button', { name: /discard changes/i }))
 
     expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
     expect(
-      screen.queryByRole('region', { name: /unsaved profile changes/i })
+      screen.queryByRole('region', { name: /profile editing controls|unsaved profile changes/i })
     ).not.toBeInTheDocument()
 
-    // Re-enter edit mode and save via sticky bar -> Save Changes is disabled while in-flight
+    // Re-enter edit mode, edit, and save via sticky bar -> Save Changes is disabled while in-flight
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
     const activeStickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
     const stickySaveBtn = within(activeStickyBar).getByRole('button', { name: /save changes/i })
 
@@ -1221,7 +1252,7 @@ describe('StudentProfile', () => {
 
     await waitFor(() => {
       expect(
-        screen.queryByRole('region', { name: /unsaved profile changes/i })
+        screen.queryByRole('region', { name: /profile editing controls|unsaved profile changes/i })
       ).not.toBeInTheDocument()
     })
   })
@@ -1276,20 +1307,27 @@ describe('StudentProfile', () => {
 
   it('registers --scroll-pad-bottom on an enclosing ScrollableRegion while editing and resets to 0px when edit mode closes', async () => {
     const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
-          <StudentProfile />
-        </ScrollableRegion>
-      </MemoryRouter>
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/student/profile',
+          element: (
+            <ScrollableRegion as="main" id="main-content" data-testid="main-scrollport">
+              <StudentProfile />
+            </ScrollableRegion>
+          ),
+        },
+      ],
+      { initialEntries: ['/student/profile'] }
     )
+    render(<RouterProvider router={router} />)
 
     await screen.findByDisplayValue('Ada Lovelace')
     const main = screen.getByTestId('main-scrollport')
     expect(['', '0px']).toContain(main.style.getPropertyValue('--scroll-pad-bottom'))
 
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
-    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    const stickyBar = screen.getByRole('region', { name: /profile editing controls/i })
 
     stickyBar.getBoundingClientRect = () => ({
       x: 0,
@@ -1344,12 +1382,13 @@ describe('StudentProfile', () => {
     })
 
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     // Form exits edit mode and shows success toast without waiting for the follow-up POST.
     expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
     expect(
-      screen.queryByRole('region', { name: /unsaved profile changes/i })
+      screen.queryByRole('region', { name: /profile editing controls|unsaved profile changes/i })
     ).not.toBeInTheDocument()
 
     // Follow-up POST fires without bypass_cooldown.
@@ -1387,6 +1426,7 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'SQL{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
@@ -1421,6 +1461,7 @@ describe('StudentProfile', () => {
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Rust{enter}')
     await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
 
     expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
@@ -1475,5 +1516,189 @@ describe('StudentProfile', () => {
     expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
     expect(screen.getByText('ada.personal@gmail.com')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /cancel request/i })).toBeInTheDocument()
+  })
+
+  it('starts clean on Edit Profile, disables Save Changes, and exits immediately on Cancel without a modal', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    const stickyBar = screen.getByRole('region', { name: /profile editing controls/i })
+    expect(within(stickyBar).getByText('Editing profile · No changes yet')).toBeInTheDocument()
+    for (const saveBtn of screen.getAllByRole('button', { name: /save changes/i })) {
+      expect(saveBtn).toBeDisabled()
+    }
+
+    // Cancel exits immediately with no confirmation dialog when no edits were made.
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: /profile editing controls|unsaved profile changes/i })
+    ).not.toBeInTheDocument()
+  })
+
+  it('tracks edited section count across multiple sections and guards Cancel with Keep Editing vs Discard Changes', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const nameInput = await screen.findByDisplayValue('Ada Lovelace')
+
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Ada Byron')
+    expect(screen.getByText('1 section edited · Unsaved changes')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Add a skill'), 'TypeScript{enter}')
+    expect(screen.getByText('2 sections edited · Unsaved changes')).toBeInTheDocument()
+    for (const saveBtn of screen.getAllByRole('button', { name: /save changes/i })) {
+      expect(saveBtn).toBeEnabled()
+    }
+
+    // Clicking Cancel opens ConfirmDialog; Keep Editing preserves all edits.
+    await user.click(screen.getAllByRole('button', { name: /^cancel$/i })[0])
+    const dialog = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    const keepEditingBtn = within(dialog).getByRole('button', { name: /keep editing/i })
+    expect(keepEditingBtn).toHaveFocus()
+    await user.click(keepEditingBtn)
+
+    expect(screen.queryByRole('dialog', { name: /discard unsaved changes/i })).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('Ada Byron')).toBeInTheDocument()
+    expect(screen.getByText('TypeScript')).toBeInTheDocument()
+
+    // Clicking Cancel from the sticky bar and choosing Discard Changes restores the snapshot.
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    const dialogAgain = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    await user.click(within(dialogAgain).getByRole('button', { name: /discard changes/i }))
+
+    expect(screen.getByDisplayValue('Ada Lovelace')).toBeInTheDocument()
+    expect(screen.queryByText('TypeScript')).not.toBeInTheDocument()
+  })
+
+  it('blocks in-app route navigation and browser Back while dirty, allows hash anchors, and bypasses after save', async () => {
+    const user = userEvent.setup()
+    api.patch.mockResolvedValue({ data: { ...parsedResume, skills: ['Python', 'React', 'Go'] } })
+
+    const { router } = renderPage(['/student/dashboard', '/student/profile'], { withNavLink: true })
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    // Clean navigation is not blocked: edit a skill to make it dirty.
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
+
+    // Clicking an in-page ProfileSidebar hash anchor does NOT trigger the leave dialog.
+    const educationAnchor = screen.getByRole('link', { name: /^education$/i })
+    expect(educationAnchor).toHaveAttribute('href', '#education')
+    await user.click(educationAnchor)
+    expect(screen.queryByRole('dialog', { name: /leave without saving/i })).not.toBeInTheDocument()
+
+    // Clicking an in-app route link while dirty opens the leave confirmation dialog.
+    await user.click(screen.getByRole('link', { name: /go to dashboard/i }))
+    const leaveDialog = await screen.findByRole('dialog', { name: /leave without saving/i })
+    expect(within(leaveDialog).getByText(/skills/i)).toBeInTheDocument()
+
+    // Keep Editing stays on profile with edits intact.
+    await user.click(within(leaveDialog).getByRole('button', { name: /keep editing/i }))
+    expect(screen.queryByRole('dialog', { name: /leave without saving/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Go')).toBeInTheDocument()
+
+    // Browser Back while dirty also opens the leave confirmation dialog.
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    const backDialog = await screen.findByRole('dialog', { name: /leave without saving/i })
+    await user.click(within(backDialog).getByRole('button', { name: /keep editing/i }))
+    expect(screen.queryByRole('dialog', { name: /leave without saving/i })).not.toBeInTheDocument()
+
+    // Saving bypasses the blocker so subsequent navigation proceeds immediately.
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('link', { name: /go to dashboard/i }))
+    expect(await screen.findByText('Dashboard Destination')).toBeInTheDocument()
+  })
+
+  it('navigates away and discards edits when Discard & Leave is confirmed in the route-leave dialog', async () => {
+    const user = userEvent.setup()
+    renderPage(['/student/profile'], { withNavLink: true })
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
+
+    await user.click(screen.getByRole('link', { name: /go to dashboard/i }))
+    const leaveDialog = await screen.findByRole('dialog', { name: /leave without saving/i })
+    await user.click(within(leaveDialog).getByRole('button', { name: /discard & leave/i }))
+
+    expect(await screen.findByText('Dashboard Destination')).toBeInTheDocument()
+  })
+
+  it('registers a beforeunload warning only while editing with unsaved changes', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+
+    // Not editing -> beforeunload is not prevented.
+    const cleanBeforeEdit = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanBeforeEdit)
+    expect(cleanBeforeEdit.defaultPrevented).toBe(false)
+
+    // Editing but clean -> beforeunload is not prevented.
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    const cleanWhileEditing = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(cleanWhileEditing)
+    expect(cleanWhileEditing.defaultPrevented).toBe(false)
+
+    // Editing and dirty -> beforeunload IS prevented.
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
+    const dirtyUnload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirtyUnload)
+    expect(dirtyUnload.defaultPrevented).toBe(true)
+  })
+
+  it('confirms before applying a starter template over existing sections and applies immediately when all four sections are empty', async () => {
+    const user = userEvent.setup()
+    const first = renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+
+    // Existing parsed resume has Skills, Education, Experience, and Summary -> dialog opens.
+    await user.click(screen.getByRole('button', { name: /software engineer intern/i }))
+    const overwriteDialog = await screen.findByRole('dialog', {
+      name: /replace current profile sections/i,
+    })
+    expect(
+      within(overwriteDialog).getByText(
+        /Skills, Education, Experience, and Summary drafts/i
+      )
+    ).toBeInTheDocument()
+
+    // Keep Current Draft leaves existing draft untouched.
+    await user.click(within(overwriteDialog).getByRole('button', { name: /keep current draft/i }))
+    expect(
+      screen.queryByRole('dialog', { name: /replace current profile sections/i })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('MIT')).toBeInTheDocument()
+
+    // Confirming Replace Sections loads the template.
+    await user.click(screen.getByRole('button', { name: /software engineer intern/i }))
+    const confirmDialog = await screen.findByRole('dialog', {
+      name: /replace current profile sections/i,
+    })
+    await user.click(within(confirmDialog).getByRole('button', { name: /replace sections/i }))
+    expect(await screen.findByText('Your University Name')).toBeInTheDocument()
+    first.unmount()
+
+    // When all four target sections are empty, applying a template requires no dialog.
+    resumePayload = { skills: [], education: [], experience: [], summary: '' }
+    renderPage()
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.click(screen.getByRole('button', { name: /edit profile/i }))
+    await user.click(screen.getByRole('button', { name: /data & ml analyst/i }))
+
+    expect(
+      screen.queryByRole('dialog', { name: /replace current profile sections/i })
+    ).not.toBeInTheDocument()
+    expect(await screen.findByText('Data Analytics Intern')).toBeInTheDocument()
   })
 })
