@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { FileText, Sparkles } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
@@ -8,12 +8,19 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import { ToastContainer } from '../../../shared/components/Toast'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Heading from '../../../shared/components/Heading'
 import {
   extractEducationCgpa,
   getProfileCompletionBreakdown,
 } from '../utils/profileCompletion'
+import {
+  buildProfileEditSnapshot,
+  formatSectionList,
+  getModifiedProfileSections,
+  getPopulatedTemplateSections,
+} from '../utils/profileDraft'
 import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 import { useProfileOverview } from '../hooks/useProfileOverview'
 import { useResumeLibrary } from '../hooks/useResumeLibrary'
@@ -55,6 +62,9 @@ export default function StudentProfile() {
   const [savingProfile, setSavingProfile] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState('')
   const [draftSections, setDraftSections] = useState(null)
+  const [editSnapshot, setEditSnapshot] = useState(null)
+  const [discardDialogOpen, setDiscardDialogOpen] = useState(false)
+  const [pendingTemplate, setPendingTemplate] = useState(null)
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [showBuilderModal, setShowBuilderModal] = useState(false)
   const [importingLinkedIn, setImportingLinkedIn] = useState(false)
@@ -67,12 +77,10 @@ export default function StudentProfile() {
 
   useStickyScrollPadding(editBarRef, { edge: 'bottom', enabled: editing })
 
-  // Snapshot of personal fields taken when editing begins so Cancel discards
-  // all unsaved personal and section edits cleanly.
-  // The personal draft is mutated on every keystroke, so Cancel must restore it;
-  // only the fields the form owns are snapshotted (avatar and skills are saved
-  // immediately and are not part of this draft).
-  const draftBeforeEditRef = useRef(null)
+  // Synchronous navigation-blocker bypass: set right before committing a save
+  // or confirmed discard so post-save/post-discard navigation is never blocked
+  // before React flushes the next render.
+  const bypassBlockerRef = useRef(false)
   const initialEditAppliedRef = useRef(false)
 
   // Synchronous in-flight guard: the state below drives the disabled UI, but a
@@ -122,11 +130,14 @@ export default function StudentProfile() {
 
   const startEditing = useCallback(
     (starterTemplateId = null) => {
-      draftBeforeEditRef.current = {
-        full_name: profile.full_name,
-        phone: profile.phone,
-        location: profile.location,
-      }
+      bypassBlockerRef.current = false
+      const snapshot = buildProfileEditSnapshot(profile, {
+        skills: serverSkills,
+        education: serverEducation,
+        experience: serverExperience,
+        summary: serverSummary,
+      })
+      setEditSnapshot(snapshot)
       const starter = starterTemplateId
         ? STARTER_ROLE_TEMPLATES.find((t) => t.id === starterTemplateId)
         : null
@@ -143,9 +154,7 @@ export default function StudentProfile() {
       setEditing(true)
     },
     [
-      profile.full_name,
-      profile.phone,
-      profile.location,
+      profile,
       serverSkills,
       serverEducation,
       serverExperience,
@@ -153,11 +162,9 @@ export default function StudentProfile() {
     ]
   )
 
-  const applyStarterTemplate = (templateId) => {
-    const starter = STARTER_ROLE_TEMPLATES.find((t) => t.id === templateId)
-    if (!starter) return
+  const commitStarterTemplate = (starter) => {
     if (!editing) {
-      startEditing(templateId)
+      startEditing(starter.id)
     } else {
       setDraftSections({
         skills: [...starter.skills],
@@ -167,6 +174,29 @@ export default function StudentProfile() {
       })
     }
     toast.success(`Loaded "${starter.label}" starter template — customize and save your profile.`)
+  }
+
+  const applyStarterTemplate = (templateId) => {
+    const starter = STARTER_ROLE_TEMPLATES.find((t) => t.id === templateId)
+    if (!starter) return
+    const currentSkills = editing && draftSections ? draftSections.skills : serverSkills
+    const currentEducation = editing && draftSections ? draftSections.education : serverEducation
+    const currentExperience = editing && draftSections ? draftSections.experience : serverExperience
+    const currentSummary =
+      editing && draftSections && draftSections.summary !== undefined
+        ? draftSections.summary
+        : serverSummary
+    const populatedSections = getPopulatedTemplateSections({
+      skills: currentSkills,
+      education: currentEducation,
+      experience: currentExperience,
+      summary: currentSummary,
+    })
+    if (populatedSections.length > 0) {
+      setPendingTemplate({ starter, populatedSections })
+      return
+    }
+    commitStarterTemplate(starter)
   }
 
   const { refreshResume, refreshRecommendations } = overview
@@ -283,6 +313,8 @@ export default function StudentProfile() {
         overview.refreshProfile(),
         resumeLibrary.refresh({ silent: true }),
       ])
+      bypassBlockerRef.current = true
+      setEditSnapshot(null)
       setDraftSections(null)
       setEditing(false)
       setResumeRevision((rev) => rev + 1)
@@ -361,6 +393,53 @@ export default function StudentProfile() {
       ? draftSections.summary
       : serverSummary
 
+  const dirtySections = useMemo(() => {
+    if (!editing || !editSnapshot) return []
+    return getModifiedProfileSections(editSnapshot, {
+      personal: {
+        full_name: profile.full_name,
+        phone: profile.phone,
+        location: profile.location,
+      },
+      skills: activeSkills,
+      education: activeEducation,
+      experience: activeExperience,
+      summary: activeSummary,
+    })
+  }, [
+    editing,
+    editSnapshot,
+    profile.full_name,
+    profile.phone,
+    profile.location,
+    activeSkills,
+    activeEducation,
+    activeExperience,
+    activeSummary,
+  ])
+
+  const isDirty = editing && dirtySections.length > 0
+
+  useEffect(() => {
+    if (!editing || !isDirty) return undefined
+    const onBeforeUnload = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    }
+  }, [editing, isDirty])
+
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (!editing || !isDirty || bypassBlockerRef.current) return false
+    // Allow in-page hash anchor clicks (e.g. ProfileSidebar) and query-param
+    // updates on the same route without triggering a leave confirmation.
+    if (currentLocation.pathname === nextLocation.pathname) return false
+    return true
+  })
+
   const saveProfileDraft = async ({ openExportAfter = false } = {}) => {
     // Two clicks used to send two PATCHes; guard both synchronously (ref) and
     // visually (state).
@@ -390,7 +469,8 @@ export default function StudentProfile() {
       invalidate(CACHE_KEYS.resumeScorecard)
       invalidate(CACHE_KEYS.dashboardRecommendations)
       toast.success('Profile updated successfully')
-      draftBeforeEditRef.current = null
+      bypassBlockerRef.current = true
+      setEditSnapshot(null)
       setDraftSections(null)
       setEditing(false)
       if (autoEditRequested) {
@@ -459,21 +539,56 @@ export default function StudentProfile() {
     await saveProfileDraft({ openExportAfter: true })
   }
 
-  // Edit starts a draft; Cancel discards it by restoring the snapshot taken
-  // when editing began.
-  const toggleEditing = () => {
-    if (!editing) {
-      startEditing()
-      return
+  const discardEditsAndExit = useCallback(() => {
+    bypassBlockerRef.current = true
+    if (editSnapshot?.personal) {
+      overview.setProfile((prev) => ({ ...prev, ...editSnapshot.personal }))
     }
-    const snapshot = draftBeforeEditRef.current
-    draftBeforeEditRef.current = null
-    if (snapshot) overview.setProfile((prev) => ({ ...prev, ...snapshot }))
+    setEditSnapshot(null)
     setDraftSections(null)
     setEditing(false)
     if (autoEditRequested) {
       setSearchParams({}, { replace: true })
     }
+  }, [editSnapshot, overview, autoEditRequested, setSearchParams])
+
+  // Edit starts a draft; Cancel discards immediately when clean or opens a
+  // confirmation dialog when one or more sections have unsaved changes.
+  const toggleEditing = () => {
+    if (!editing) {
+      startEditing()
+      return
+    }
+    if (isDirty) {
+      setDiscardDialogOpen(true)
+      return
+    }
+    discardEditsAndExit()
+  }
+
+  const handleConfirmDiscard = () => {
+    setDiscardDialogOpen(false)
+    discardEditsAndExit()
+  }
+
+  const handleConfirmLeave = () => {
+    discardEditsAndExit()
+    if (blocker.state === 'blocked') {
+      blocker.proceed()
+    }
+  }
+
+  const handleCancelLeave = () => {
+    if (blocker.state === 'blocked') {
+      blocker.reset()
+    }
+  }
+
+  const handleConfirmTemplateOverwrite = () => {
+    if (!pendingTemplate) return
+    const { starter } = pendingTemplate
+    setPendingTemplate(null)
+    commitStarterTemplate(starter)
   }
 
   const handleJumpToSection = (anchor) => {
@@ -588,6 +703,7 @@ export default function StudentProfile() {
         <ProfileHeader
           profile={profile}
           editing={editing}
+          isDirty={isDirty}
           savingProfile={savingProfile}
           onToggleEdit={toggleEditing}
           onSaveProfile={handleUpdateProfile}
@@ -747,17 +863,21 @@ export default function StudentProfile() {
         <div
           ref={editBarRef}
           role="region"
-          aria-label="Unsaved profile changes"
+          aria-label={isDirty ? 'Unsaved profile changes' : 'Profile editing controls'}
           className="sticky bottom-0 z-30 border-t border-hairline bg-surface-raised/95 backdrop-blur shadow-soft-lg"
         >
           <div className="max-w-7xl mx-auto px-6 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span
-                className="w-2 h-2 rounded-pill bg-primary-500 shrink-0"
+                className={`w-2 h-2 rounded-pill shrink-0 ${isDirty ? 'bg-primary-500' : 'bg-ink-subtle/40'}`}
                 aria-hidden="true"
               />
               <span className="text-body text-ink-muted">
-                {savingProfile ? 'Saving profile changes…' : 'Editing profile · Unsaved changes'}
+                {savingProfile
+                  ? 'Saving profile changes…'
+                  : isDirty
+                    ? `${dirtySections.length} ${dirtySections.length === 1 ? 'section' : 'sections'} edited · Unsaved changes`
+                    : 'Editing profile · No changes yet'}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -782,7 +902,7 @@ export default function StudentProfile() {
               <button
                 type="button"
                 onClick={handleUpdateProfile}
-                disabled={savingProfile}
+                disabled={savingProfile || !isDirty}
                 aria-busy={savingProfile}
                 className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -792,6 +912,43 @@ export default function StudentProfile() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={discardDialogOpen}
+        title="Discard unsaved changes?"
+        message={`You have unsaved changes in ${formatSectionList(dirtySections)}. Discarding will restore your previously saved profile.`}
+        cancelLabel="Keep Editing"
+        confirmLabel="Discard Changes"
+        destructive
+        onConfirm={handleConfirmDiscard}
+        onClose={() => setDiscardDialogOpen(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={blocker.state === 'blocked'}
+        title="Leave without saving?"
+        message={`You have unsaved changes in ${formatSectionList(dirtySections)}. If you leave this page now, those edits will be lost.`}
+        cancelLabel="Keep Editing"
+        confirmLabel="Discard & Leave"
+        destructive
+        onConfirm={handleConfirmLeave}
+        onClose={handleCancelLeave}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingTemplate)}
+        title="Replace current profile sections?"
+        message={
+          pendingTemplate
+            ? `Applying the ${pendingTemplate.starter.label} starter template will replace your existing ${formatSectionList(pendingTemplate.populatedSections)} ${pendingTemplate.populatedSections.length === 1 ? 'draft' : 'drafts'}. Your personal contact details will not change.`
+            : ''
+        }
+        cancelLabel="Keep Current Draft"
+        confirmLabel="Replace Sections"
+        destructive
+        onConfirm={handleConfirmTemplateOverwrite}
+        onClose={() => setPendingTemplate(null)}
+      />
 
       <ResumeUploadModal
         isOpen={showUploadModal}
