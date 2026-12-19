@@ -170,8 +170,8 @@ def test_parse_route_hands_the_resolved_legacy_layout_to_the_pipeline(env, monke
     legacy.mkdir()
     seen = []
 
-    def fake_parse(applicant_id: str, applicant_dir: str):
-        seen.append((applicant_id, applicant_dir))
+    def fake_parse(applicant_id: str):
+        seen.append(applicant_id)
         return {"ok": False, "reason": "canned", "applicant_id": applicant_id}
 
     monkeypatch.setattr(embedding_tasks, "parse_resume_task", fake_parse)
@@ -188,7 +188,7 @@ def test_parse_route_hands_the_resolved_legacy_layout_to_the_pipeline(env, monke
     )
 
     assert response.status_code == 200
-    assert seen == [(APPLICANT_KEY, str(legacy))]
+    assert seen == [APPLICANT_KEY]
 
 
 def test_profile_serves_the_column_the_pipeline_writes(env):

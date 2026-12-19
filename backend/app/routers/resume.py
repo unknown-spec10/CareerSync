@@ -618,7 +618,7 @@ async def parse_applicant(
     # request session.
     from ..embedding_tasks import parse_resume_task
 
-    outcome = await asyncio.to_thread(parse_resume_task, applicant_id, applicant_dir_str)
+    outcome = await asyncio.to_thread(parse_resume_task, applicant_id)
 
     if not outcome.get("ok"):
         # applicant_not_found / applicant_dir_not_found are reported, not raised; the

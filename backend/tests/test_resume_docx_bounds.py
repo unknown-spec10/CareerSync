@@ -91,7 +91,7 @@ def upload_env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         embedding_tasks,
         "parse_resume_task",
-        lambda applicant_id, applicant_dir: {"ok": True, "applicant_id": applicant_id},
+        lambda applicant_id: {"ok": True, "applicant_id": applicant_id},
     )
 
     def override_db():
