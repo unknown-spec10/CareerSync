@@ -36,7 +36,11 @@ function useDocumentDarkMode() {
   return isDark
 }
 
-export default function DebriefWhiteboardViewer({ sceneJson = '', describedById }) {
+export default function DebriefWhiteboardViewer({
+  sceneJson = '',
+  describedById,
+  className = 'relative h-[440px] w-full overflow-hidden rounded-card border border-hairline bg-canvas',
+}) {
   const isDark = useDocumentDarkMode()
 
   const initialData = useMemo(() => {
@@ -52,7 +56,7 @@ export default function DebriefWhiteboardViewer({ sceneJson = '', describedById 
 
   return (
     <div
-      className="relative h-[440px] w-full overflow-hidden rounded-card border border-hairline bg-canvas"
+      className={className}
       role="region"
       aria-label="Saved architecture diagram"
       aria-describedby={describedById || undefined}

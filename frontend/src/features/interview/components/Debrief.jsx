@@ -75,6 +75,7 @@ export default function Debrief({
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
   const whiteboardSummaryId = useId()
+  const comparisonWhiteboardSummaryId = useId()
 
   const isDiscussion = mode === 'discussion'
   const isBehavioral = mode === 'behavioral'
@@ -102,25 +103,7 @@ export default function Debrief({
   }, [availableRefLangs, debrief.language])
 
   const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
-  const [refLang, setRefLang] = useState(defaultRefLang)
-  const [compareMode, setCompareMode] = useState(finalCode.trim() ? 'split' : 'reference')
-
-  useEffect(() => {
-    setRefLang(defaultRefLang)
-  }, [defaultRefLang, debrief.session_id])
-
-  useEffect(() => {
-    setCompareMode(finalCode.trim() ? 'split' : 'reference')
-  }, [debrief.session_id, finalCode])
-
-  const transcript = useMemo(
-    () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
-    [debrief.transcript]
-  )
-  const copilotLog = useMemo(
-    () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
-    [debrief.copilot_log]
-  )
+  const hasFinalCode = Boolean(finalCode.trim())
   const whiteboardScene =
     isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
       ? debrief.whiteboard.scene_json
@@ -136,6 +119,34 @@ export default function Debrief({
     const summary = persistedWhiteboardSummary || summarizeWhiteboardElements(parsed.elements)
     return { hasWhiteboard: true, whiteboardSummary: summary }
   }, [isDiscussion, whiteboardScene, persistedWhiteboardSummary])
+
+  const hasCandidateDesign = hasFinalCode || hasWhiteboard
+  const [refLang, setRefLang] = useState(defaultRefLang)
+  const [compareMode, setCompareMode] = useState(hasCandidateDesign ? 'split' : 'reference')
+  const [designArtifact, setDesignArtifact] = useState('diagram')
+  const [summaryOpen, setSummaryOpen] = useState(false)
+
+  useEffect(() => {
+    setRefLang(defaultRefLang)
+  }, [defaultRefLang, debrief.session_id])
+
+  useEffect(() => {
+    setCompareMode(hasCandidateDesign ? 'split' : 'reference')
+  }, [debrief.session_id, hasCandidateDesign])
+
+  useEffect(() => {
+    setDesignArtifact('diagram')
+    setSummaryOpen(false)
+  }, [debrief.session_id])
+
+  const transcript = useMemo(
+    () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
+    [debrief.transcript]
+  )
+  const copilotLog = useMemo(
+    () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
+    [debrief.copilot_log]
+  )
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
@@ -247,7 +258,11 @@ export default function Debrief({
       : []),
   ]
 
-  const isWideSplit = activeTab === 'reference' && compareMode === 'split'
+  const isWideSplit =
+    activeTab === 'reference' && compareMode === 'split' && (!isDiscussion || hasCandidateDesign)
+  const showArtifactSwitcher = hasWhiteboard && hasFinalCode
+  const activeDesignArtifact =
+    hasWhiteboard && (!hasFinalCode || designArtifact === 'diagram') ? 'diagram' : 'notes'
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body py-12 px-4">
@@ -683,7 +698,7 @@ export default function Debrief({
                   </div>
                 )}
 
-                {(!isDiscussion || finalCode.trim()) && (
+                {(!isDiscussion || hasCandidateDesign) && (
                   <div
                     role="group"
                     aria-label="Comparison view"
@@ -766,20 +781,103 @@ export default function Debrief({
 
             {isDiscussion ? (
               <div
-                className={`grid gap-6 ${
-                  compareMode === 'split' && finalCode.trim()
+                className={`grid items-start gap-6 ${
+                  compareMode === 'split' && hasCandidateDesign
                     ? 'grid-cols-1 lg:grid-cols-2'
                     : 'grid-cols-1'
                 }`}
               >
-                {compareMode === 'split' && finalCode.trim() && (
-                  <div className="flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
-                    <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
-                      Your scratchpad notes
-                    </h3>
-                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
-                      {finalCode}
-                    </pre>
+                {compareMode === 'split' && hasCandidateDesign && (
+                  <div className="lg:sticky lg:top-6 flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                        {hasWhiteboard ? 'Your design' : 'Your scratchpad notes'}
+                      </h3>
+                      {showArtifactSwitcher && (
+                        <div
+                          role="group"
+                          aria-label="Design artifact"
+                          className="inline-flex items-center rounded-card border border-hairline bg-canvas p-1"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={activeDesignArtifact === 'diagram'}
+                            onClick={() => setDesignArtifact('diagram')}
+                            className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                              activeDesignArtifact === 'diagram'
+                                ? 'bg-surface-raised text-ink shadow-sm'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            Diagram
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={activeDesignArtifact === 'notes'}
+                            onClick={() => setDesignArtifact('notes')}
+                            className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                              activeDesignArtifact === 'notes'
+                                ? 'bg-surface-raised text-ink shadow-sm'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            Notes
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {activeDesignArtifact === 'diagram' ? (
+                      <>
+                        <Suspense
+                          fallback={
+                            <div className="flex h-[380px] items-center justify-center rounded-card border border-hairline bg-canvas font-mono text-caption text-ink-muted">
+                              Loading architecture diagram…
+                            </div>
+                          }
+                        >
+                          <DebriefWhiteboardViewer
+                            sceneJson={whiteboardScene}
+                            describedById={
+                              whiteboardSummary ? comparisonWhiteboardSummaryId : undefined
+                            }
+                            className="relative h-[380px] w-full overflow-hidden rounded-card border border-hairline bg-canvas"
+                          />
+                        </Suspense>
+                        {whiteboardSummary && (
+                          <div className="border-t border-hairline pt-2.5">
+                            <button
+                              type="button"
+                              aria-expanded={summaryOpen}
+                              aria-controls={comparisonWhiteboardSummaryId}
+                              onClick={() => setSummaryOpen((prev) => !prev)}
+                              className="flex w-full items-center justify-between gap-2 py-1 text-left text-caption font-medium text-ink transition-colors hover:text-primary-600 dark:hover:text-primary-400"
+                            >
+                              <span>Diagram text summary</span>
+                              <ChevronDown
+                                size={16}
+                                aria-hidden="true"
+                                className={`shrink-0 text-ink-muted transition-transform ${
+                                  summaryOpen ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                            <div className={summaryOpen ? 'pt-2' : 'hidden'}>
+                              <p
+                                id={comparisonWhiteboardSummaryId}
+                                className="whitespace-pre-wrap break-words text-caption leading-relaxed text-ink-muted"
+                              >
+                                {whiteboardSummary}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
+                        {finalCode}
+                      </pre>
+                    )}
                   </div>
                 )}
                 <div className="rounded-card border border-hairline bg-surface-raised p-5 text-body text-ink">

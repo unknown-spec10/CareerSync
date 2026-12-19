@@ -8,10 +8,11 @@ const codeViewerSpy = vi.fn(({ language, code }) => (
   </div>
 ))
 
-const whiteboardViewerSpy = vi.fn(({ sceneJson, describedById }) => (
+const whiteboardViewerSpy = vi.fn(({ sceneJson, describedById, className }) => (
   <div
     data-testid="mock-whiteboard-viewer"
     aria-describedby={describedById || undefined}
+    className={className}
   >
     {sceneJson}
   </div>
@@ -663,5 +664,165 @@ describe('Debrief', () => {
     expect(md).toContain('## Model Architecture')
     expect(md).toContain('Sign every webhook with HMAC-SHA256.')
     expect(md).not.toContain('## Reference Solution')
+  })
+
+  it('defaults whiteboard-only discussion sessions to side-by-side comparison with collapsible diagram summary', async () => {
+    const user = userEvent.setup()
+    const whiteboardScene = JSON.stringify({
+      version: 1,
+      elements: [
+        { id: 'r1', type: 'rectangle', x: 0, y: 0, width: 120, height: 60 },
+        { id: 't1', type: 'text', x: 10, y: 20, text: 'API Gateway', containerId: 'r1' },
+      ],
+    })
+    const whiteboardOnlyDiscussion = {
+      ...debrief,
+      session_id: 'sess-wb-only',
+      language: 'notes',
+      final_code: '',
+      whiteboard: {
+        scene_json: whiteboardScene,
+        summary: 'API Gateway -> Durable Log -> Delivery Workers',
+        element_count: 2,
+      },
+      reference_solution: {
+        time_complexity: null,
+        space_complexity: null,
+        summary: 'Decouple ingestion from delivery with a durable log.',
+        edge_cases: null,
+        guide_markdown: '## Architecture Overview\nUse partitioned Kafka topics.',
+        code: {},
+      },
+    }
+
+    render(
+      <Debrief
+        title="Design a Reliable Webhook Delivery System"
+        mode="discussion"
+        debrief={whiteboardOnlyDiscussion}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
+
+    expect(screen.getByRole('group', { name: 'Comparison view' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Side-by-side' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('group', { name: 'Design artifact' })).not.toBeInTheDocument()
+
+    const viewer = await screen.findByTestId('mock-whiteboard-viewer')
+    expect(viewer).toHaveClass('h-[380px]')
+    const describedById = viewer.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    expect(document.getElementById(describedById)).toHaveTextContent(
+      'API Gateway -> Durable Log -> Delivery Workers'
+    )
+
+    const summaryToggle = screen.getByRole('button', { name: 'Diagram text summary' })
+    expect(summaryToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(summaryToggle)
+    expect(summaryToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('API Gateway -> Durable Log -> Delivery Workers')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Guide only' }))
+    expect(screen.queryByTestId('mock-whiteboard-viewer')).not.toBeInTheDocument()
+    expect(screen.getByText(/Use partitioned Kafka topics/)).toBeInTheDocument()
+  })
+
+  it('switches between Diagram and Notes in discussion side-by-side comparison when both exist', async () => {
+    const user = userEvent.setup()
+    const whiteboardScene = JSON.stringify({
+      version: 1,
+      elements: [{ id: 'box1', type: 'rectangle', x: 0, y: 0, width: 100, height: 50 }],
+    })
+    const combinedDiscussion = {
+      ...debrief,
+      session_id: 'sess-wb-and-notes',
+      language: 'notes',
+      final_code: 'My notes:\n- Partition by endpoint_id\n- Exponential backoff to DLQ',
+      whiteboard: {
+        scene_json: whiteboardScene,
+        summary: 'Ingestion -> Kafka -> Workers -> DLQ',
+        element_count: 1,
+      },
+      reference_solution: {
+        time_complexity: null,
+        space_complexity: null,
+        summary: 'Isolate failing endpoints with per-tenant circuit breakers.',
+        edge_cases: null,
+        guide_markdown: '## Isolation & Backpressure\nShunt failing endpoints to DLQ.',
+        code: {},
+      },
+    }
+
+    render(
+      <Debrief
+        title="Design a Reliable Webhook Delivery System"
+        mode="discussion"
+        debrief={combinedDiscussion}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
+
+    const switcher = screen.getByRole('group', { name: 'Design artifact' })
+    expect(switcher).toBeInTheDocument()
+    const diagramBtn = screen.getByRole('button', { name: 'Diagram' })
+    const notesBtn = screen.getByRole('button', { name: 'Notes' })
+    expect(diagramBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(notesBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(await screen.findByTestId('mock-whiteboard-viewer')).toBeInTheDocument()
+    expect(screen.queryByText(/Partition by endpoint_id/)).not.toBeInTheDocument()
+
+    await user.click(notesBtn)
+    expect(diagramBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(notesBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('mock-whiteboard-viewer')).not.toBeInTheDocument()
+    expect(screen.getByText(/Partition by endpoint_id/)).toBeInTheDocument()
+
+    await user.click(diagramBtn)
+    expect(diagramBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(await screen.findByTestId('mock-whiteboard-viewer')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Guide only' }))
+    expect(screen.queryByRole('group', { name: 'Design artifact' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('mock-whiteboard-viewer')).not.toBeInTheDocument()
+    expect(screen.getByText(/Shunt failing endpoints to DLQ/)).toBeInTheDocument()
+  })
+
+  it('hides comparison toggle and renders guide full-width when discussion has neither diagram nor notes', async () => {
+    const user = userEvent.setup()
+    const emptyArtifactDiscussion = {
+      ...debrief,
+      session_id: 'sess-empty-design',
+      language: 'notes',
+      final_code: '   ',
+      whiteboard: null,
+      reference_solution: {
+        time_complexity: null,
+        space_complexity: null,
+        summary: 'Reference summary only.',
+        edge_cases: null,
+        guide_markdown: '## Architecture Overview\nFull width guide content.',
+        code: {},
+      },
+    }
+
+    render(
+      <Debrief
+        title="Design a Reliable Webhook Delivery System"
+        mode="discussion"
+        debrief={emptyArtifactDiscussion}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
+
+    expect(screen.queryByRole('group', { name: 'Comparison view' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Design artifact' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('mock-whiteboard-viewer')).not.toBeInTheDocument()
+    expect(screen.getByText(/Full width guide content/)).toBeInTheDocument()
   })
 })
