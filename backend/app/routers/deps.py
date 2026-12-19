@@ -12,7 +12,6 @@ import threading
 from collections import OrderedDict
 from functools import lru_cache
 from time import time
-from typing import Optional
 
 from fastapi import HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
@@ -406,7 +405,7 @@ def rate_limit(
     return True
 
 
-def resolve_applicant(db: Session, applicant_id) -> Optional["Applicant"]:
+def resolve_applicant(db: Session, applicant_id) -> Applicant | None:
     """Resolve an applicant identifier (integer DB id or external ``app_<uuid>`` string)."""
     try:
         if str(applicant_id).isdigit():
