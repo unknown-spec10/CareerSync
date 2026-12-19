@@ -39,6 +39,7 @@ import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
+import SanitizedJobHtml from '../components/SanitizedJobHtml'
 import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import ApplyReviewModal from '../components/ApplyReviewModal'
@@ -47,6 +48,8 @@ import FormField from '../../../shared/components/FormField'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
 import LiveRegion from '../../../shared/components/LiveRegion'
+import { startExternalApply } from '../utils/externalApply'
+import { isSubmittedApplicationStatus, isInProgressStatus } from '../../../shared/utils/applicationStatus'
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -118,15 +121,25 @@ export default function JobsPage() {
   // server can only answer with another 409. A successful read clears them —
   // the list is authoritative.
   const [optimisticAppliedIds, setOptimisticAppliedIds] = useState(() => new Set())
+  const [dismissedJobIds, setDismissedJobIds] = useState(() => new Set())
   const appliedJobIds = useMemo(() => {
     const ids = new Set(
       (applicationsData ?? [])
-        .filter((app) => app.job_id != null && String(app.status || '').toLowerCase() !== 'withdrawn')
+        .filter((app) => isSubmittedApplicationStatus(app.status) && String(app.status || '').toLowerCase() !== 'withdrawn')
         .map((app) => app.job_id)
     )
     for (const id of optimisticAppliedIds) ids.add(id)
     return ids
   }, [applicationsData, optimisticAppliedIds])
+  const applicationStatusByJobId = useMemo(() => {
+    const map = new Map()
+    for (const app of applicationsData ?? []) {
+      if (app?.job_id !== undefined && app?.job_id !== null) {
+        map.set(app.job_id, app.status)
+      }
+    }
+    return map
+  }, [applicationsData])
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
@@ -147,12 +160,15 @@ export default function JobsPage() {
     q: '',
     location: '',
     work_type: '',
+    workplace: '',
+    tier: [],
+    company_id: '',
     sort: isStudent ? 'relevance' : 'recent',
     saved_only: false,
   })
   const debouncedFilters = useDebounce(filters, DEBOUNCE_DELAYS.FILTER)
 
-  const pageSize = 9
+  const pageSize = 12
   const [page, setPage] = useState(1)
 
   // Client-side batching for the combined student list (recommended first,
@@ -223,16 +239,39 @@ export default function JobsPage() {
     q: debouncedFilters.q,
     location: debouncedFilters.location,
     work_type: debouncedFilters.work_type,
+    workplace: debouncedFilters.workplace,
+    tier: debouncedFilters.tier,
+    company_id: debouncedFilters.company_id,
     sort: publicSort,
-  }), [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type, publicSort])
+  }), [
+    debouncedFilters.q,
+    debouncedFilters.location,
+    debouncedFilters.work_type,
+    debouncedFilters.workplace,
+    debouncedFilters.tier,
+    debouncedFilters.company_id,
+    publicSort,
+  ])
 
   const {
     jobs,
+    facets: jobsFacets,
     hasMore: jobsHasMore,
     loading: jobsLoading,
     fetchError: jobsError,
     fetchJobs,
-  } = useJobs({ enabled: !isPersonalizedMode, debouncedFilters: jobsFilters, page, setPage, pageSize })
+  } = useJobs({ enabled: true, debouncedFilters: jobsFilters, page, setPage, pageSize })
+
+  // Re-read the unified catalog when onboarding unlocks personalized mode,
+  // without clearing the already-rendered cards while the refresh is in flight.
+  const prevPersonalizedRef = useRef(isPersonalizedMode)
+  useEffect(() => {
+    const wasPersonalized = prevPersonalizedRef.current
+    prevPersonalizedRef.current = isPersonalizedMode
+    if (!wasPersonalized && isPersonalizedMode) {
+      fetchJobs()
+    }
+  }, [isPersonalizedMode, fetchJobs])
 
   const refreshResume = useCallback(
     async () => (await api.get(`/api/student/profile?t=${Date.now()}`)).data,
@@ -281,12 +320,18 @@ export default function JobsPage() {
     return handleRecomputeRecommendations(bypass)
   }
 
+  // Personalized students get the whole server catalog with recommendation
+  // scores layered on top. If that catalog request fails, fall back to the
+  // already-loaded recommendation slices instead of blanking the board.
+  const useRecommendationFallback =
+    isPersonalizedMode && Boolean(jobsError) && jobs.length === 0
+  const useServerCatalog = !isPersonalizedMode || !useRecommendationFallback
   const loading = jobsLoading || recsLoading
   // One banner for the whole screen: the list read, the recommendation read and
   // the applied-status read are one incident when the API is down, so they share
   // the surface instead of stacking two notices with the same text.
-  const fetchError = jobsError || recsError || appliedStatusError
-  const hasMore = isPersonalizedMode ? false : jobsHasMore
+  const fetchError = (useRecommendationFallback ? '' : jobsError) || recsError || appliedStatusError
+  const hasMore = useServerCatalog ? jobsHasMore : false
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
@@ -494,12 +539,18 @@ export default function JobsPage() {
       toastError('Only students can apply to jobs.')
       return
     }
+    const jobObj = typeof jobOrId === 'object' && jobOrId !== null ? jobOrId : { id: jobOrId }
+    if (jobObj.source_type === 'external') {
+      const result = startExternalApply(jobObj)
+      if (!result.opened) toastError(result.error || 'Could not open the company site.')
+      setSelectedJobDetails(null)
+      return
+    }
     if (needsResume) {
       setSelectedJobDetails(null)
       openUploadModal()
       return
     }
-    const jobObj = typeof jobOrId === 'object' && jobOrId !== null ? jobOrId : { id: jobOrId }
     if (applyingIdsRef.current.has(jobObj.id) || appliedJobIdsRef.current.has(jobObj.id)) {
       return
     }
@@ -507,6 +558,26 @@ export default function JobsPage() {
     setApplyError('')
     setApplyReviewJob(jobObj)
   }, [navigate, toastError, needsResume, openUploadModal])
+
+  const handleSaveExternalJob = useCallback(async (job) => {
+    const user = secureStorage.getItem('user')
+    if (!user || user.role !== 'student') {
+      toastError('Only students can save jobs.')
+      return
+    }
+    const currentStatus = String(
+      applicationStatusByJobId.get(job.id) || job.user_status || ''
+    ).toLowerCase()
+    const nextStatus = isInProgressStatus(currentStatus) ? 'in_progress' : 'saved'
+    try {
+      await api.patch(`/api/jobs/${job.id}/application`, { status: nextStatus })
+      toastSuccess(nextStatus === 'saved' ? 'Job saved.' : 'Job moved to In Progress.')
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to save job.'))
+    }
+  }, [applicationStatusByJobId, refetchApplications, toastError, toastSuccess])
 
   const handleApply = useCallback(async (jobId, coverLetter = null, uploadIdOverride = null) => {
     const user = secureStorage.getItem('user')
@@ -617,6 +688,9 @@ export default function JobsPage() {
       q: '',
       location: '',
       work_type: '',
+      workplace: '',
+      tier: [],
+      company_id: '',
       sort: isPersonalizedMode ? 'relevance' : 'recent',
       saved_only: false,
     })
@@ -626,6 +700,7 @@ export default function JobsPage() {
     if (selectedJob?.id === jobId) {
       setSelectedJobDetails(null)
     }
+    setDismissedJobIds((prev) => new Set(prev).add(jobId))
     return handleDismiss(jobId)
   }, [selectedJob, handleDismiss])
 
@@ -636,7 +711,9 @@ export default function JobsPage() {
     }))
   }
 
-  const activeFilterCount = [filters.q, filters.location, filters.work_type].filter(Boolean).length
+  const activeFilterCount =
+    [filters.q, filters.location, filters.work_type, filters.workplace, filters.company_id].filter(Boolean).length +
+    (Array.isArray(filters.tier) ? filters.tier.length : 0)
 
   // Filter + sort shared by the `recommended` cards and the `more_matches`
   // show-more section (no per-list slicing constants — counts come from the API).
@@ -696,9 +773,16 @@ export default function JobsPage() {
         return false
       }
     }
+    if (debouncedFilters.workplace) {
+      const target = debouncedFilters.workplace === 'onsite' ? 'on-site' : debouncedFilters.workplace
+      if (job.work_type !== target) return false
+    }
+    if (Array.isArray(debouncedFilters.tier) && debouncedFilters.tier.length > 0) {
+      if (!debouncedFilters.tier.includes(String(job.experience_tier || 'unknown'))) return false
+    }
 
     return true
-  }, [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type])
+  }, [debouncedFilters.q, debouncedFilters.location, debouncedFilters.work_type, debouncedFilters.workplace, debouncedFilters.tier])
 
   const compareRecs = useCallback((a, b) => {
     const jobA = a.job || a
@@ -745,17 +829,59 @@ export default function JobsPage() {
   }, [combinedSortedRecs, visibleCount])
 
   const displayJobs = useMemo(() => {
-    return isPersonalizedMode
-      ? visibleRecs.map(rec => rec.job).filter(Boolean)
-      : jobs
-  }, [isPersonalizedMode, visibleRecs, jobs])
+    if (isPersonalizedMode && useRecommendationFallback) {
+      return visibleRecs.map(rec => rec.job).filter(Boolean)
+    }
+    const serverJobs = jobs
+      .filter((job) => {
+        if (!isPersonalizedMode) return true
+        const detail = recommendationDetailsByJobId[job.id]
+        if (dismissedJobIds.has(job.id) && !detail) return false
+        if (filters.saved_only && !detail?.is_saved) return false
+        return true
+      })
+      .map((job) => {
+        const detail = recommendationDetailsByJobId[job.id]
+        const merged = detail?.job ? { ...detail.job, ...job } : job
+        const liveStatus = applicationStatusByJobId.get(job.id)
+        return liveStatus && liveStatus !== merged.user_status
+          ? { ...merged, user_status: liveStatus }
+          : merged
+      })
+    if (!isPersonalizedMode) return serverJobs
+    const seen = new Set(serverJobs.map((job) => job.id))
+    const recommendationOnly = combinedSortedRecs
+      .map((rec) => {
+        const base = rec.job || rec
+        if (!base || base.id == null || seen.has(base.id)) return null
+        const detail = recommendationDetailsByJobId[base.id]
+        if (dismissedJobIds.has(base.id) && !detail) return null
+        if (filters.saved_only && !detail?.is_saved) return null
+        const liveStatus = applicationStatusByJobId.get(base.id)
+        const merged = detail?.job ? { ...detail.job, ...base } : base
+        return liveStatus && liveStatus !== merged.user_status
+          ? { ...merged, user_status: liveStatus }
+          : merged
+      })
+      .filter(Boolean)
+    return [...serverJobs, ...recommendationOnly]
+  }, [
+    isPersonalizedMode,
+    useRecommendationFallback,
+    visibleRecs,
+    jobs,
+    combinedSortedRecs,
+    applicationStatusByJobId,
+    recommendationDetailsByJobId,
+    dismissedJobIds,
+    filters.saved_only,
+  ])
 
   // "See more" is available while unshown client items remain, or while the
   // server still holds unfetched more_matches pages (offset paging in
   // useRecommendations stays intact; purpose=browse is preserved there).
-  const showSeeMore = isPersonalizedMode && (hasMoreBatched || canLoadMoreMatches)
-  const studentExhausted = isPersonalizedMode && !hasMoreBatched && !canLoadMoreMatches
-  const isListExhausted = isPersonalizedMode ? studentExhausted : !hasMore
+  const showSeeMore = isPersonalizedMode && useRecommendationFallback && (hasMoreBatched || canLoadMoreMatches)
+  const isListExhausted = useServerCatalog ? !hasMore : (!hasMoreBatched && !canLoadMoreMatches)
 
   const jobsStatusMessage = useMemo(() => {
     if (fetchError || loading) return ''
@@ -930,6 +1056,7 @@ export default function JobsPage() {
           activeFilterCount={activeFilterCount}
           showApplicantFeatures={isPersonalizedMode}
           savedCount={savedCount}
+          facets={jobsFacets}
           isStudent={isStudent}
           savedSearches={savedSearches}
           savedSearchesLimit={savedSearchesLimit}
@@ -1016,7 +1143,7 @@ export default function JobsPage() {
         )}
 
         <div ref={observerTarget} className="mt-12 text-center">
-          {(isPersonalizedMode ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
+          {isListExhausted && displayJobs.length > 0 && (
             <p className="text-caption text-ink-muted">No more jobs to load</p>
           )}
         </div>
@@ -1084,6 +1211,16 @@ export default function JobsPage() {
                   <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Student accounts only</span>
                 </span>
+              ) : selectedJob.source_type === 'external' ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenApplyReview(selectedJob)}
+                  disabled={selectedJob.is_active === false}
+                  className="app-btn-primary inline-flex flex-1 min-w-[160px] items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ExternalLink className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>{selectedJob.is_active === false ? 'Listing closed' : 'Apply on Company Site'}</span>
+                </button>
               ) : appliedJobIds.has(selectedJob.id) ? (
                 <button
                   type="button"
@@ -1107,26 +1244,47 @@ export default function JobsPage() {
                   <span>Apply Now</span>
                 </button>
               )}
+              {isStudent && selectedJob.source_type === 'external' && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveExternalJob(selectedJob)}
+                  aria-pressed={isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status)}
+                  className={`app-btn-secondary inline-flex items-center justify-center gap-2 ${
+                    isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status)
+                      ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                      : ''
+                  }`}
+                >
+                  <Bookmark
+                    className="h-4 w-4 shrink-0"
+                    fill={isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status) ? 'currentColor' : 'none'}
+                    aria-hidden="true"
+                  />
+                  <span>{isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status) ? 'Saved' : 'Save Job'}</span>
+                </button>
+              )}
               {isPersonalizedMode && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSave(selectedJob.id)}
-                    disabled={triageBusyIds.has(selectedJob.id)}
-                    aria-pressed={Boolean(recommendationDetailsByJobId[selectedJob.id]?.is_saved)}
-                    className={`app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                      recommendationDetailsByJobId[selectedJob.id]?.is_saved
-                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                        : ''
-                    }`}
-                  >
-                    <Bookmark
-                      className="h-4 w-4 shrink-0"
-                      fill={recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'currentColor' : 'none'}
-                      aria-hidden="true"
-                    />
-                    <span>{recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'Saved' : 'Save Job'}</span>
-                  </button>
+                  {selectedJob.source_type !== 'external' && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSave(selectedJob.id)}
+                      disabled={triageBusyIds.has(selectedJob.id)}
+                      aria-pressed={Boolean(recommendationDetailsByJobId[selectedJob.id]?.is_saved)}
+                      className={`app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        recommendationDetailsByJobId[selectedJob.id]?.is_saved
+                          ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                          : ''
+                      }`}
+                    >
+                      <Bookmark
+                        className="h-4 w-4 shrink-0"
+                        fill={recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'currentColor' : 'none'}
+                        aria-hidden="true"
+                      />
+                      <span>{recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'Saved' : 'Save Job'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleDismissJob(selectedJob.id)}
@@ -1160,7 +1318,7 @@ export default function JobsPage() {
           <div className="mb-4 flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center gap-2 rounded-pill border border-primary-100 bg-primary-50 dark:border-primary-500/30 dark:bg-primary-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-primary-700 dark:text-primary-300">
               <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Job Details
+              {selectedJob.source_type === 'external' ? 'External Job' : 'Job Details'}
             </div>
             <p className="text-caption font-semibold text-ink flex items-center gap-1.5">
               <Building2 className="w-4 h-4 text-primary-500" aria-hidden="true" />
@@ -1339,24 +1497,26 @@ export default function JobsPage() {
                 })()}
 
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {selectedJob.location_city && (
+                  {(selectedJob.locations?.[0] || selectedJob.location_city) && (
                     <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <MapPin className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Location</span>
                       </div>
                       <p className="text-sm font-bold text-ink">
-                        {selectedJob.location_city}{selectedJob.location_state ? `, ${selectedJob.location_state}` : ''}
+                        {selectedJob.locations?.length
+                          ? selectedJob.locations.join(' · ')
+                          : `${selectedJob.location_city}${selectedJob.location_state ? `, ${selectedJob.location_state}` : ''}`}
                       </p>
                     </div>
                   )}
-                  {selectedJob.work_type && (
+                  {(selectedJob.work_type || selectedJob.workplace_type) && (
                     <div className="rounded-card border border-hairline bg-surface-sunken p-4">
                       <div className="flex items-center gap-2 mb-2">
                         <Clock className="w-5 h-5 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                         <span className="text-caption text-ink-muted">Work Type</span>
                       </div>
-                      <p className="text-sm font-bold text-ink capitalize">{selectedJob.work_type}</p>
+                      <p className="text-sm font-bold text-ink capitalize">{selectedJob.work_type || selectedJob.workplace_type}</p>
                     </div>
                   )}
                   {selectedJob.min_experience_years !== null && selectedJob.min_experience_years !== undefined && selectedJob.min_experience_years > 0 && (
@@ -1411,12 +1571,16 @@ export default function JobsPage() {
                     </div>
                   )}
 
-                {selectedJob.description && (
+                {(selectedJob.description || selectedJob.description_html) && (
                   <div className="surface-card p-5">
                     {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
-                      <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
+                      {selectedJob.source_type === 'external' && selectedJob.description_html ? (
+                        <SanitizedJobHtml html={selectedJob.description_html} />
+                      ) : (
+                        <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
+                      )}
                     </div>
                   </div>
                 )}

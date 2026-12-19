@@ -21,6 +21,7 @@ import { routeTitleFor } from '../utils/routeTitles'
 import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 import { buildInterviewReminder } from '../utils/calendarExport'
+import { isSubmittedApplicationStatus } from '../utils/applicationStatus'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
@@ -357,7 +358,7 @@ export default function DashboardLayout({ children }) {
     if (!applicationsLoaded || creditsLoading) return
 
     const derivedList = []
-    const apps = applicationsList
+    const apps = applicationsList.filter((app) => isSubmittedApplicationStatus(app.status))
 
     // Welcome notification: only for onboarding students with no applicant
     // wallet yet (404 -> null) and no tracked applications; never on server error.

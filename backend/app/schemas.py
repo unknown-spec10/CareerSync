@@ -193,12 +193,15 @@ def _parse_optional_interview_date(value: Any) -> datetime | None:
 
 class JobApplicationResponse(BaseModel):
     id: int
-    applicant_id: int
+    applicant_id: int | None = None
+    user_id: int | None = None
     job_id: int | None = None
     upload_id: int | None = None
     cover_letter: str | None = None
     status: str
-    applied_at: datetime
+    notes: str | None = None
+    clicked_at: datetime | None = None
+    applied_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

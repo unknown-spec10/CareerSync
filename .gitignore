@@ -14,7 +14,8 @@ downloads/
 # ignored backend/data/ and made the image build depend on an untracked seed. Ignore the
 # contents explicitly and keep the marker file that lets `docker build` copy the directory
 # on a fresh clone.
-/data/
+/data/*
+!/data/seed_companies.json
 backend/data/*
 !backend/data/.gitkeep
 eggs/
@@ -38,6 +39,7 @@ env/
 
 # Data and Logs
 data/*
+!/data/seed_companies.json
 !data/raw_files/
 data/raw_files/*
 !data/raw_files/README.md
@@ -48,6 +50,8 @@ data/raw_files/resumes/*
 !data/raw_files/resumes/.gitkeep
 data/raw_files/avatars/*
 !data/raw_files/avatars/.gitkeep
+# Keep the local upload fixtures ignored as before while seed_companies.json is tracked.
+data/raw_files/
 logs/
 *.log
 *.sqlite

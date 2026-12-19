@@ -447,6 +447,7 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
                 .where(
                     JobApplication.applicant_id == applicant.id,
                     Job.employer_id == employer.id,
+                    JobApplication.status.notin_(("saved", "in_progress")),
                 )
             ).first()
             if linked:

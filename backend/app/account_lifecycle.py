@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .auth import has_password
@@ -158,6 +158,13 @@ def delete_user_rows_and_commit(
                 .where(model.applicant_id.in_(applicant_ids))
                 .execution_options(synchronize_session=False)
             )
+
+    app_filters = [JobApplication.user_id == user.id]
+    if applicant_ids:
+        app_filters.append(JobApplication.applicant_id.in_(applicant_ids))
+    db.execute(
+        delete(JobApplication).where(or_(*app_filters)).execution_options(synchronize_session=False)
+    )
 
     for model in (JobAlertNotification, SavedSearch):
         db.execute(
