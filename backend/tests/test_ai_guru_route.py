@@ -433,6 +433,104 @@ def test_coach_endpoint_returns_grounded_answer_and_enforces_rate_limit(env, mon
     reset_ai_guru_limits()
 
 
+def test_coach_allows_pre_mock_student_and_persists_turns_across_post_and_get(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    captured_histories = []
+
+    def _fake_coach(applicant_id, db, question, history=None):
+        captured_histories.append(list(history or []))
+        return f"Prep tip for: {question}"
+
+    monkeypatch.setattr(live_sessions_module, "answer_ai_guru_question", _fake_coach)
+
+    # STUDENT_ID has no candidate_profile and no mock sessions.
+    login_as(env, STUDENT_ID)
+    assert env["client"].get(URL).json()["status"] == "no_sessions"
+    assert env["client"].get(f"{URL}/coach/messages").json() == {"messages": []}
+
+    resp1 = env["client"].post(
+        f"{URL}/coach",
+        json={"question": "What should I review first for a Backend Engineer role?"},
+    )
+    assert resp1.status_code == 200
+    body1 = resp1.json()
+    assert (
+        body1["answer"] == "Prep tip for: What should I review first for a Backend Engineer role?"
+    )
+    assert [m["role"] for m in body1["messages"]] == ["user", "assistant"]
+    assert body1["messages"][0]["text"] == "What should I review first for a Backend Engineer role?"
+    assert body1["messages"][1]["text"] == body1["answer"]
+
+    # GET returns persisted chronological turns on both legacy and canonical paths.
+    for path in (f"{URL}/coach/messages", "/api/live-interview/ai-guru/coach/messages"):
+        hist_resp = env["client"].get(path)
+        assert hist_resp.status_code == 200
+        msgs = hist_resp.json()["messages"]
+        assert len(msgs) == 2
+        assert [m["role"] for m in msgs] == ["user", "assistant"]
+
+    # Second turn loads persisted history from DB rather than relying on client history.
+    reset_ai_guru_limits()
+    resp2 = env["client"].post(
+        f"{URL}/coach",
+        json={"question": "Drill me on PostgreSQL indexing", "history": []},
+    )
+    assert resp2.status_code == 200
+    assert len(captured_histories[-1]) == 2
+    assert captured_histories[-1][0]["role"] == "user"
+    assert len(resp2.json()["messages"]) == 4
+
+    # GET /api/interview/ai-guru payload remains unchanged (no_sessions).
+    profile_resp = env["client"].get(URL)
+    assert profile_resp.status_code == 200
+    assert profile_resp.json()["status"] == "no_sessions"
+    reset_ai_guru_limits()
+
+
+def test_coach_delete_messages_is_scoped_to_caller(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    monkeypatch.setattr(
+        live_sessions_module, "answer_ai_guru_question", lambda *a, **k: "Actionable tip."
+    )
+
+    login_as(env, STUDENT_ID)
+    assert env["client"].post(f"{URL}/coach", json={"question": "Q1"}).status_code == 200
+
+    login_as(env, SEEDED_STUDENT_ID)
+    assert env["client"].post(f"{URL}/coach", json={"question": "Q2"}).status_code == 200
+
+    # Clearing STUDENT_ID's history must not delete SEEDED_STUDENT_ID's messages.
+    login_as(env, STUDENT_ID)
+    del_resp = env["client"].delete(f"{URL}/coach/messages")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] == 2
+    assert del_resp.json()["messages"] == []
+    assert env["client"].get(f"{URL}/coach/messages").json() == {"messages": []}
+
+    login_as(env, SEEDED_STUDENT_ID)
+    seeded_msgs = env["client"].get(f"{URL}/coach/messages").json()["messages"]
+    assert len(seeded_msgs) == 2
+    assert seeded_msgs[0]["text"] == "Q2"
+    reset_ai_guru_limits()
+
+
+def test_coach_does_not_persist_user_turn_when_llm_fails(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    monkeypatch.setattr(live_sessions_module, "answer_ai_guru_question", lambda *a, **k: None)
+
+    login_as(env, STUDENT_ID)
+    resp = env["client"].post(f"{URL}/coach", json={"question": "Will this persist?"})
+    assert resp.status_code == 503
+    assert env["client"].get(f"{URL}/coach/messages").json() == {"messages": []}
+    reset_ai_guru_limits()
+
+
 # ------------------------------------------------------------------ multi-mode per-skill trajectories
 
 
