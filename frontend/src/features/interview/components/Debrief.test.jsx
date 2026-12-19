@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const codeViewerSpy = vi.fn(({ language, code }) => (
@@ -663,5 +663,43 @@ describe('Debrief', () => {
     expect(md).toContain('## Model Architecture')
     expect(md).toContain('Sign every webhook with HMAC-SHA256.')
     expect(md).not.toContain('## Reference Solution')
+  })
+
+  it('downloads the markdown debrief report using a temporary anchor and defers URL revocation', async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => 'blob:mock-debrief')
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+
+    let clickedAnchor = null
+    let attachedDuringClick = false
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clickedAnchor = this
+      attachedDuringClick = document.body.contains(this)
+    })
+
+    try {
+      render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+      await user.click(screen.getByRole('button', { name: 'Download report' }))
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      const [blob] = createObjectURL.mock.calls[0]
+      expect(blob).toBeInstanceOf(Blob)
+      expect(blob.type).toBe('text/markdown;charset=utf-8')
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(attachedDuringClick).toBe(true)
+      expect(clickedAnchor.getAttribute('href')).toBe('blob:mock-debrief')
+      expect(clickedAnchor.download).toBe('careersync-debrief-sess-1.md')
+      expect(document.body.querySelectorAll('a')).toHaveLength(0)
+
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-debrief'))
+    } finally {
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+      clickSpy.mockRestore()
+    }
   })
 })

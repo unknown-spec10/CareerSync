@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
 import { resumePreviewUrl, resumeDownloadUrl } from '../../../shared/api/endpoints'
 import { getApiError } from '../../../shared/utils/apiError'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 
 const PREVIEW_TOKEN_REFRESH_MS = 4 * 60 * 1000
 
@@ -126,14 +127,7 @@ export function usePreviewToken({ enabled, resumeToken, filename }) {
       // cross-origin `download` attribute being ignored by the browser.
       try {
         const response = await api.get(url, { responseType: 'blob' })
-        const blobUrl = URL.createObjectURL(new Blob([response.data]))
-        const link = document.createElement('a')
-        link.href = blobUrl
-        link.download = targetFilename
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-        URL.revokeObjectURL(blobUrl)
+        downloadBlob(new Blob([response.data]), targetFilename)
       } catch (err) {
         setError(getApiError(err, 'Unable to download your resume'))
       }
