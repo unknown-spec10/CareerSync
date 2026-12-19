@@ -493,3 +493,132 @@ def test_approval_succeeds_even_if_alert_dispatch_fails(env, monkeypatch):
     assert refreshed is not None
     assert refreshed.status == "approved"
     assert db.scalars(select(JobAlertNotification)).all() == []
+
+
+def test_comma_separated_skills_match_in_jobs_listing_and_alerts(env):
+    client = env["client"]
+    db = env["db"]
+    h1 = _auth_header(env["student1"])
+    h2 = _auth_header(env["student2"])
+    admin_headers = _auth_header(env["admin"])
+
+    # Student 1 subscribes to a comma-separated multi-skill query
+    r1 = client.post(
+        "/api/student/saved-searches",
+        json={
+            "name": "Python + React Remote",
+            "q": "Python, React",
+            "work_type": "remote",
+            "alerts_enabled": True,
+        },
+        headers=h1,
+    )
+    assert r1.status_code == 201, r1.text
+
+    # Student 2 subscribes to a query where one required skill is missing from the job
+    r2 = client.post(
+        "/api/student/saved-searches",
+        json={
+            "name": "Python + Go Remote",
+            "q": "Python, Go",
+            "work_type": "remote",
+            "alerts_enabled": True,
+        },
+        headers=h2,
+    )
+    assert r2.status_code == 201, r2.text
+
+    # Job has React and Python in reverse order in required_skills, and neither in title/description
+    pending_job = Job(
+        employer_id=env["employer"].id,
+        title="Full Stack Engineer",
+        description="Build modern web applications and APIs.",
+        location_city="Bengaluru",
+        location_state="Karnataka",
+        work_type="remote",
+        required_skills=[
+            {"name": "React", "level": "intermediate"},
+            {"name": "Python", "level": "advanced"},
+        ],
+        status="pending",
+    )
+    db.add(pending_job)
+    db.commit()
+    db.refresh(pending_job)
+
+    approve_res = client.post(f"/api/admin/jobs/{pending_job.id}/approve", headers=admin_headers)
+    assert approve_res.status_code == 200, approve_res.text
+
+    # GET /api/jobs matches regardless of skill order in the query
+    for q_val in ("Python, React", "React, Python", "python,react"):
+        jobs_res = client.get("/api/jobs", params={"q": q_val, "work_type": "remote"})
+        assert jobs_res.status_code == 200
+        assert [j["id"] for j in jobs_res.json()["jobs"]] == [pending_job.id]
+
+    # Missing one required skill does not match
+    no_match_res = client.get("/api/jobs", params={"q": "Python, Go", "work_type": "remote"})
+    assert no_match_res.status_code == 200
+    assert no_match_res.json()["jobs"] == []
+
+    # Post-approval alert dispatch matches Student 1 and excludes Student 2
+    notif1 = client.get("/api/student/notifications", headers=h1)
+    assert notif1.status_code == 200
+    assert notif1.json()["unread_count"] == 1
+    assert notif1.json()["notifications"][0]["job_id"] == pending_job.id
+
+    notif2 = client.get("/api/student/notifications", headers=h2)
+    assert notif2.status_code == 200
+    assert notif2.json() == {"notifications": [], "unread_count": 0}
+
+
+def test_comma_query_union_semantics_single_keyword_and_skill_cap(env):
+    from app.routers.jobs import MAX_SKILL_FILTERS
+
+    client = env["client"]
+    db = env["db"]
+
+    title_job = Job(
+        employer_id=env["employer"].id,
+        title="Staff Engineer, Infrastructure",
+        description="Own distributed compute clusters.",
+        location_city="Bengaluru",
+        work_type="remote",
+        required_skills=[{"name": "Rust", "level": "advanced"}],
+        status="approved",
+    )
+    many_skills = [{"name": f"Skill{i}", "level": "intermediate"} for i in range(MAX_SKILL_FILTERS)]
+    capped_job = Job(
+        employer_id=env["employer"].id,
+        title="Polyglot Developer",
+        description="Work across many stacks.",
+        location_city="Bengaluru",
+        work_type="remote",
+        required_skills=many_skills,
+        status="approved",
+    )
+    db.add_all([title_job, capped_job])
+    db.commit()
+    db.refresh(title_job)
+    db.refresh(capped_job)
+
+    # Union semantics: comma-containing literal title still matches via substring fallback
+    comma_title_res = client.get("/api/jobs", params={"q": "Staff Engineer, Infrastructure"})
+    assert comma_title_res.status_code == 200
+    assert [j["id"] for j in comma_title_res.json()["jobs"]] == [title_job.id]
+
+    # Single-keyword searches for title, description, company, and skill still match
+    for q_val in ("Staff", "distributed compute", "Acme Robotics", "Rust"):
+        res = client.get("/api/jobs", params={"q": q_val})
+        assert res.status_code == 200
+        assert title_job.id in [j["id"] for j in res.json()["jobs"]]
+
+    # Punctuation-only comma query must not match arbitrary jobs
+    commas_only = client.get("/api/jobs", params={"q": ",,,"})
+    assert commas_only.status_code == 200
+    assert commas_only.json()["jobs"] == []
+
+    # More than MAX_SKILL_FILTERS tokens in q are capped at MAX_SKILL_FILTERS without error
+    over_cap_query = ", ".join([f"Skill{i}" for i in range(MAX_SKILL_FILTERS)] + ["NonExistent11"])
+    capped_res = client.get("/api/jobs", params={"q": over_cap_query})
+    assert capped_res.status_code == 200
+    assert [j["id"] for j in capped_res.json()["jobs"]] == [capped_job.id]

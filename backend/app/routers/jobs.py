@@ -27,7 +27,7 @@ from ..db import (
     active_job_criteria,
 )
 from ..db.helpers import escape_like, latest_applicant_for_user
-from ..services.job_alerts import build_job_filter_clauses
+from ..services.job_alerts import MAX_SKILL_FILTERS, build_job_filter_clauses
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,6 @@ router = APIRouter()
 
 DESCRIPTION_PREVIEW_MAX_CHARS = 300
 DESCRIPTION_SQL_PREFIX_LEN = 450
-MAX_SKILL_FILTERS = 10
 MAX_SAVED_SEARCHES_PER_USER = 10
 
 

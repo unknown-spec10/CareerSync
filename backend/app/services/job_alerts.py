@@ -11,7 +11,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable
 
-from sqlalchemy import String, cast, desc, or_, select
+from sqlalchemy import String, and_, cast, desc, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -28,6 +28,14 @@ from ..db.helpers import escape_like
 
 logger = logging.getLogger(__name__)
 
+MAX_SKILL_FILTERS = 10
+
+
+def _parse_skill_tokens(q: str) -> list[str]:
+    """Split a comma-separated query into deduplicated lowercase skill tokens, capped at MAX_SKILL_FILTERS."""
+    tokens = list(dict.fromkeys(token.strip().lower() for token in q.split(",") if token.strip()))
+    return tokens[:MAX_SKILL_FILTERS]
+
 
 def build_job_filter_clauses(
     *,
@@ -41,14 +49,23 @@ def build_job_filter_clauses(
     q_clean = (q or "").strip()
     if q_clean:
         search_pattern = f"%{escape_like(q_clean)}%"
-        clauses.append(
-            or_(
-                Job.title.ilike(search_pattern, escape="\\"),
-                Job.description.ilike(search_pattern, escape="\\"),
-                Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
-                cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
-            )
+        substring_clause = or_(
+            Job.title.ilike(search_pattern, escape="\\"),
+            Job.description.ilike(search_pattern, escape="\\"),
+            Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
+            cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
         )
+        skill_tokens = _parse_skill_tokens(q_clean) if "," in q_clean else []
+        if skill_tokens:
+            skills_clause = and_(
+                *(
+                    cast(Job.required_skills, String).ilike(f"%{escape_like(token)}%", escape="\\")
+                    for token in skill_tokens
+                )
+            )
+            clauses.append(or_(substring_clause, skills_clause))
+        else:
+            clauses.append(substring_clause)
 
     loc_clean = (location or "").strip()
     if loc_clean:

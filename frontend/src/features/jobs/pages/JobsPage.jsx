@@ -131,6 +131,7 @@ export default function JobsPage() {
   const [saveSearchName, setSaveSearchName] = useState('')
   const [saveSearchAlerts, setSaveSearchAlerts] = useState(true)
   const [savingSearch, setSavingSearch] = useState(false)
+  const [saveSearchError, setSaveSearchError] = useState('')
   const [busySavedSearchIds, setBusySavedSearchIds] = useState(() => new Set())
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
@@ -345,14 +346,39 @@ export default function JobsPage() {
       .join(' · ')
     setSaveSearchName(suggested.slice(0, 100))
     setSaveSearchAlerts(true)
+    setSaveSearchError('')
     setShowSaveSearchModal(true)
   }, [filters.q, filters.location, filters.work_type])
+
+  const handleCloseSaveSearch = useCallback(() => {
+    if (savingSearch) return
+    setShowSaveSearchModal(false)
+    setSaveSearchError('')
+  }, [savingSearch])
+
+  const parsedSaveSearchSkills = useMemo(() => {
+    const raw = filters.q.trim()
+    if (!raw.includes(',')) return []
+    const seen = new Set()
+    const tokens = []
+    for (const part of raw.split(',')) {
+      const cleaned = part.trim()
+      if (!cleaned) continue
+      const key = cleaned.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      tokens.push(cleaned)
+      if (tokens.length >= 10) break
+    }
+    return tokens.length > 1 ? tokens : []
+  }, [filters.q])
 
   const handleSaveSearchSubmit = useCallback(async (event) => {
     event.preventDefault()
     const trimmedName = saveSearchName.trim()
     if (!trimmedName || savingSearch) return
     setSavingSearch(true)
+    setSaveSearchError('')
     try {
       const response = await api.post('/api/student/saved-searches', {
         name: trimmedName,
@@ -366,6 +392,7 @@ export default function JobsPage() {
       if (created) {
         setSavedSearches((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
       }
+      setSaveSearchError('')
       setShowSaveSearchModal(false)
       setSaveSearchName('')
       toastSuccess(
@@ -374,7 +401,7 @@ export default function JobsPage() {
           : `Saved search "${trimmedName}".`
       )
     } catch (error) {
-      toastError(getApiError(error, 'Failed to save search'))
+      setSaveSearchError(getApiError(error, 'Failed to save search'))
     } finally {
       setSavingSearch(false)
     }
@@ -388,7 +415,6 @@ export default function JobsPage() {
     isPersonalizedMode,
     saveSearchAlerts,
     toastSuccess,
-    toastError,
   ])
 
   const handleApplySavedSearch = useCallback((search) => {
@@ -1435,10 +1461,9 @@ export default function JobsPage() {
 
       <Modal
         isOpen={showSaveSearchModal}
-        onClose={() => {
-          if (!savingSearch) setShowSaveSearchModal(false)
-        }}
+        onClose={handleCloseSaveSearch}
         title="Save job search"
+        error={saveSearchError}
         size="sm"
       >
         <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
@@ -1450,24 +1475,50 @@ export default function JobsPage() {
             required
             placeholder="e.g. Remote React roles"
             value={saveSearchName}
-            onChange={(e) => setSaveSearchName(e.target.value)}
+            onChange={(e) => {
+              setSaveSearchName(e.target.value)
+              if (saveSearchError) setSaveSearchError('')
+            }}
             className="app-input w-full"
           />
 
-          <div className="rounded-card border border-hairline bg-surface-sunken p-3 text-caption text-ink-muted space-y-1">
+          <div className="rounded-card border border-hairline bg-surface-sunken p-3.5 text-caption text-ink-muted space-y-2">
             <p className="font-semibold text-ink">Filters included</p>
-            <p>
-              Keyword: <span className="text-ink">{filters.q.trim() || 'Any'}</span>
-            </p>
-            <p>
-              Location: <span className="text-ink">{filters.location.trim() || 'Any'}</span>
-            </p>
-            <p>
-              Work type: <span className="text-ink">{filters.work_type || 'All'}</span>
-            </p>
-            <p>
-              Sort: <span className="text-ink">{filters.sort || 'recent'}</span>
-            </p>
+            {parsedSaveSearchSkills.length > 0 ? (
+              <div className="flex items-start justify-between gap-2">
+                <span className="shrink-0">Skills (all required):</span>
+                <div
+                  className="flex flex-wrap justify-end gap-1.5"
+                  data-testid="save-search-skill-tags"
+                >
+                  {parsedSaveSearchSkills.map((skill) => (
+                    <span
+                      key={skill.toLowerCase()}
+                      className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span>Keyword:</span>
+                <span className="text-right font-medium text-ink">{filters.q.trim() || 'Any'}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span>Location:</span>
+              <span className="text-right font-medium text-ink">{filters.location.trim() || 'Any'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Work type:</span>
+              <span className="text-right font-medium text-ink">{filters.work_type || 'All'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Sort:</span>
+              <span className="text-right font-medium text-ink">{filters.sort || 'recent'}</span>
+            </div>
           </div>
 
           <label className="flex items-start gap-2.5 text-caption text-ink cursor-pointer">
@@ -1485,7 +1536,7 @@ export default function JobsPage() {
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setShowSaveSearchModal(false)}
+              onClick={handleCloseSaveSearch}
               disabled={savingSearch}
               className="app-btn-secondary app-btn-sm"
             >
