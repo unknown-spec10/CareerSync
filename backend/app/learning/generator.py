@@ -1278,6 +1278,9 @@ def generate_standalone_learning_path(
     focus_skills: list[str] | None = None,
     job_id: int | None = None,
     request_key: str | None = None,
+    target_completion_date=None,
+    weekly_study_hours: int | None = None,
+    preferred_study_days: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate a standalone (manual or job-linked) learning path, serialised per applicant."""
     with _generation_lock(applicant_id):
@@ -1290,6 +1293,9 @@ def generate_standalone_learning_path(
             focus_skills=focus_skills,
             job_id=job_id,
             request_key=request_key,
+            target_completion_date=target_completion_date,
+            weekly_study_hours=weekly_study_hours,
+            preferred_study_days=preferred_study_days,
         )
 
 
@@ -1303,6 +1309,9 @@ def _generate_standalone_learning_path_locked(
     focus_skills: list[str] | None = None,
     job_id: int | None = None,
     request_key: str | None = None,
+    target_completion_date=None,
+    weekly_study_hours: int | None = None,
+    preferred_study_days: list[str] | None = None,
 ) -> dict[str, Any]:
     """Standalone learning path controller, called only while holding this applicant's lock."""
     applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id).limit(1)).first()
@@ -1478,6 +1487,9 @@ def _generate_standalone_learning_path_locked(
         status="active",
         progress_percentage=0.0,
         completed_items=[],
+        target_completion_date=target_completion_date,
+        weekly_study_hours=weekly_study_hours,
+        preferred_study_days=preferred_study_days,
     )
 
     db.add(new_lp)

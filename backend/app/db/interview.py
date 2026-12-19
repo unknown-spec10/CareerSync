@@ -5,6 +5,7 @@ from typing import Any, Optional
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -267,6 +268,11 @@ class LearningPath(Base):
         default=list,
         server_default=text("'[]'"),
     )
+
+    # Target-date pacing & study schedule (all optional; legacy rows stay NULL)
+    target_completion_date: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
+    weekly_study_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    preferred_study_days: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime.datetime | None] = mapped_column(
