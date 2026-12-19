@@ -457,6 +457,12 @@ MAX_TEXT_RESUME_CHARS = 30_000
 # 300 DPI OCR is memory-hungry. Cap the pages a single parse renders; the
 # remainder keeps the upload and is visible in the parse flags.
 MAX_OCR_PAGES = 5
+# Cap PDF page count before storage and during ingestion so a small compressed
+# PDF with hundreds of pages cannot exhaust worker CPU or memory.
+MAX_PDF_PAGES = 20
+# Bound external pdftotext fallback execution time so a crafted PDF cannot hang
+# a worker thread indefinitely.
+PDFTOTEXT_TIMEOUT_SECONDS = 10
 # Only formats the ingest layer actually handles: text/table PDFs, DOCX, and plain text.
 # `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
 # the OCR-capable image formats are deliberately not offered until the OCR stack ships with
