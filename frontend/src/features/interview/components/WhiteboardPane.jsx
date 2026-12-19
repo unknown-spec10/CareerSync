@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
+import { useDocumentDarkMode } from '../../../shared/hooks/useDocumentDarkMode'
 import {
   parseWhiteboardScene,
   serializeWhiteboardScene,
@@ -19,37 +20,52 @@ const WHITEBOARD_UI_OPTIONS = {
   },
 }
 
-function useDocumentDarkMode() {
-  const [isDark, setIsDark] = useState(
-    () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
-  )
+const SERIALIZE_DEBOUNCE_MS = 250
 
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined
-    const root = document.documentElement
-    const sync = () => setIsDark(root.classList.contains('dark'))
-    sync()
-    const observer = new MutationObserver(sync)
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
+function computeSceneVersionKey(elements) {
+  if (!Array.isArray(elements)) return null
+  const len = elements.length
+  if (len === 0) return '0'
+  let hasVersionMeta = false
+  let versionHash = 0
+  let nonceHash = 0
+  let deletedCount = 0
+  for (let i = 0; i < len; i += 1) {
+    const el = elements[i]
+    if (!el || typeof el !== 'object') continue
+    if (el.isDeleted) deletedCount += 1
+    if (typeof el.version === 'number') {
+      hasVersionMeta = true
+      versionHash = (Math.imul(versionHash, 31) + el.version) | 0
+    }
+    if (typeof el.versionNonce === 'number') {
+      hasVersionMeta = true
+      nonceHash = (Math.imul(nonceHash, 31) + el.versionNonce) | 0
+    }
+  }
+  if (!hasVersionMeta) return null
+  return `${len}:${deletedCount}:${versionHash}:${nonceHash}`
 }
 
 const WhiteboardPane = memo(function WhiteboardPane({
   sceneJson = '',
+  getSceneJson,
+  registerFlush,
   onChange,
   disabled = false,
 }) {
   const isDark = useDocumentDarkMode()
   const [sizeWarning, setSizeWarning] = useState(false)
-  const lastEmittedRef = useRef(sceneJson)
 
   // Capture initial scene once per mount (switching tabs remounts with the
   // latest scene stored in useLiveInterview, preserving all drawn elements).
+  const initialSceneJson = useMemo(
+    () => (typeof getSceneJson === 'function' ? getSceneJson() : sceneJson) || '',
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  )
   const initialData = useMemo(() => {
-    const parsed = parseWhiteboardScene(sceneJson)
+    const parsed = parseWhiteboardScene(initialSceneJson)
     return {
       elements: parsed?.elements || [],
       appState: {
@@ -57,21 +73,68 @@ const WhiteboardPane = memo(function WhiteboardPane({
       },
       scrollToContent: Boolean(parsed?.elements?.length),
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSceneJson])
+
+  const lastEmittedRef = useRef(initialSceneJson)
+  const lastElementsRef = useRef(initialData.elements)
+  const lastVersionKeyRef = useRef(computeSceneVersionKey(initialData.elements))
+  const latestElementsRef = useRef(null)
+  const debounceTimerRef = useRef(null)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+
+  const flushPending = useCallback((isUnmounting = false) => {
+    if (debounceTimerRef.current != null) {
+      clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+    const elements = latestElementsRef.current
+    if (elements == null) return
+    latestElementsRef.current = null
+    const { sceneJson: nextScene, summary, elementCount, tooLarge } =
+      serializeWhiteboardScene(elements)
+    if (!isUnmounting) {
+      setSizeWarning(tooLarge)
+    }
+    if (tooLarge) return
+    if (nextScene === lastEmittedRef.current) return
+    lastEmittedRef.current = nextScene
+    onChangeRef.current?.(nextScene, summary, elementCount)
   }, [])
+
+  useEffect(() => {
+    return registerFlush?.(() => flushPending(false))
+  }, [registerFlush, flushPending])
+
+  // Keep the unmount flush independent from registration identity so a
+  // re-registered parent callback never drops or double-flushes pending strokes.
+  useEffect(() => {
+    return () => {
+      flushPending(true)
+    }
+  }, [flushPending])
 
   const handleChange = useCallback(
     (elements) => {
       if (disabled) return
-      const { sceneJson: nextScene, summary, elementCount, tooLarge } =
-        serializeWhiteboardScene(elements)
-      setSizeWarning(tooLarge)
-      if (tooLarge) return
-      if (nextScene === lastEmittedRef.current) return
-      lastEmittedRef.current = nextScene
-      onChange?.(nextScene, summary, elementCount)
+      if (elements === lastElementsRef.current) return
+      const nextVersionKey = computeSceneVersionKey(elements)
+      if (nextVersionKey !== null && nextVersionKey === lastVersionKeyRef.current) {
+        lastElementsRef.current = elements
+        return
+      }
+      lastElementsRef.current = elements
+      lastVersionKeyRef.current = nextVersionKey
+      latestElementsRef.current = elements
+      if (debounceTimerRef.current != null) {
+        clearTimeout(debounceTimerRef.current)
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null
+        flushPending(false)
+      }, SERIALIZE_DEBOUNCE_MS)
     },
-    [disabled, onChange]
+    [disabled, flushPending]
   )
 
   return (

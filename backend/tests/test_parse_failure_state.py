@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -111,13 +111,13 @@ def test_a_parser_exception_marks_the_parse_failed(applicant, monkeypatch):
     )
 
     with pytest.raises(RuntimeError, match="simulated parser failure"):
-        embedding_tasks.parse_resume_task(APPLICANT_ID, "irrelevant")
+        embedding_tasks.parse_resume_task(APPLICANT_ID)
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).first()
         assert record is not None, "the processing placeholder should still exist"
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
@@ -129,7 +129,7 @@ def test_a_missing_applicant_is_reported_not_raised(applicant, monkeypatch):
     """The `applicant_not_found` early return still behaves as before."""
     from app import embedding_tasks
 
-    result = embedding_tasks.parse_resume_task("app_does_not_exist", "irrelevant")
+    result = embedding_tasks.parse_resume_task("app_does_not_exist")
     assert result["ok"] is False
     assert result["reason"] == "applicant_not_found"
 
@@ -156,15 +156,15 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
         lambda _applicant_id: contextlib.nullcontext(str(resume_dir)),
     )
 
-    result = embedding_tasks.parse_resume_task(APPLICANT_ID, str(resume_dir))
+    result = embedding_tasks.parse_resume_task(APPLICANT_ID)
     assert result["ok"] is False
     assert result["reason"] == "applicant_dir_not_found"
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
     finally:
@@ -178,15 +178,15 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
 
     monkeypatch.setattr(parse_service.ResumeParserService, "run_parse_async", fake_run_parse_async)
 
-    retried = embedding_tasks.parse_resume_task(APPLICANT_ID, str(resume_dir))
+    retried = embedding_tasks.parse_resume_task(APPLICANT_ID)
     assert retried["ok"] is True, retried
     assert retried["status"] == PARSE_STATUS_PENDING_REVIEW
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_PENDING_REVIEW
         assert record.normalized["personal"]["name"] == "Ada Lovelace"
     finally:
@@ -227,16 +227,16 @@ def test_a_failing_recommendation_chain_keeps_the_accepted_parse(applicant, monk
     )
     monkeypatch.setattr(embedding_tasks, "generate_recommendations_task", explode)
 
-    result = embedding_tasks.parse_resume_task(APPLICANT_ID, "irrelevant")
+    result = embedding_tasks.parse_resume_task(APPLICANT_ID)
 
     assert result["ok"] is True, result
     assert result["status"] == PARSE_STATUS_ACCEPTED
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_ACCEPTED
         assert record.needs_review is False
         assert record.normalized["personal"]["name"] == "Grace Hopper"

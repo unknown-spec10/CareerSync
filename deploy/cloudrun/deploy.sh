@@ -234,7 +234,7 @@ deploy_traffic_gated() {
   log "waiting for ${revision} to become ready"
   for _ in $(seq 1 60); do
     status="$(gcloud run revisions describe "$revision" --project "$PROJECT" --region "$REGION" \
-      --format='value(status.conditions[0].status)' 2>/dev/null || echo "")"
+      --format="value(status.conditions[?type='Ready'].status)" 2>/dev/null || echo "")"
     [ "$status" = "True" ] && break
     sleep 5
   done
@@ -354,14 +354,19 @@ EXISTING_API_URL="$(gcloud run services describe "$API_SERVICE" --project "$PROJ
 EXISTING_WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)' 2>/dev/null || true)"
 write_env_file "$EXISTING_API_URL" "$EXISTING_WEB_URL"
 
+deploy_api_service() { # $1=canary tag
+  local tag="$1"
+  deploy_traffic_gated "$API_SERVICE" "$API_IMAGE_REF" "$tag" \
+    --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
+    --allow-unauthenticated --port 8080 \
+    --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
+    --min-instances 0 --max-instances 1 \
+    --env-vars-file "$OUT_DIR/env.api.yaml" \
+    --set-secrets "$SECRETS"
+}
+
 log "deploying ${API_SERVICE} (${API_IMAGE_REF})"
-deploy_traffic_gated "$API_SERVICE" "$API_IMAGE_REF" "api${TAG_SUFFIX}" \
-  --service-account "${RUN_SA}@${PROJECT}.iam.gserviceaccount.com" \
-  --allow-unauthenticated --port 8080 \
-  --cpu 1 --memory 2Gi --concurrency 8 --timeout 900 \
-  --min-instances 0 --max-instances 1 \
-  --env-vars-file "$OUT_DIR/env.api.yaml" \
-  --set-secrets "$SECRETS"
+deploy_api_service "api${TAG_SUFFIX}"
 API_REVISION="$LAST_DEPLOYED_REVISION"
 API_URL="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
 log "api url ${API_URL}"
@@ -395,11 +400,10 @@ log "web url ${WEB_URL}"
 
 if [ -z "$EXISTING_API_URL" ] || [ -z "$EXISTING_WEB_URL" ] ||
    [ "$EXISTING_API_URL" != "$API_URL" ] || [ "$EXISTING_WEB_URL" != "$WEB_URL" ]; then
-  log "service URLs changed - updating ${API_SERVICE} env (one extra revision)"
+  log "service URLs changed - redeploying ${API_SERVICE} env via traffic-gated rollout"
   write_env_file "$API_URL" "$WEB_URL"
-  gcloud run services update "$API_SERVICE" --project "$PROJECT" --region "$REGION" \
-    --env-vars-file "$OUT_DIR/env.api.yaml" --quiet
-  API_REVISION="$(gcloud run services describe "$API_SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.latestCreatedRevisionName)')"
+  deploy_api_service "apiurl${TAG_SUFFIX}"
+  API_REVISION="$LAST_DEPLOYED_REVISION"
 else
   log "service URLs unchanged - no extra API revision needed"
 fi

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../api/api'
+import { CACHE_KEYS, invalidate, useCachedQuery } from './useCachedQuery'
 
 /**
  * Fetch the authenticated student's resume library and normalize the payload.
@@ -23,46 +24,41 @@ export function useStudentResumes({ enabled = true } = {}) {
   const [resumes, setResumes] = useState([])
   const [selectedUploadId, setSelectedUploadId] = useState('')
 
-  const selectDefault = useCallback((list) => {
+  const { data, error, refetch } = useCachedQuery(
+    CACHE_KEYS.studentResumes,
+    fetchStudentResumes,
+    { enabled }
+  )
+
+  const defaultSelectionFor = useCallback((list) => {
     const primary = list.find((r) => r.is_primary) || list[0]
-    setSelectedUploadId(primary ? String(primary.id) : '')
+    return primary ? String(primary.id) : ''
   }, [])
 
   useEffect(() => {
-    if (!enabled) {
-      setResumes([])
-      setSelectedUploadId('')
+    // Closing the apply modal disables the hook; keep the in-memory list and
+    // the user's chosen upload id so reopening does not reset the selection.
+    if (!enabled) return
+    if (error) {
+      // silent-ok: resume picker is optional enrichment; apply defaults to the
+      // primary resume and preserve any existing selection on transient failure.
       return
     }
-    let cancelled = false
-    fetchStudentResumes()
-      .then(({ resumes: list }) => {
-        if (cancelled) return
-        setResumes(list)
-        selectDefault(list)
+    if (data) {
+      const list = Array.isArray(data.resumes) ? data.resumes : []
+      setResumes(list)
+      setSelectedUploadId((prev) => {
+        if (prev && list.some((r) => String(r.id) === prev)) return prev
+        return defaultSelectionFor(list)
       })
-      .catch(() => {
-        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
-        if (!cancelled) {
-          setResumes([])
-          setSelectedUploadId('')
-        }
-      })
-    return () => {
-      cancelled = true
     }
-  }, [enabled, selectDefault])
+  }, [enabled, data, error, defaultSelectionFor])
 
   const refresh = useCallback(async () => {
     if (!enabled) return
-    try {
-      const { resumes: list } = await fetchStudentResumes()
-      setResumes(list)
-      selectDefault(list)
-    } catch {
-      // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
-    }
-  }, [enabled, selectDefault])
+    invalidate(CACHE_KEYS.studentResumes)
+    await refetch()
+  }, [enabled, refetch])
 
   const addResume = useCallback((created) => {
     if (!created) return
@@ -73,6 +69,7 @@ export function useStudentResumes({ enabled = true } = {}) {
         .map((r) => ({ ...r, is_primary: false })),
     ])
     setSelectedUploadId(String(created.id))
+    invalidate(CACHE_KEYS.studentResumes)
   }, [])
 
   return { resumes, selectedUploadId, setSelectedUploadId, refresh, addResume }

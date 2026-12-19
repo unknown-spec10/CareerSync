@@ -11,9 +11,11 @@ Portability guards for the future Postgres port:
 - No SQLite-only types or SQL anywhere in this module.
 """
 
+from __future__ import annotations
+
 import datetime
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -92,15 +94,15 @@ class LiveSession(Base):
         DateTime, nullable=False, default=utcnow, index=True
     )
 
-    applicant: Mapped["Applicant"] = relationship("Applicant", back_populates="live_sessions")
-    problem: Mapped["LiveProblem"] = relationship("LiveProblem")
-    turns: Mapped[list["LiveTurn"]] = relationship(
+    applicant: Mapped[Applicant] = relationship("Applicant", back_populates="live_sessions")
+    problem: Mapped[LiveProblem] = relationship("LiveProblem")
+    turns: Mapped[list[LiveTurn]] = relationship(
         "LiveTurn", back_populates="session", cascade="all, delete-orphan"
     )
-    events: Mapped[list["LiveSessionEvent"]] = relationship(
+    events: Mapped[list[LiveSessionEvent]] = relationship(
         "LiveSessionEvent", back_populates="session", cascade="all, delete-orphan"
     )
-    debrief: Mapped[Optional["LiveDebrief"]] = relationship(
+    debrief: Mapped[LiveDebrief | None] = relationship(
         "LiveDebrief", back_populates="session", uselist=False, cascade="all, delete-orphan"
     )
 
@@ -118,7 +120,7 @@ class LiveTurn(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     ts: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
-    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="turns")
+    session: Mapped[LiveSession] = relationship("LiveSession", back_populates="turns")
 
 
 class LiveSessionEvent(Base):
@@ -134,7 +136,7 @@ class LiveSessionEvent(Base):
     payload: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
-    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="events")
+    session: Mapped[LiveSession] = relationship("LiveSession", back_populates="events")
 
 
 class LiveDebrief(Base):
@@ -149,7 +151,7 @@ class LiveDebrief(Base):
     payload: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
-    session: Mapped["LiveSession"] = relationship("LiveSession", back_populates="debrief")
+    session: Mapped[LiveSession] = relationship("LiveSession", back_populates="debrief")
 
 
 class AiGuruCoachMessage(Base):
@@ -166,6 +168,6 @@ class AiGuruCoachMessage(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
-    applicant: Mapped["Applicant"] = relationship(
+    applicant: Mapped[Applicant] = relationship(
         "Applicant", back_populates="ai_guru_coach_messages"
     )

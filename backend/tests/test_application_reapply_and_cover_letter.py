@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -82,7 +82,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -161,7 +161,7 @@ def test_withdraw_and_reapply_reuses_row_updates_cover_letter_and_logs_audit(env
     app_id = first_body["id"]
 
     # Backdate timestamps so we can assert reactivation refreshes them.
-    row = db.query(JobApplication).filter(JobApplication.id == app_id).first()
+    row = db.scalars(select(JobApplication).where(JobApplication.id == app_id)).first()
     old_ts = utcnow() - datetime.timedelta(days=2)
     row.applied_at = old_ts
     row.updated_at = old_ts
@@ -190,17 +190,15 @@ def test_withdraw_and_reapply_reuses_row_updates_cover_letter_and_logs_audit(env
     assert row.cover_letter == "Updated tailored cover letter"
     assert row.applied_at > old_ts
     assert row.updated_at > old_ts
-    assert db.query(JobApplication).count() == 1
+    assert db.scalar(select(func.count()).select_from(JobApplication)) == 1
 
-    audit = (
-        db.query(AuditLog)
-        .filter(
+    audit = db.scalars(
+        select(AuditLog).where(
             AuditLog.action == "student_application_reapply",
             AuditLog.target_type == "JobApplication",
             AuditLog.target_id == app_id,
         )
-        .first()
-    )
+    ).first()
     assert audit is not None
     assert audit.details["old_status"] == "withdrawn"
     assert audit.details["new_status"] == "applied"
@@ -251,7 +249,7 @@ def test_reapply_is_rejected_for_terminal_application_statuses(env, terminal_sta
 
     first = client.post(f"/api/jobs/{job.id}/apply", json={"job_id": job.id})
     assert first.status_code == 200, first.text
-    row = db.query(JobApplication).filter(JobApplication.id == first.json()["id"]).one()
+    row = db.scalars(select(JobApplication).where(JobApplication.id == first.json()["id"])).one()
     row.status = terminal_status
     db.commit()
 
@@ -261,5 +259,5 @@ def test_reapply_is_rejected_for_terminal_application_statuses(env, terminal_sta
     )
     assert second.status_code == 409
     db.expire_all()
-    row = db.query(JobApplication).filter(JobApplication.id == first.json()["id"]).one()
+    row = db.scalars(select(JobApplication).where(JobApplication.id == first.json()["id"])).one()
     assert row.status == terminal_status

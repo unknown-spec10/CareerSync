@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event, inspect, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -183,7 +183,7 @@ def test_an_unknown_user_is_rejected_with_401(env):
 
 
 def test_a_deactivated_account_is_rejected_with_403(env):
-    user = env["db"].query(User).filter(User.id == USER_ID).one()
+    user = env["db"].scalars(select(User).where(User.id == USER_ID)).one()
     user.is_active = False
     env["db"].commit()
 
@@ -196,7 +196,7 @@ def test_a_deactivated_account_is_rejected_with_403(env):
 def test_a_token_revoked_by_a_later_password_change_is_rejected_with_401(env):
     """The token is minted first, then the credential change lands after it."""
     token = _token()
-    user = env["db"].query(User).filter(User.id == USER_ID).one()
+    user = env["db"].scalars(select(User).where(User.id == USER_ID)).one()
     user.password_changed_at = utcnow() + datetime.timedelta(seconds=5)
     env["db"].commit()
 

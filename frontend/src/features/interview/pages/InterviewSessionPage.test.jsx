@@ -160,7 +160,10 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    const notes = await screen.findByLabelText('Design notes')
+    const notes = await screen.findByLabelText('Scratchpad', { selector: 'textarea' })
+    expect(notes.tagName).toBe('TEXTAREA')
+    expect(notes).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('textbox', { name: 'Scratchpad' })).toBe(notes)
     expect(notes).toHaveValue('requirements: idempotent retries')
     expect(screen.queryByText('EDITOR_PANE')).not.toBeInTheDocument()
     expect(screen.queryByText('COPILOT_PANEL')).not.toBeInTheDocument()
@@ -199,7 +202,10 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    const notes = await screen.findByLabelText('Story notes')
+    const notes = await screen.findByLabelText('STAR Scratchpad')
+    expect(notes.tagName).toBe('TEXTAREA')
+    expect(notes).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('textbox', { name: 'STAR Scratchpad' })).toBe(notes)
     expect(notes).toHaveValue('Situation: Q3 roadmap clash')
     expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Situation'))
     expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Action'))
@@ -261,7 +267,7 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    expect(await screen.findByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+    expect(await screen.findByLabelText('Scratchpad', { selector: 'textarea' })).toHaveValue('API -> Queue -> Worker')
 
     await user.click(screen.getByRole('tab', { name: 'Whiteboard' }))
     expect(await screen.findByTestId('mock-whiteboard')).toHaveTextContent(savedScene)
@@ -270,19 +276,11 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.getByText(/reliable webhook delivery system/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Scratchpad' }))
-    expect(screen.getByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+    expect(screen.getByLabelText('Scratchpad', { selector: 'textarea' })).toHaveValue('API -> Queue -> Worker')
   })
 
   it('keeps end dialog open with inline error and retry button when endInterview fails', async () => {
     const user = userEvent.setup()
-    // jsdom lacks native HTMLDialogElement.showModal/close; stub them so dialog visibility reflects open state.
-    HTMLDialogElement.prototype.showModal = function showModal() {
-      this.setAttribute('open', '')
-    }
-    HTMLDialogElement.prototype.close = function close() {
-      this.removeAttribute('open')
-      this.dispatchEvent(new Event('close'))
-    }
 
     const endInterview = vi
       .fn()
@@ -439,13 +437,6 @@ describe('InterviewSessionPage (live workspace)', () => {
 
   it('auto-opens the Interview complete dialog when wrapUp is true instead of End interview early?', async () => {
     const user = userEvent.setup()
-    HTMLDialogElement.prototype.showModal = function showModal() {
-      this.setAttribute('open', '')
-    }
-    HTMLDialogElement.prototype.close = function close() {
-      this.removeAttribute('open')
-      this.dispatchEvent(new Event('close'))
-    }
 
     const endInterview = vi.fn().mockResolvedValue('sess-9')
     useLiveInterview.mockReturnValue(
@@ -576,13 +567,6 @@ describe('InterviewSessionPage (live workspace)', () => {
 
   it('shows persistent wrap-up banner after dismissing the end modal while keeping mutation controls locked', async () => {
     const user = userEvent.setup()
-    HTMLDialogElement.prototype.showModal = function showModal() {
-      this.setAttribute('open', '')
-    }
-    HTMLDialogElement.prototype.close = function close() {
-      this.removeAttribute('open')
-      this.dispatchEvent(new Event('close'))
-    }
 
     useLiveInterview.mockReturnValue(
       liveState({
@@ -608,7 +592,7 @@ describe('InterviewSessionPage (live workspace)', () => {
 
     // Dismiss the wrap-up modal to review work.
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    expect(dialog).not.toHaveAttribute('open')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     // Persistent wrap-up banner appears with Submit for Evaluation button.
     const submitBtn = screen.getByRole('button', { name: 'Submit for Evaluation' })
@@ -622,7 +606,42 @@ describe('InterviewSessionPage (live workspace)', () => {
 
     // Clicking Submit for Evaluation reopens the end dialog.
     await user.click(submitBtn)
+    expect(screen.getByRole('dialog')).toHaveAttribute('open')
+  })
+
+  it('prevents dismissing the end dialog via the header close button while ending is in flight', async () => {
+    const user = userEvent.setup()
+    let resolveEnd
+    const endInterview = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveEnd = resolve
+        })
+    )
+    useLiveInterview.mockReturnValue(liveState({ endInterview }))
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<div>RESULTS_MARKER</div>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'End Interview' }))
+    const dialog = screen.getByRole('dialog')
     expect(dialog).toHaveAttribute('open')
+
+    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+    expect(within(dialog).getByRole('button', { name: 'Ending…' })).toBeDisabled()
+
+    // Clicking the header close button must not dismiss while ending is true.
+    await user.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
+    expect(screen.getByRole('dialog')).toHaveAttribute('open')
+
+    resolveEnd('sess-9')
+    expect(await screen.findByText('RESULTS_MARKER')).toBeInTheDocument()
   })
 
   it('shows the workspace loading skeleton while session is null and never flashes the dead-end message', async () => {

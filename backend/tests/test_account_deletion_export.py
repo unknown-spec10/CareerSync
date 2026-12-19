@@ -652,6 +652,57 @@ def test_expired_cancel_token_is_rejected(env):
     assert refreshed.deletion_scheduled_for is not None
 
 
+def test_cancel_account_deletion_rate_limit_is_scoped_per_client_ip(env, monkeypatch):
+    db = env["db"]
+    seeded = _seed_full_student(db, env["storage"], password="MySecretPassword1!")
+    user = seeded["user"]
+    headers = _auth_headers(user)
+
+    ok = env["client"].request(
+        "DELETE",
+        "/api/auth/account",
+        headers=headers,
+        json={"password": "MySecretPassword1!"},
+    )
+    assert ok.status_code == 200, ok.text
+    token = _extract_cancel_token(env["sent_deletion_emails"][-1])
+
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setattr("app.config.settings.TRUSTED_PROXY_CIDRS", "127.0.0.1/32")
+    monkeypatch.setattr("app.config.settings.TRUSTED_PROXY_HOPS", 0)
+
+    proxied_client = TestClient(app, client=("127.0.0.1", 50000))
+
+    for _ in range(20):
+        resp = proxied_client.post(
+            "/api/auth/account/deletion/cancel",
+            headers={"X-Forwarded-For": "198.51.100.10"},
+            json={"token": "invalid-probe-token"},
+        )
+        assert resp.status_code == 400, resp.text
+
+    throttled = proxied_client.post(
+        "/api/auth/account/deletion/cancel",
+        headers={"X-Forwarded-For": "198.51.100.10"},
+        json={"token": "invalid-probe-token"},
+    )
+    assert throttled.status_code == 429, throttled.text
+
+    other_ip_resp = proxied_client.post(
+        "/api/auth/account/deletion/cancel",
+        headers={"X-Forwarded-For": "203.0.113.20"},
+        json={"token": token},
+    )
+    assert other_ip_resp.status_code == 200, other_ip_resp.text
+
+    db.expire_all()
+    refreshed = db.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed is not None
+    assert refreshed.is_active is True
+    assert refreshed.deletion_scheduled_for is None
+    assert refreshed.deletion_cancel_token_hash is None
+
+
 def test_due_scheduled_deletion_is_purged_on_authenticated_request_and_admin_purge(env):
     db = env["db"]
     storage = env["storage"]

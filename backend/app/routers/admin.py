@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload, sessionmaker
+from sqlalchemy.orm import Session, joinedload
 
 from ..account_lifecycle import (
     cleanup_user_storage_objects,
@@ -779,10 +779,10 @@ def admin_approve_job(
 ):
     """Approve a pending job and dispatch saved-search alerts inside the request."""
     job = _transition_job_from_pending(db, job_id, "approved", current_user)
-    bind = db.get_bind()
-    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=bind)
-    dispatch_job_alerts_for_approved_job(job.id, session_factory)
-    return {"id": job.id, "status": job.status}
+    approved_id = job.id
+    approved_status = job.status
+    dispatch_job_alerts_for_approved_job(approved_id, db=db)
+    return {"id": approved_id, "status": approved_status}
 
 
 @router.post("/api/admin/jobs/{job_id}/reject")

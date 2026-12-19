@@ -199,9 +199,7 @@ def test_rerank_jobs_purpose_preserves_ranking_order():
         (jobs[0], {"final_score": 0.9, "combined_skill_score": 0.9}, 90.0),
         (jobs[2], {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0),
     ]
-    mock_db = MagicMock()
-    mock_db.scalars.return_value.first.return_value = None
-    out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
+    out = rerank_scored(applicant, scored, purpose="jobs")
     assert [e["job"].id for e in out] == [1, 3]
     assert out[0]["score"] >= out[1]["score"]
 
@@ -222,9 +220,7 @@ def test_rerank_diversity_cap_defers_same_employer_overflow():
         for i, j in enumerate(jobs)
     ]
     scored.append((other, {"final_score": 0.5, "combined_skill_score": 0.5}, 50.0))
-    mock_db = MagicMock()
-    mock_db.scalars.return_value.first.return_value = None
-    out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
+    out = rerank_scored(applicant, scored, purpose="jobs")
     top_ids = [e["job"].id for e in out[:3]]
     assert 99 in [e["job"].id for e in out[:4]]
     assert len([e for e in out[:3] if e["job"].employer_id == 7]) <= 3
@@ -240,9 +236,7 @@ def test_rerank_skill_gaps_purpose_surfaces_missing_skills():
         work_type="remote",
     )
     scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.4}, 60.0)]
-    mock_db = MagicMock()
-    mock_db.scalars.return_value.first.return_value = None
-    out = rerank_scored(applicant, scored, mock_db, purpose="skill_gaps")
+    out = rerank_scored(applicant, scored, purpose="skill_gaps")
     assert out[0]["missing_skills"] == ["TensorFlow", "Kubernetes"]
     assert out[0]["gap_signal"] > 0.0
 
@@ -256,9 +250,8 @@ def test_gap_signal_zero_without_requirements():
 
 def test_rerank_rejects_unknown_purpose():
     applicant = make_applicant(["Python"])
-    mock_db = MagicMock()
     try:
-        rerank_scored(applicant, [], mock_db, purpose="nope")
+        rerank_scored(applicant, [], purpose="nope")
     except ValueError:
         return
     raise AssertionError("expected ValueError for unknown purpose")
@@ -394,10 +387,7 @@ def test_rerank_has_no_stage_three_freshness_boost():
         (fresh, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
         (stale, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0),
     ]
-    mock_db = MagicMock()
-    mock_db.scalars.return_value.first.return_value = None
-
-    out = rerank_scored(applicant, scored, mock_db, purpose="jobs")
+    out = rerank_scored(applicant, scored, purpose="jobs")
     assert out[0]["score"] == out[1]["score"] == 60.0
 
 
@@ -406,11 +396,8 @@ def test_digest_and_jobs_share_the_ranking_score():
     applicant = make_applicant(["Python"])
     job = MockJob(1, "Python Role", "Python", [{"name": "Python"}], work_type="remote")
     scored = [(job, {"final_score": 0.6, "combined_skill_score": 0.6}, 60.0)]
-    mock_db = MagicMock()
-    mock_db.scalars.return_value.first.return_value = None
-
-    jobs = rerank_scored(applicant, scored, mock_db, purpose="jobs")
-    digest = rerank_scored(applicant, scored, mock_db, purpose="digest")
+    jobs = rerank_scored(applicant, scored, purpose="jobs")
+    digest = rerank_scored(applicant, scored, purpose="digest")
     assert digest[0]["score"] == jobs[0]["score"]
 
 

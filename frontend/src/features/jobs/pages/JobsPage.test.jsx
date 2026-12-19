@@ -576,9 +576,11 @@ describe('JobsPage — job listing & application contract', () => {
         cover_letter: null,
       })
     })
-    // A's request is pending: A's card button and modal submit button are disabled.
+    // A's request is pending: A's card button is disabled and the modal submit button is busy/aria-disabled.
     expect(applyButtons[0]).toBeDisabled()
-    expect(within(dialogA).getByRole('button', { name: /submitting/i })).toBeDisabled()
+    const submittingBtn = within(dialogA).getByRole('button', { name: /submitting/i })
+    expect(submittingBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(submittingBtn).toHaveAttribute('aria-busy', 'true')
 
     await act(async () => {
       resolveA({ data: { status: 'ok' } })
@@ -812,17 +814,30 @@ describe('JobsPage — job listing & application contract', () => {
     expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
   })
 
-  it('blocks applications from non-students at the handler level (role guard)', async () => {
-    // The Easy Apply button is rendered for all sessions, but handleApply
-    // enforces the student role client-side; the backend enforces it for real.
+  it('hides apply buttons for signed-in employers and shows read-only notices on cards and quick view', async () => {
     sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'e@x.com', role: 'employer' }))
     renderJobs()
 
-    const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
-    await userEvent.click(applyBtn)
+    expect(await screen.findByText(/you are browsing as an employer account/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /account status/i })).toHaveAttribute('href', '/no-portal')
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Student accounts only')).toBeInTheDocument()
 
-    expect(await screen.findByText('Only students can apply to jobs.')).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+    // Quick View stays active and shows the same read-only notice instead of Apply Now.
+    await userEvent.click(screen.getByRole('button', { name: /quick view/i }))
+    const fullJobLink = await screen.findByText(/^full job page$/i)
+    expect(fullJobLink.closest('a')).toHaveAttribute('href', '/job/11')
+    expect(screen.queryByRole('button', { name: /apply now/i, hidden: true })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Student accounts only').length).toBeGreaterThanOrEqual(2)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('hides apply buttons for signed-in admins and shows read-only notice', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 10, email: 'a@x.com', role: 'admin' }))
+    renderJobs()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
   })
 
   it('never calls the student-only applications read when an anonymous visitor retries a failed listing', async () => {
@@ -2164,6 +2179,197 @@ describe('JobsPage — job listing & application contract', () => {
     }
   })
 
+  it('shows inline modal errors on HTTP 400, 422, and network failures without queueing a toast, and clears on edit or reopen', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.clear(nameInput)
+      await user.type(nameInput, 'My Alert')
+
+      // 1. HTTP 400 limit error renders inline inside the open modal
+      const limitMessage = 'You can save at most 10 searches. Delete an existing search to add a new one.'
+      api.post.mockRejectedValueOnce({
+        response: { status: 400, data: { detail: limitMessage } },
+      })
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(limitMessage)
+      expect(screen.getByRole('dialog', { name: /save job search/i })).toBeInTheDocument()
+
+      // Editing the search name clears the inline error
+      await user.type(nameInput, ' 2')
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      // 2. HTTP 422 validation error renders inline inside the open modal
+      api.post.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: { detail: [{ loc: ['body', 'name'], msg: 'Saved search name cannot be blank' }] },
+        },
+      })
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'name: Saved search name cannot be blank'
+      )
+
+      // Closing and reopening clears the inline error and does not reveal a deferred toast
+      await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument()
+      )
+      expect(screen.queryByText(limitMessage)).not.toBeInTheDocument()
+      expect(screen.queryByText(/saved search name cannot be blank/i)).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const reopenedDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      // 3. Network error renders fallback message inline
+      const reopenedNameInput = within(reopenedDialog).getByLabelText(/search name/i)
+      await user.clear(reopenedNameInput)
+      await user.type(reopenedNameInput, 'Network Test')
+      api.post.mockRejectedValueOnce(new Error('Network Error'))
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(reopenedDialog).findByRole('alert')).toHaveTextContent('Failed to save search')
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('displays parsed comma-separated skills inside Filters included in the Save job search modal', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      const keywordInput = screen.getByPlaceholderText(/keyword, title, company, or skills/i)
+      await user.type(keywordInput, 'Python, React')
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+
+      expect(within(dialog).getByText('Skills (all required):')).toBeInTheDocument()
+      const skillTags = within(dialog).getByTestId('save-search-skill-tags')
+      expect(within(skillTags).getByText('Python')).toBeInTheDocument()
+      expect(within(skillTags).getByText('React')).toBeInTheDocument()
+      expect(within(dialog).queryByText('Keyword:')).not.toBeInTheDocument()
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('shows save-search failures inline inside the dialog without firing an error toast and clears on close or retry', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const retryRequest = deferred()
+    api.post
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { detail: 'Saved search limit reached' } },
+      })
+      .mockImplementationOnce(() => retryRequest.promise)
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.type(nameInput, 'Remote React')
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      // Error renders inline inside the open dialog, preserves input, and does not emit an error toast.
+      const alert = await within(dialog).findByRole('alert')
+      expect(alert).toHaveTextContent('Saved search limit reached')
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      expect(nameInput).toHaveValue('Remote React')
+      // No error toast was emitted for the inline failure.
+      expect(
+        within(screen.getByRole('region', { name: /notifications/i })).queryByText(
+          'Saved search limit reached'
+        )
+      ).not.toBeInTheDocument()
+
+      // Retrying clears the inline alert immediately while the request is in flight.
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+
+      retryRequest.resolve({
+        data: {
+          saved_search: {
+            id: 22,
+            name: 'Remote React',
+            q: null,
+            location: null,
+            work_type: null,
+            sort: 'relevance',
+            alerts_enabled: true,
+          },
+        },
+      })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument())
+
+      // Closing the modal via Cancel after an error clears the alert on reopen.
+      api.post.mockRejectedValueOnce({
+        response: { status: 500, data: { detail: 'Temporary server error' } },
+      })
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const reopenedDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      await user.type(within(reopenedDialog).getByLabelText(/search name/i), 'Frontend Roles')
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(reopenedDialog).findByRole('alert')).toHaveTextContent('Temporary server error')
+
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^cancel$/i }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const freshDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      expect(within(freshDialog).queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      restoreDialog()
+    }
+  })
+
   it('hides saved-search controls for non-student sessions', async () => {
     sessionStorage.clear()
     renderJobs()
@@ -2195,5 +2401,88 @@ describe('JobsPage — job listing & application contract', () => {
     const emptyRender = renderJobs()
     await screen.findByRole('heading', { level: 2, name: /no open jobs available right now/i })
     expectSequentialHeadings(emptyRender.container)
+  })
+
+  it('maintains sequential heading levels across JobCard previews and open Quick View modal with markdown headings', async () => {
+    const user = userEvent.setup()
+    const markdownJob = {
+      ...job,
+      description: '# Role Overview\n\n## Team Context\n\n### Responsibilities\n- Build accessible UIs',
+    }
+    const markdownRec = { ...recommendation, job: markdownJob }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [markdownRec], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [markdownJob], total: 1 } })
+      return Promise.resolve({ data: {} })
+    })
+
+    const { container } = renderJobs()
+    await screen.findByRole('heading', { level: 2, name: 'React Developer' })
+    const cardOutline = expectSequentialHeadings(container)
+    expect(cardOutline.some((h) => h.level === 3 && h.text === 'Role Overview')).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: /quick view/i }))
+    await screen.findByRole('heading', { level: 3, name: 'About This Role' })
+    const dialog = container.querySelector('dialog')
+    expect(dialog).not.toBeNull()
+    const modalOutline = expectSequentialHeadings(dialog, { requireH1: false })
+    expect(modalOutline.some((h) => h.level === 2 && h.text === 'React Developer')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 3 && h.text === 'About This Role')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'Role Overview')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'Team Context')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 5 && h.text === 'Responsibilities')).toBe(true)
+  })
+
+  it('defers GET /api/student/resumes until ApplyReviewModal opens and reuses the cached list', async () => {
+    const resumes = [
+      { id: 10, label: 'Backend CV', is_primary: false },
+      { id: 42, label: 'Primary CV', is_primary: true },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/student/resumes') {
+        return Promise.resolve({ data: { resumes, max_resumes: 10 } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const countResumeGets = () =>
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resumes').length
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    expect(countResumeGets()).toBe(0)
+
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await waitFor(() => expect(countResumeGets()).toBe(1))
+
+    // Closing and reopening the modal within TTL reuses the cached resumes entry.
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await screen.findByRole('button', { name: /submit application/i })
+    expect(countResumeGets()).toBe(1)
   })
 })

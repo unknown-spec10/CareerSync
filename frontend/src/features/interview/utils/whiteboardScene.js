@@ -40,8 +40,7 @@ export function sanitizeWhiteboardElements(elements) {
  * Deterministic bounded text summary of labeled components, arrow connections,
  * and standalone notes for interviewer and debrief prompts.
  */
-export function summarizeWhiteboardElements(elements) {
-  const active = sanitizeWhiteboardElements(elements)
+function summarizeSanitizedElements(active) {
   if (active.length === 0) return ''
 
   const boundTextByContainer = new Map()
@@ -122,6 +121,14 @@ export function summarizeWhiteboardElements(elements) {
 }
 
 /**
+ * Deterministic bounded text summary of labeled components, arrow connections,
+ * and standalone notes for interviewer and debrief prompts.
+ */
+export function summarizeWhiteboardElements(elements) {
+  return summarizeSanitizedElements(sanitizeWhiteboardElements(elements))
+}
+
+/**
  * Compactly serialize active Excalidraw elements and compute their deterministic
  * summary. Returns `tooLarge: true` when serialized UTF-8 bytes exceed 100 KB.
  */
@@ -131,9 +138,12 @@ export function serializeWhiteboardScene(elements) {
     return { sceneJson: '', summary: '', elementCount: 0, tooLarge: false }
   }
   const sceneJson = JSON.stringify({ version: 1, elements: active })
-  const summary = summarizeWhiteboardElements(active)
   const tooLarge = utf8ByteLength(sceneJson) > WHITEBOARD_SCENE_MAX_BYTES
-  return { sceneJson, summary, elementCount: active.length, tooLarge }
+  if (tooLarge) {
+    return { sceneJson, summary: '', elementCount: active.length, tooLarge: true }
+  }
+  const summary = summarizeSanitizedElements(active)
+  return { sceneJson, summary, elementCount: active.length, tooLarge: false }
 }
 
 /**

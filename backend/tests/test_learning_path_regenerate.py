@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -134,7 +134,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -193,7 +193,12 @@ def test_regenerating_a_trashed_path_restores_it_for_the_detail_get(env, monkeyp
     assert "session_id" not in detail.json()["skill_gaps"]
 
     # Restored in place: one row for the session, and the existing charge is not repeated.
-    assert [row.id for row in db.query(LearningPath).all()] == [env["path"].id]
-    assert db.query(CreditTransaction).filter_by(transaction_type="spend").count() == 0
+    assert [row.id for row in db.scalars(select(LearningPath)).all()] == [env["path"].id]
+    assert (
+        db.scalar(
+            select(func.count()).select_from(CreditTransaction).filter_by(transaction_type="spend")
+        )
+        == 0
+    )
     db.refresh(env["account"])
     assert env["account"].current_credits == 50

@@ -10,15 +10,17 @@ import { loadCurrentUser, loadCredits, loadApplications, loadNotifications } fro
 import secureStorage from '../utils/secureStorage'
 import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
+import Drawer from './Drawer'
 import ErrorBoundary from './ErrorBoundary'
 import HelpSupportModal from './HelpSupportModal'
+import LiveRegion from './LiveRegion'
 import Tooltip from './Tooltip'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
-import { useDialog } from '../hooks/useDialog'
 import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+import { buildInterviewReminder } from '../utils/calendarExport'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
@@ -133,6 +135,7 @@ export default function DashboardLayout({ children }) {
   // The stored session user paints the first frame; the shared `user` query
   // below refreshes it from /api/auth/me.
   const [user, setUser] = useState(() => secureStorage.getItem('user'))
+  const [reminderNow, setReminderNow] = useState(() => new Date())
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -145,6 +148,7 @@ export default function DashboardLayout({ children }) {
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
+  const [notificationStatusMessage, setNotificationStatusMessage] = useState('')
   const [collapsed, setCollapsed] = useState(() => {
     return localStorage.getItem('sidebar-collapsed') === 'true'
   })
@@ -196,13 +200,6 @@ export default function DashboardLayout({ children }) {
       return next
     })
   }
-
-  // Mobile navigation is a native modal drawer: the browser provides the
-  // inert background, focus containment and Esc/back-gesture dismissal.
-  const mobileDrawerRef = useDialog({
-    open: mobileMenuOpen,
-    onClose: () => setMobileMenuOpen(false),
-  })
 
   // react-router derives the `navigate` callback from the current pathname, so
   // its identity changes on every route change. Keep it in a ref rather than an
@@ -259,14 +256,38 @@ export default function DashboardLayout({ children }) {
   // the key explicitly instead of waiting for a tick.
   useEffect(() => {
     if (!isStudent) return undefined
+    let midnightTimer = null
+    const scheduleMidnightRefresh = () => {
+      const now = new Date()
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        50
+      )
+      midnightTimer = setTimeout(() => {
+        setReminderNow(new Date())
+        scheduleMidnightRefresh()
+      }, Math.max(1000, nextMidnight.getTime() - now.getTime()))
+    }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        // Re-derive date-bucketed interview reminders against the current wall
+        // clock when the tab is restored (crossing midnight while hidden).
+        setReminderNow(new Date())
         refetchCredits()
         refetchNotifications()
       }
     }
+    scheduleMidnightRefresh()
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }, [isStudent, refetchCredits, refetchNotifications])
 
   // Primitive inputs for the bell. Depend on values, never objects: a cached
@@ -370,13 +391,10 @@ export default function DashboardLayout({ children }) {
     interviewingApps.forEach((interviewing, index) => {
       const appKey =
         interviewing.application_id ?? interviewing.id ?? interviewing.job_id ?? index
-      derivedList.push({
-        id: `interviewing-status:${appKey}`,
-        title: 'Interview Scheduled',
-        body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-        type: 'interview',
-        action: 'applications',
-      })
+      const reminder = buildInterviewReminder(interviewing, appKey, reminderNow)
+      if (reminder) {
+        derivedList.push(reminder)
+      }
     })
 
     const alertList = serverJobAlerts.map((alert) => ({
@@ -413,6 +431,7 @@ export default function DashboardLayout({ children }) {
     applicationsList,
     serverJobAlerts,
     serverUnreadAlertsCount,
+    reminderNow,
   ])
 
   const markNotificationsSeen = () => {
@@ -434,6 +453,7 @@ export default function DashboardLayout({ children }) {
   }
 
   const {
+    isOpen: notificationsPanelOpen,
     close: closeNotificationsPanel,
     triggerProps: notificationTriggerProps,
     panelProps: notificationPanelProps,
@@ -442,6 +462,21 @@ export default function DashboardLayout({ children }) {
     label: 'Notifications',
     onOpen: markNotificationsSeen,
   })
+
+  // Clear any previous status announcement when the panel opens so a repeated
+  // Mark read action can be announced again from a clean live region.
+  useEffect(() => {
+    if (notificationsPanelOpen) setNotificationStatusMessage('')
+  }, [notificationsPanelOpen])
+
+  const announceNotificationStatus = (message) => {
+    // Toggle through empty first so clicking Mark read repeatedly still causes
+    // a DOM text change and is re-announced by assistive technology.
+    setNotificationStatusMessage('')
+    queueMicrotask(() => {
+      setNotificationStatusMessage(message)
+    })
+  }
 
   const handleNotificationClick = (notif) => {
     closeNotificationsPanel({ restoreFocus: false })
@@ -790,13 +825,20 @@ export default function DashboardLayout({ children }) {
                   {...notificationPanelProps}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
+                      <LiveRegion message={notificationStatusMessage} />
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
                         <span className="font-body text-caption font-semibold text-ink">Notifications</span>
                         <button
                           type="button"
                           onClick={() => {
+                            const hadNotifications = notifications.length > 0
                             setNotifications([])
                             markNotificationsSeen()
+                            announceNotificationStatus(
+                              hadNotifications
+                                ? 'All notifications marked as read.'
+                                : 'Notifications are already cleared.'
+                            )
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
                         >
@@ -842,30 +884,48 @@ export default function DashboardLayout({ children }) {
               </div>
 
               {/* Profile Avatar Trigger */}
-              {user && (
-                <button
-                  type="button"
-                  aria-label={user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'}
-                  className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
-                  onClick={() => navigate(user.role === 'admin' ? '/admin/dashboard' : '/student/profile')}
-                >
-                  {user.profile_picture_url ? (
-                    <img
-                      src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
-                      alt="User Avatar"
-                      loading="lazy"
-                      decoding="async"
-                      width="32"
-                      height="32"
-                      className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
-                      {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
-                    </div>
-                  )}
-                </button>
-              )}
+              {user && (() => {
+                const avatarVisual = user.profile_picture_url ? (
+                  <img
+                    src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
+                    alt="User Avatar"
+                    loading="lazy"
+                    decoding="async"
+                    width="32"
+                    height="32"
+                    className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
+                    {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+                  </div>
+                )
+
+                if (user.role === 'student' || user.role === 'admin') {
+                  const targetPath = user.role === 'admin' ? '/admin/dashboard' : '/student/profile'
+                  const ariaLabel = user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'
+                  return (
+                    <button
+                      type="button"
+                      aria-label={ariaLabel}
+                      className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
+                      onClick={() => navigate(targetPath)}
+                    >
+                      {avatarVisual}
+                    </button>
+                  )
+                }
+
+                return (
+                  <div
+                    role="img"
+                    aria-label={user.name || user.email || 'Account'}
+                    className="flex select-none items-center gap-xs rounded-card"
+                  >
+                    {avatarVisual}
+                  </div>
+                )
+              })()}
             </div>
 
           </div>
@@ -886,13 +946,13 @@ export default function DashboardLayout({ children }) {
       </div>
 
       {/* --- MOBILE DRAWER (native modal dialog) --- */}
-      {mobileMenuOpen && (
-        <dialog
-          ref={mobileDrawerRef}
-          className="app-drawer-left md:hidden"
-          aria-label="Navigation menu"
-          closedby="any"
-        >
+      <Drawer
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        side="left"
+        title="Navigation menu"
+        className="md:hidden"
+      >
           <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
               <div className="flex justify-between items-center mb-xl">
                 <div className="flex items-center">
@@ -1008,8 +1068,7 @@ export default function DashboardLayout({ children }) {
                 </button>
               </div>
           </div>
-        </dialog>
-      )}
+      </Drawer>
 
       {creditsOpen && (
         <Suspense fallback={null}>

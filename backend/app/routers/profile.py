@@ -1,6 +1,7 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
+import copy
 import datetime as dt
 import io
 import json
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -41,7 +42,7 @@ from ..db.helpers import (
     primary_active_resume_for_applicant,
 )
 from ..resume import profile_view
-from ..resume.pdf_generator import generate_resume_pdf
+from ..resume.pdf_generator import generate_resume_pdf_with_meta
 from ..resume.pointer import METADATA_FILE_NAME
 from ..resume.uploads import UploadError, default_resume_label, store_generated_resume
 from ..schemas import (
@@ -566,16 +567,12 @@ _TEMPLATE_LABELS = {
 }
 
 
-@router.post("/api/student/resumes/generate", response_model=ResumeItemResponse)
-def generate_student_resume(
-    request: Request,
+def _render_student_resume_pdf(
+    db: Session,
+    current_user: User,
     payload: ResumeGenerateRequest,
-    current_user: Annotated[User, Depends(require_role("student"))],
-    db: Annotated[Session, Depends(get_db)],
-):
-    """Render an ATS-friendly PDF resume from the student's profile and store it in the library."""
-    rate_limit(request, max_requests=10, window=300, key=f"user:{current_user.id}")
-
+) -> tuple[Applicant, bytes, int]:
+    """Validate ownership and render tailored PDF bytes + page count in memory."""
     applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
     if applicant is None:
         raise HTTPException(
@@ -593,6 +590,14 @@ def generate_student_resume(
             detail="Add profile details before generating a PDF resume.",
         )
 
+    # Detach a plain-dict snapshot of the normalized profile before releasing
+    # the transaction: PDF rendering runs with no DB connection held, so it must
+    # never receive the ORM row or touch lazy attributes.
+    normalized_snapshot = (
+        copy.deepcopy(parsed.normalized)
+        if parsed is not None and isinstance(parsed.normalized, dict)
+        else {}
+    )
     auth_location = ", ".join(
         part
         for part in (
@@ -609,15 +614,55 @@ def generate_student_resume(
         "location": auth_location,
     }
 
+    # Release the read transaction before CPU-bound PDF rendering so the DB
+    # connection returns to the pool during ReportLab layout.
+    db.rollback()
+
     try:
-        pdf_bytes = generate_resume_pdf(
-            parsed or {},
+        pdf_bytes, page_count = generate_resume_pdf_with_meta(
+            normalized_snapshot,
             template=payload.template,
             fallback_personal=fallback_personal,
             overrides=payload.overrides,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return applicant, pdf_bytes, page_count
+
+
+@router.post("/api/student/resumes/preview")
+def preview_student_resume_pdf(
+    request: Request,
+    payload: ResumeGenerateRequest,
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Render a dry-run ATS PDF preview in memory without saving or consuming a library slot."""
+    rate_limit(request, max_requests=30, window=300, key=f"resume_preview:user:{current_user.id}")
+
+    _, pdf_bytes, page_count = _render_student_resume_pdf(db, current_user, payload)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "X-Resume-Page-Count": str(page_count),
+            "Content-Disposition": 'inline; filename="resume-preview.pdf"',
+        },
+    )
+
+
+@router.post("/api/student/resumes/generate", response_model=ResumeItemResponse)
+def generate_student_resume(
+    request: Request,
+    payload: ResumeGenerateRequest,
+    current_user: Annotated[User, Depends(require_role("student"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Render an ATS-friendly PDF resume from the student's profile and store it in the library."""
+    rate_limit(request, max_requests=10, window=300, key=f"user:{current_user.id}")
+
+    applicant, pdf_bytes, _ = _render_student_resume_pdf(db, current_user, payload)
 
     template_title = _TEMPLATE_LABELS.get(payload.template, "ATS")
     resolved_label = payload.label or f"{template_title} Resume"

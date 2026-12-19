@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
@@ -12,18 +12,28 @@ import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
-  formatCalendarDate,
+  formatInterviewDateTime,
   groupApplicationsByLane,
   mapStatusToColumn,
 } from '../components/ApplicationTracker'
 import ApplicationFormFields from '../components/ApplicationFormFields'
+import CalendarExportActions from '../components/CalendarExportActions'
+import {
+  isInterviewInPast,
+  parseInterviewTimestamp,
+  serializeInterviewDateTime,
+  toDateInputValue,
+  toTimeInputValue,
+} from '../../../shared/utils/calendarExport'
 
 const SOURCE_FILTERS = [
   { id: 'all', label: 'All' },
@@ -36,26 +46,11 @@ const EMPTY_EXTERNAL_FORM = {
   external_company: '',
   status: 'applied',
   interview_date: '',
+  interview_time: '',
   salary_range: '',
   external_url: '',
   student_notes: '',
   cover_letter: '',
-}
-
-function toDateInputValue(value) {
-  if (!value) return ''
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(String(value).trim())
-  return match ? match[1] : ''
-}
-
-function parseInterviewTimestamp(value) {
-  if (!value) return Number.POSITIVE_INFINITY
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim())
-  const date = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(String(value))
-  const ms = date.getTime()
-  return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms
 }
 
 function validateExternalUrl(value) {
@@ -120,6 +115,7 @@ export default function MyApplicationsPage() {
   const [externalSubmitError, setExternalSubmitError] = useState('')
   const [creatingExternal, setCreatingExternal] = useState(false)
   const [externalCoverGenerating, setExternalCoverGenerating] = useState(false)
+  const [addCloseBlockedMessage, setAddCloseBlockedMessage] = useState('')
   const extTitleRef = useRef(null)
   const extCompanyRef = useRef(null)
   const extUrlRef = useRef(null)
@@ -128,6 +124,7 @@ export default function MyApplicationsPage() {
   const [detailTarget, setDetailTarget] = useState(null)
   const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
   const [detailFieldErrors, setDetailFieldErrors] = useState({})
+  const [detailCloseBlockedMessage, setDetailCloseBlockedMessage] = useState('')
   const [detailSubmitError, setDetailSubmitError] = useState('')
   const [savingDetails, setSavingDetails] = useState(false)
   const [detailCoverGenerating, setDetailCoverGenerating] = useState(false)
@@ -215,6 +212,7 @@ export default function MyApplicationsPage() {
 
   const upcomingInterviews = useMemo(() => {
     return grouped.interviewing
+      .filter((app) => !isInterviewInPast(app.interview_date))
       .toSorted((a, b) => parseInterviewTimestamp(a.interview_date) - parseInterviewTimestamp(b.interview_date))
       .slice(0, 3)
   }, [grouped])
@@ -281,14 +279,26 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseAddModal = () => {
-    if (creatingExternal || externalCoverGenerating) return
+    if (creatingExternal) {
+      setAddCloseBlockedMessage('Submission in progress. Closing is paused until it finishes.')
+      return
+    }
+    if (externalCoverGenerating) {
+      setAddCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
+      return
+    }
     setAddModalOpen(false)
     setExternalFieldErrors({})
     setExternalSubmitError('')
+    setAddCloseBlockedMessage('')
   }
 
   const handleExternalFieldChange = (field, value) => {
-    setExternalForm((prev) => ({ ...prev, [field]: value }))
+    setExternalForm((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'interview_date' && !value ? { interview_time: '' } : {}),
+    }))
     if (externalFieldErrors[field]) {
       setExternalFieldErrors((prev) => ({ ...prev, [field]: '' }))
     }
@@ -296,7 +306,11 @@ export default function MyApplicationsPage() {
   }
 
   const handleDetailFieldChange = (field, value) => {
-    setDetailForm((prev) => ({ ...prev, [field]: value }))
+    setDetailForm((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'interview_date' && !value ? { interview_time: '' } : {}),
+    }))
     if (detailFieldErrors[field]) {
       setDetailFieldErrors((prev) => ({ ...prev, [field]: '' }))
     }
@@ -329,13 +343,17 @@ export default function MyApplicationsPage() {
 
     setExternalFieldErrors({})
     setExternalSubmitError('')
+    setAddCloseBlockedMessage('')
     setCreatingExternal(true)
     try {
       await api.post('/api/student/applications/external', {
         external_title: title,
         external_company: company,
         status: externalForm.status || 'applied',
-        interview_date: externalForm.interview_date || null,
+        interview_date: serializeInterviewDateTime(
+          externalForm.interview_date,
+          externalForm.interview_time
+        ),
         salary_range: externalForm.salary_range.trim() || null,
         external_url: externalForm.external_url.trim() || null,
         student_notes: externalForm.student_notes.trim() || null,
@@ -374,6 +392,7 @@ export default function MyApplicationsPage() {
       external_company: app.company || app.company_name || '',
       status: mappedStatus,
       interview_date: toDateInputValue(app.interview_date),
+      interview_time: toTimeInputValue(app.interview_date),
       salary_range: app.salary_range || '',
       external_url: app.external_url || '',
       student_notes: app.student_notes || '',
@@ -382,15 +401,27 @@ export default function MyApplicationsPage() {
   }
 
   const handleCloseDetails = () => {
-    if (savingDetails || deletingExternal || detailCoverGenerating) return
+    if (savingDetails) {
+      setDetailCloseBlockedMessage('Saving changes. Closing is paused until it finishes.')
+      return
+    }
+    if (deletingExternal) {
+      setDetailCloseBlockedMessage('Deleting application. Closing is paused until it finishes.')
+      return
+    }
+    if (detailCoverGenerating) {
+      setDetailCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
+      return
+    }
     setDetailTarget(null)
     setDetailFieldErrors({})
     setDetailSubmitError('')
+    setDetailCloseBlockedMessage('')
   }
 
   const handleSaveDetails = async (e) => {
     e.preventDefault()
-    if (!detailTarget || savingDetails || detailCoverGenerating) return
+    if (!detailTarget || savingDetails || deletingExternal || detailCoverGenerating) return
     const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
 
     const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
@@ -402,7 +433,10 @@ export default function MyApplicationsPage() {
           : currentStatus
     const payload = {
       status: detailForm.status || normalizedCurrentStatus,
-      interview_date: detailForm.interview_date || null,
+      interview_date: serializeInterviewDateTime(
+        detailForm.interview_date,
+        detailForm.interview_time
+      ),
       salary_range: detailForm.salary_range.trim() || null,
       student_notes: detailForm.student_notes.trim() || null,
     }
@@ -435,6 +469,7 @@ export default function MyApplicationsPage() {
 
     setDetailFieldErrors({})
     setDetailSubmitError('')
+    setDetailCloseBlockedMessage('')
     setSavingDetails(true)
     try {
       await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
@@ -481,6 +516,49 @@ export default function MyApplicationsPage() {
   const detailIsExternal = Boolean(detailTarget && (detailTarget.is_external || detailTarget.job_id == null))
   const detailNormalizedStatus = String(detailTarget?.status || 'applied').toLowerCase()
   const detailIsTerminalForWithdraw = ['accepted', 'declined', 'rejected'].includes(detailNormalizedStatus)
+  const detailCalendarInterviewDate = serializeInterviewDateTime(
+    detailForm.interview_date,
+    detailForm.interview_time
+  )
+  const detailCalendarApplication =
+    detailTarget && detailCalendarInterviewDate
+      ? {
+          ...detailTarget,
+          job_title: detailIsExternal ? detailForm.external_title : detailTarget.job_title || detailTarget.title,
+          company: detailIsExternal ? detailForm.external_company : detailTarget.company || detailTarget.company_name,
+          interview_date: detailCalendarInterviewDate,
+          student_notes: detailForm.student_notes,
+          external_url: detailIsExternal ? detailForm.external_url : detailTarget.external_url,
+        }
+      : null
+
+  const addModalBusy = creatingExternal || externalCoverGenerating
+  const addCancelAction = useBusyAction(addModalBusy)
+  const addSubmitAction = useBusyAction(creatingExternal, { disabled: externalCoverGenerating })
+  const addModalLiveMessage =
+    (addModalBusy ? addCloseBlockedMessage : '') ||
+    (creatingExternal ? 'Adding external application…' : '')
+
+  const detailModalBusy = savingDetails || deletingExternal || detailCoverGenerating
+  const detailDeleteAction = useBusyAction(deletingExternal, {
+    disabled: savingDetails || detailCoverGenerating,
+  })
+  const detailCancelAction = useBusyAction(detailModalBusy)
+  const detailSaveAction = useBusyAction(savingDetails, {
+    disabled: deletingExternal || detailCoverGenerating,
+  })
+  const detailModalLiveMessage =
+    (detailModalBusy ? detailCloseBlockedMessage : '') ||
+    (savingDetails ? 'Saving application details…' : '')
+
+  // Clear blocked-close notices once the work that blocked closing finishes so
+  // a stale message is not re-announced when the modal is reopened.
+  useEffect(() => {
+    if (!addModalBusy) setAddCloseBlockedMessage('')
+  }, [addModalBusy])
+  useEffect(() => {
+    if (!detailModalBusy) setDetailCloseBlockedMessage('')
+  }, [detailModalBusy])
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
@@ -697,13 +775,13 @@ export default function MyApplicationsPage() {
               ) : (
                 <ul className="space-y-4">
                   {upcomingInterviews.map((app, idx) => {
-                    const interviewLabel = formatCalendarDate(app.interview_date)
+                    const interviewLabel = formatInterviewDateTime(app.interview_date)
                     return (
                       <li key={app.application_id ?? app.id ?? idx} className="flex gap-3 items-start">
                         <div className="w-10 h-10 rounded-card bg-primary-500/10 border border-primary-500/25 flex items-center justify-center shrink-0">
                           <Calendar className="w-5 h-5 text-primary-600 dark:text-primary-400" />
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <Heading level={3} className="text-caption font-semibold text-ink truncate">
                             {app.job_title || app.title}
                           </Heading>
@@ -711,12 +789,17 @@ export default function MyApplicationsPage() {
                             {app.company}
                             {interviewLabel ? ` • ${interviewLabel}` : ''}
                           </p>
-                          <button type="button"
-                            onClick={() => handlePrepareAI(app)}
-                            className="mt-1 inline-block text-caption font-medium text-primary-700 hover:underline dark:text-primary-300"
-                          >
-                            Prepare with AI Coach
-                          </button>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                            <button type="button"
+                              onClick={() => handlePrepareAI(app)}
+                              className="inline-block text-caption font-medium text-primary-700 hover:underline dark:text-primary-300 cursor-pointer"
+                            >
+                              Prepare with AI Coach
+                            </button>
+                            {interviewLabel && (
+                              <CalendarExportActions application={app} compact showLabel={false} />
+                            )}
+                          </div>
                         </div>
                       </li>
                     )
@@ -794,28 +877,28 @@ export default function MyApplicationsPage() {
         error={externalSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!creatingExternal && !externalCoverGenerating}
+        closeOnOverlayClick={!addModalBusy}
         footer={
           <div className="flex items-center justify-end gap-3">
             <button
               type="button"
-              disabled={creatingExternal || externalCoverGenerating}
-              onClick={handleCloseAddModal}
-              className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              {...addCancelAction.getButtonProps({ onClick: handleCloseAddModal, onBlocked: handleCloseAddModal })}
+              className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="submit"
               form="add-external-job-form"
-              disabled={creatingExternal || externalCoverGenerating}
-              className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              {...addSubmitAction.getButtonProps()}
+              className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             >
               {creatingExternal ? 'Adding...' : 'Add Application'}
             </button>
           </div>
         }
       >
+        <LiveRegion message={addModalLiveMessage} />
         <ApplicationFormFields
           formId="add-external-job-form"
           idPrefix="ext"
@@ -858,19 +941,20 @@ export default function MyApplicationsPage() {
         error={detailSubmitError}
         size="md"
         className="!max-w-[660px]"
-        closeOnOverlayClick={!savingDetails && !deletingExternal && !detailCoverGenerating}
+        closeOnOverlayClick={!detailModalBusy}
         footer={
           <div className="flex items-center justify-between gap-3">
             <div>
               {detailIsExternal && (
                 <button
                   type="button"
-                  disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                  onClick={() => {
-                    setDeleteError('')
-                    setDeleteTarget(detailTarget)
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                  {...detailDeleteAction.getButtonProps({
+                    onClick: () => {
+                      setDeleteError('')
+                      setDeleteTarget(detailTarget)
+                    },
+                  })}
+                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   Delete
@@ -880,17 +964,16 @@ export default function MyApplicationsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                onClick={handleCloseDetails}
-                className="app-btn-secondary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                {...detailCancelAction.getButtonProps({ onClick: handleCloseDetails, onBlocked: handleCloseDetails })}
+                className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 form="application-details-form"
-                disabled={savingDetails || deletingExternal || detailCoverGenerating}
-                className="app-btn-primary app-btn-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                {...detailSaveAction.getButtonProps()}
+                className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 {savingDetails ? 'Saving...' : 'Save Changes'}
               </button>
@@ -898,6 +981,7 @@ export default function MyApplicationsPage() {
           </div>
         }
       >
+        <LiveRegion message={detailModalLiveMessage} />
         <ApplicationFormFields
           formId="application-details-form"
           idPrefix="detail"
@@ -918,6 +1002,11 @@ export default function MyApplicationsPage() {
             notes: 'Focus areas, interview feedback, or follow-up tasks...',
           }}
         >
+          {detailCalendarApplication && (
+            <div className="rounded-card border border-hairline bg-surface-sunken px-3 py-2.5">
+              <CalendarExportActions application={detailCalendarApplication} />
+            </div>
+          )}
           <CoverLetterComposer
             jobId={detailIsExternal ? null : detailTarget?.job_id ?? null}
             showJobDescriptionInput={detailIsExternal}

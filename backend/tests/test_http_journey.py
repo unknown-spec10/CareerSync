@@ -29,7 +29,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -208,7 +208,7 @@ def env():
     )
     db.commit()
 
-    account = db.query(CreditAccount).filter_by(applicant_id=applicant.id).one()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=applicant.id)).one()
     db.add(
         CreditTransaction(
             account_id=account.id,
@@ -252,7 +252,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -824,17 +824,15 @@ def test_apply_skips_recommendation_precompute_and_full_jobs_scan(env, monkeypat
     env["db"].rollback()
     fresh = TestingSessionLocal()
     try:
-        app_row = (
-            fresh.query(JobApplication)
-            .filter_by(applicant_id=env["applicant"].id, job_id=job_id)
-            .one()
-        )
+        app_row = fresh.scalars(
+            select(JobApplication).filter_by(applicant_id=env["applicant"].id, job_id=job_id)
+        ).one()
         assert app_row.status == "applied"
-        feedback_row = (
-            fresh.query(UserFeedback)
-            .filter_by(applicant_id=env["applicant"].id, job_id=job_id, action_type="apply")
-            .one()
-        )
+        feedback_row = fresh.scalars(
+            select(UserFeedback).filter_by(
+                applicant_id=env["applicant"].id, job_id=job_id, action_type="apply"
+            )
+        ).one()
         assert feedback_row is not None
     finally:
         fresh.close()
@@ -860,11 +858,9 @@ def test_apply_write_is_committed_before_the_response(env, monkeypatch):
     env["db"].rollback()  # simulate the production request session closing
     fresh = TestingSessionLocal()
     try:
-        row = (
-            fresh.query(JobApplication)
-            .filter_by(applicant_id=env["applicant"].id, job_id=job_id)
-            .one()
-        )
+        row = fresh.scalars(
+            select(JobApplication).filter_by(applicant_id=env["applicant"].id, job_id=job_id)
+        ).one()
         assert row.status == "applied"
         assert row.cover_letter == "committed before response"
     finally:

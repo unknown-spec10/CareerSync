@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -150,7 +150,9 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
     assert first_body["profile_synced"] is True
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     uploads.persist_parse_result(
         applicant,
         {
@@ -160,7 +162,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
         },
         db,
     )
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     record.llm_provenance = {"summary": "user_edited"}
     db.commit()
 
@@ -180,7 +182,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
 
     # Master profile must remain untouched.
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "accepted"
     assert record.normalized["summary"] == "Hand-edited master summary"
     assert record.llm_provenance == {"summary": "user_edited"}
@@ -212,7 +214,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
     assert third_body["is_primary"] is True
 
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "processing"
     assert len(env["client"].get("/api/student/resumes").json()["resumes"]) == 3
 
@@ -228,7 +230,7 @@ def test_same_filename_different_bytes_disambiguates_storage_path(env):
     assert len(resumes) == 2
 
     db = env["db"]
-    rows = db.query(Upload).filter(Upload.file_type == "resume").all()
+    rows = db.scalars(select(Upload).where(Upload.file_type == "resume")).all()
     paths = {row.storage_path for row in rows}
     assert len(paths) == 2
     for path in paths:
@@ -351,7 +353,7 @@ def test_delete_soft_archives_referenced_resume_and_hard_deletes_unreferenced(en
 
     db = env["db"]
     db.expire_all()
-    row1 = db.query(Upload).filter_by(id=r1["upload_id"]).one()
+    row1 = db.scalars(select(Upload).filter_by(id=r1["upload_id"])).one()
     assert row1.archived_at is not None
     assert row1.is_primary is False
     assert (env["storage_root"] / row1.storage_path).exists()
@@ -369,14 +371,14 @@ def test_delete_soft_archives_referenced_resume_and_hard_deletes_unreferenced(en
     assert resumes[0]["is_primary"] is True
 
     # Delete r2 (unreferenced): must hard-delete DB row and storage file.
-    row2_path = db.query(Upload).filter_by(id=r2["upload_id"]).one().storage_path
+    row2_path = db.scalars(select(Upload).filter_by(id=r2["upload_id"])).one().storage_path
     del_r2 = env["client"].delete(f"/api/student/resumes/{r2['upload_id']}")
     assert del_r2.status_code == 200, del_r2.text
     assert del_r2.json()["archived"] is False
     assert del_r2.json()["new_primary_id"] is None
 
     db.expire_all()
-    assert db.query(Upload).filter_by(id=r2["upload_id"]).first() is None
+    assert db.scalars(select(Upload).filter_by(id=r2["upload_id"])).first() is None
     assert not (env["storage_root"] / row2_path).exists()
 
 
@@ -419,7 +421,9 @@ def test_library_only_upload_skips_marksheets_and_preserves_master_metadata(env)
     assert first.status_code == 200, first.text
     first_body = first.json()
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     uploads.persist_parse_result(
         applicant,
         {
@@ -462,8 +466,10 @@ def test_failed_parse_retry_defaults_to_syncing_profile(env):
     assert first.status_code == 200, first.text
     first_body = first.json()
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).first()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).first()
     if record is None:
         record = LLMParsedRecord(
             applicant_id=applicant.id,
@@ -485,7 +491,7 @@ def test_failed_parse_retry_defaults_to_syncing_profile(env):
     body = retry.json()
     assert body["profile_synced"] is True
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "processing"
 
 
@@ -502,7 +508,7 @@ def test_reupload_of_archived_resume_creates_new_row_and_keeps_history(env):
 
     db = env["db"]
     db.expire_all()
-    archived_row = db.query(Upload).filter_by(id=first_body["upload_id"]).one()
+    archived_row = db.scalars(select(Upload).filter_by(id=first_body["upload_id"])).one()
     original_created_at = archived_row.created_at
     original_label = archived_row.label
 
@@ -514,7 +520,7 @@ def test_reupload_of_archived_resume_creates_new_row_and_keeps_history(env):
     assert again_body["label"] == "New Label"
 
     db.expire_all()
-    old_row = db.query(Upload).filter_by(id=first_body["upload_id"]).one()
+    old_row = db.scalars(select(Upload).filter_by(id=first_body["upload_id"])).one()
     assert old_row.archived_at is not None
     assert old_row.label == original_label
     assert old_row.created_at == original_created_at

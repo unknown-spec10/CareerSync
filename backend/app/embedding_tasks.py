@@ -54,11 +54,11 @@ def _mark_parse_failed(db, applicant_id: str, applicant: Applicant | None) -> No
         logger.exception("Could not mark the parse as failed for %s", applicant_id)
 
 
-def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
+def parse_resume_task(applicant_id: str) -> dict[str, Any]:
     """Parse resume, persist normalized output, and chain embedding→recommendation tasks.
 
-    Uses the redesigned async pipeline (run_parse_async) with a DB session for
-    two-pass skill normalization. Only triggers recommendations for AUTO_ACCEPT parses.
+    Uses the redesigned async pipeline (run_parse_async). Only triggers
+    recommendations for AUTO_ACCEPT parses.
     """
     import asyncio
 
@@ -125,7 +125,7 @@ def parse_resume_task(applicant_id: str, applicant_dir: str) -> dict[str, Any]:
                 }
 
             # Run the new async pipeline in a fresh event loop (we're in a sync background thread)
-            parsed_result = asyncio.run(parser.run_parse_async(str(p), applicant_id, db_session=db))
+            parsed_result = asyncio.run(parser.run_parse_async(str(p), applicant_id))
 
         # Unrecognised skills are appended to the curation queue by the parser. They are
         # deliberately NOT expanded into the taxonomy here: that requires outbound Google

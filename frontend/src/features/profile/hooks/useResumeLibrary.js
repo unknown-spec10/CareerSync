@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../../shared/api/api'
+import {
+  CACHE_KEYS,
+  fetchCachedQuery,
+  invalidate,
+  useCachedQuery,
+} from '../../../shared/hooks/useCachedQuery'
 import { fetchStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { getApiError } from '../../../shared/utils/apiError'
 
@@ -29,17 +35,48 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
   const [mutatingId, setMutatingId] = useState(null)
   const [generating, setGenerating] = useState(false)
 
+  const { data: cachedData, error: cachedError } = useCachedQuery(
+    CACHE_KEYS.studentResumes,
+    fetchStudentResumes,
+    { enabled }
+  )
+
+  useEffect(() => {
+    if (!enabled) return
+    if (cachedError) {
+      setError(getApiError(cachedError, 'Unable to load your resume library.'))
+      return
+    }
+    if (!cachedData) return
+    setResumes(sortResumes(cachedData.resumes))
+    if (cachedData.maxResumes !== null) {
+      setMaxResumes(cachedData.maxResumes)
+    }
+    setError('')
+  }, [enabled, cachedData, cachedError])
+
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
       if (!enabled) return []
       if (!silent) setLoading(true)
+      invalidate(CACHE_KEYS.studentResumes)
       try {
-        const { resumes: fetchedResumes, maxResumes: fetchedMaxResumes } =
-          await fetchStudentResumes()
-        const items = sortResumes(fetchedResumes)
+        // fetchCachedQuery rejects with the original error (unlike refetch,
+        // which records the error and resolves undefined), so the API detail is
+        // preserved and the retry path also clears a previously stuck error.
+        const fetched = await fetchCachedQuery(
+          CACHE_KEYS.studentResumes,
+          fetchStudentResumes,
+          { force: true }
+        )
+        if (!fetched) {
+          if (!silent) setError('Unable to load your resume library.')
+          return []
+        }
+        const items = sortResumes(fetched.resumes)
         setResumes(items)
-        if (fetchedMaxResumes !== null) {
-          setMaxResumes(fetchedMaxResumes)
+        if (fetched.maxResumes !== null) {
+          setMaxResumes(fetched.maxResumes)
         }
         setError('')
         return items
@@ -55,11 +92,6 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     [enabled]
   )
 
-  useEffect(() => {
-    if (!enabled) return
-    refresh({ silent: true })
-  }, [enabled, refresh])
-
   const renameResume = useCallback(async (uploadId, label) => {
     setMutatingId(uploadId)
     try {
@@ -70,6 +102,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
           sortResumes(prev.map((item) => (item.id === uploadId ? { ...item, ...updated } : item)))
         )
       }
+      invalidate(CACHE_KEYS.studentResumes)
       return { ok: true, data: updated }
     } catch (err) {
       return { ok: false, error: getApiError(err, 'Could not rename this resume.') }
@@ -93,6 +126,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
             )
           )
         )
+        invalidate(CACHE_KEYS.studentResumes)
         await onPrimaryChanged?.()
         return { ok: true, data: updated }
       } catch (err) {
@@ -122,6 +156,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
               )
           )
         )
+        invalidate(CACHE_KEYS.studentResumes)
         await onPrimaryChanged?.()
         return { ok: true, data: result }
       } catch (err) {
@@ -147,6 +182,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
               : withoutDup
             return sortResumes([created, ...normalized])
           })
+          invalidate(CACHE_KEYS.studentResumes)
           if (created.is_primary) {
             await onPrimaryChanged?.()
           }
@@ -161,6 +197,44 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     [onPrimaryChanged]
   )
 
+  const previewResume = useCallback(async (payload) => {
+    try {
+      const response = await api.post('/api/student/resumes/preview', payload, {
+        responseType: 'blob',
+        invalidateCache: false,
+      })
+      const rawCount =
+        response?.headers?.['x-resume-page-count'] ??
+        response?.headers?.['X-Resume-Page-Count'] ??
+        null
+      const parsedCount = rawCount != null ? Number.parseInt(String(rawCount), 10) : NaN
+      const pageCount = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : null
+      const blob =
+        response?.data instanceof Blob
+          ? response.data
+          : new Blob([response?.data || ''], { type: 'application/pdf' })
+      return { ok: true, blob, pageCount }
+    } catch (err) {
+      let detail = null
+      const errorData = err?.response?.data
+      if (errorData instanceof Blob) {
+        try {
+          const text = await errorData.text()
+          const parsed = JSON.parse(text)
+          if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
+            detail = parsed.detail
+          }
+        } catch {
+          // Non-JSON blob error; fall back to getApiError
+        }
+      }
+      return {
+        ok: false,
+        error: detail || getApiError(err, 'Could not render PDF preview.'),
+      }
+    }
+  }, [])
+
   return {
     resumes,
     maxResumes,
@@ -173,5 +247,6 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     setPrimaryResume,
     deleteResume,
     generateResume,
+    previewResume,
   }
 }

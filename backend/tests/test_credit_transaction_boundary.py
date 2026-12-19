@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -87,13 +87,14 @@ def _persisted(account_id: int):
     """Read the committed state through a session that did not do the writing."""
     fresh = TestingSessionLocal()
     try:
-        balance = fresh.query(CreditAccount).filter_by(id=account_id).one().current_credits
-        rows = (
-            fresh.query(CreditTransaction)
+        balance = (
+            fresh.scalars(select(CreditAccount).filter_by(id=account_id)).one().current_credits
+        )
+        rows = fresh.scalars(
+            select(CreditTransaction)
             .filter_by(account_id=account_id)
             .order_by(CreditTransaction.id)
-            .all()
-        )
+        ).all()
         return balance, rows
     finally:
         fresh.close()
@@ -146,7 +147,12 @@ def test_a_caller_can_commit_a_spend_and_its_own_write_together(db):
     assert [row.transaction_type for row in rows] == ["spend"]
     fresh = TestingSessionLocal()
     try:
-        assert fresh.query(AuditLog).filter_by(action="spend_recorded").count() == 1
+        assert (
+            fresh.scalar(
+                select(func.count()).select_from(AuditLog).filter_by(action="spend_recorded")
+            )
+            == 1
+        )
     finally:
         fresh.close()
 
@@ -227,7 +233,7 @@ def test_an_admin_adjustment_and_its_audit_row_commit_together(db):
     assert [row.transaction_type for row in rows] == ["bonus"]
     fresh = TestingSessionLocal()
     try:
-        audit = fresh.query(AuditLog).filter_by(action="admin_credit_adjust").one()
+        audit = fresh.scalars(select(AuditLog).filter_by(action="admin_credit_adjust")).one()
         assert audit.target_id == account.id
         assert audit.details["amount"] == 5
     finally:
@@ -253,6 +259,11 @@ def test_a_failing_audit_write_rolls_the_admin_adjustment_back(db, monkeypatch):
     assert rows == []
     fresh = TestingSessionLocal()
     try:
-        assert fresh.query(AuditLog).filter_by(action="admin_credit_adjust").count() == 0
+        assert (
+            fresh.scalar(
+                select(func.count()).select_from(AuditLog).filter_by(action="admin_credit_adjust")
+            )
+            == 0
+        )
     finally:
         fresh.close()

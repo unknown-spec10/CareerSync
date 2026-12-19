@@ -457,6 +457,19 @@ MAX_TEXT_RESUME_CHARS = 30_000
 # 300 DPI OCR is memory-hungry. Cap the pages a single parse renders; the
 # remainder keeps the upload and is visible in the parse flags.
 MAX_OCR_PAGES = 5
+# Cap PDF page count before storage and during ingestion so a small compressed
+# PDF with hundreds of pages cannot exhaust worker CPU or memory.
+MAX_PDF_PAGES = 20
+# Bound external pdftotext fallback execution time so a crafted PDF cannot hang
+# a worker thread indefinitely.
+PDFTOTEXT_TIMEOUT_SECONDS = 10
+# On-demand ZIP data export guardrails: per-object/archive byte budgets bound
+# single-instance memory, and EXPORT_STORAGE_READ_WORKERS caps how many stored
+# binary objects are fetched concurrently when building an archive.
+MAX_EXPORT_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB per stored binary file
+MAX_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MiB total binary budget
+EXPORT_SPOOL_THRESHOLD_BYTES = 5 * 1024 * 1024  # spill ZIP to disk above 5 MiB
+EXPORT_STORAGE_READ_WORKERS = 4  # cap concurrent storage reads to bound memory
 # Only formats the ingest layer actually handles: text/table PDFs, DOCX, and plain text.
 # `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
 # the OCR-capable image formats are deliberately not offered until the OCR stack ships with

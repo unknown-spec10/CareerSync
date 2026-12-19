@@ -41,6 +41,7 @@ from .ai_guru import (
     answer_ai_guru_question,
     build_practice_links,
     build_session_links,
+    enrich_technical_skills,
     fetch_scored_session_summaries,
     generate_live_ai_guru_profile,
 )
@@ -274,7 +275,7 @@ def _created_response(session: LiveSession, problem: LiveProblem, language: str)
     )
 
 
-def _suggested_slug(applicant, db: DBSession) -> str | None:
+def _suggested_slug(applicant) -> str | None:
     """Soft lobby hint from the parsed resume (Decision 5): a suggestion,
     never a gate — and never a mislevelled one. The matched problem must
     sit inside the caller's experience band (the same junior/mid/senior
@@ -345,7 +346,7 @@ def list_problems(
     if suggested is None:
         # No skill tag matched the role (or there is no role): the resume hint
         # stays honest as a fallback, exactly as it did before the role work.
-        suggested = _suggested_slug(applicant, db)
+        suggested = _suggested_slug(applicant)
 
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}
@@ -1191,13 +1192,19 @@ def _call_generate_live_ai_guru_profile(
 def _enrich_ai_guru_profile(
     profile: dict, scored_sessions: Sequence[ScoredSessionSummary | LiveSession]
 ) -> dict:
-    """Attach deterministic practice_links and session_links without mutating
-    the stored profile JSON or reshaping minimal test fixtures."""
+    """Attach deterministic practice_links, session_links, and rubric-backed
+    per-skill trajectory entries without mutating the stored profile JSON or
+    reshaping minimal test fixtures."""
     out = dict(profile)
     if out.get("weaknesses"):
         out["practice_links"] = build_practice_links(out["weaknesses"])
-    if out.get("technical_skills") and scored_sessions:
+    if scored_sessions:
         out["session_links"] = build_session_links(scored_sessions)
+        # Enrich even when the stored profile omitted technical_skills or left it
+        # empty: persisted debrief rubrics still provide grounded skills.
+        enriched_skills = enrich_technical_skills(out.get("technical_skills"), scored_sessions)
+        if enriched_skills or "technical_skills" in out:
+            out["technical_skills"] = enriched_skills
     return out
 
 

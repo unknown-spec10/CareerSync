@@ -54,7 +54,6 @@ const ScratchpadPane = memo(function ScratchpadPane({
       </div>
       <textarea
         id="interview-scratchpad"
-        aria-label={isBehavioral ? 'Story notes' : 'Design notes'}
         value={code}
         onChange={handleChange}
         disabled={disabled}

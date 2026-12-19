@@ -71,7 +71,7 @@ def get_recommendations(
         return _response(split_present([], purpose, more_offset, more_limit), purpose)
 
     reranked = rerank_scored(
-        applicant, ranked, db, purpose=rerank_purpose, interview_score=interview_score
+        applicant, ranked, purpose=rerank_purpose, interview_score=interview_score
     )
     # Bound what this run stores and serves: the top `MAX_PERSISTED_RECOMMENDATIONS`
     # by rerank order. Everything a client can page to today is below the cap.
@@ -91,7 +91,7 @@ def get_recommendations(
     if purpose == "jobs":
         persist_recommendations(applicant, reranked, db)
 
-    return _present(applicant_id, db, reranked, purpose, more_offset, more_limit)
+    return _present(db, reranked, purpose, more_offset, more_limit)
 
 
 def _shape_entry(
@@ -142,7 +142,6 @@ def _response(split: dict[str, Any], purpose: str) -> dict[str, Any]:
 
 
 def _present(
-    applicant_id: int,
     db: Session,
     reranked: list[dict],
     purpose: str,

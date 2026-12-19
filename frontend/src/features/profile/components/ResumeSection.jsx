@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileText,
+  Info,
   Pencil,
   Plus,
   ShieldCheck,
@@ -23,6 +24,7 @@ import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import Heading from '../../../shared/components/Heading'
 import { resumeDownloadUrl } from '../../../shared/api/endpoints'
+import { isStarterTemplateSummary } from '../utils/resumeTemplates'
 import ScorecardSection from './ScorecardSection'
 
 const formatUploadDate = (iso) => {
@@ -83,6 +85,15 @@ export default function ResumeSection({
   const [renamingId, setRenamingId] = useState(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const summaryTextareaRef = useRef(null)
+
+  const isStarterSummary = editing && isStarterTemplateSummary(summaryDraft)
+  const showSummarySection = !loadingResumeData && (editing || Boolean(resumeData?.summary))
+
+  const handleClearSummary = () => {
+    onSummaryChange?.('')
+    summaryTextareaRef.current?.focus()
+  }
 
   const isServerProcessing = parseStatus === 'processing'
   const isServerFailed = parseStatus === 'failed'
@@ -231,8 +242,12 @@ export default function ResumeSection({
               <button
                 type="button"
                 onClick={onOpenBuilderModal}
-                disabled={uploadBusy || atCap}
-                title={atCap ? `Maximum of ${maxResumes} active resumes reached` : undefined}
+                disabled={uploadBusy}
+                title={
+                  atCap
+                    ? `Library at ${maxResumes}-resume limit — you can still preview tailored PDFs`
+                    : undefined
+                }
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
@@ -479,7 +494,7 @@ export default function ResumeSection({
                     <button
                       type="button"
                       onClick={onOpenBuilderModal}
-                      disabled={uploadBusy || atCap}
+                      disabled={uploadBusy}
                       className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <Sparkles className="w-4 h-4" aria-hidden="true" />
@@ -512,7 +527,7 @@ export default function ResumeSection({
           </div>
 
           {/* Master Profile ATS Score Card Sub-section */}
-          {hasParsedResume && (
+          {(scorecard?.data || (scorecard?.error && !scorecard?.loading)) && (
             <div className="pt-6 border-t border-hairline space-y-6">
               <ScorecardSection
                 scorecard={scorecard.data}
@@ -526,24 +541,6 @@ export default function ResumeSection({
                 onEditSuggestion={onEditSuggestion}
                 onExportTailoredPdf={onOpenBuilderModal}
               />
-
-              {(editing || resumeData?.summary) && (
-                <div id="resume-summary" className="scroll-mt-24">
-                  <Heading level={3} variant="subsection" className="mb-2">Summary</Heading>
-                  {editing && onSummaryChange ? (
-                    <textarea
-                      rows={3}
-                      value={summaryDraft}
-                      onChange={(e) => onSummaryChange(e.target.value)}
-                      placeholder="Write a concise 2-3 sentence professional summary highlighting your target role, skills, and impact..."
-                      aria-label="Professional summary"
-                      className="app-textarea w-full text-body"
-                    />
-                  ) : (
-                    <p className="text-body text-ink-muted">{resumeData.summary}</p>
-                  )}
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -565,7 +562,7 @@ export default function ResumeSection({
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             {renderAddButton('Upload Resume')}
-            {onStartManualBuild && (
+            {onStartManualBuild && !editing && (
               <button
                 type="button"
                 onClick={onStartManualBuild}
@@ -588,6 +585,45 @@ export default function ResumeSection({
               </FileUploadButton>
             )}
           </div>
+        </div>
+      )}
+
+      {showSummarySection && (
+        <div id="resume-summary" className="mt-6 pt-6 border-t border-hairline scroll-mt-24">
+          <Heading level={3} variant="subsection" className="mb-2">Summary</Heading>
+          {editing && onSummaryChange ? (
+            <div className="space-y-2.5">
+              {isStarterSummary && (
+                <div
+                  role="status"
+                  className="flex items-center justify-between gap-3 rounded-card border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-caption text-warning-ink"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Info className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
+                    <p>Starter template draft — customize before saving to your profile or exporting a PDF.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearSummary}
+                    className="shrink-0 rounded px-2 py-1 text-caption font-semibold text-warning-ink hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+              <textarea
+                ref={summaryTextareaRef}
+                rows={3}
+                value={summaryDraft}
+                onChange={(e) => onSummaryChange(e.target.value)}
+                placeholder="Write a concise 2-3 sentence professional summary highlighting your target role, skills, and impact..."
+                aria-label="Professional summary"
+                className="app-textarea w-full text-body"
+              />
+            </div>
+          ) : (
+            <p className="text-body text-ink-muted">{resumeData.summary}</p>
+          )}
         </div>
       )}
 

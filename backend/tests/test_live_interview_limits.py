@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.api_deps import get_db as live_get_db
@@ -110,7 +110,7 @@ def env(monkeypatch):
         live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: {"ok": True}
     )
 
-    holder = {"user": db.query(User).filter(User.id == STUDENT_ID).first()}
+    holder = {"user": db.scalars(select(User).where(User.id == STUDENT_ID)).first()}
     previous_overrides = dict(app.dependency_overrides)
 
     def override_db():
@@ -174,7 +174,10 @@ def test_events_rapid_batches_hit_rate_limit_429(env):
     assert statuses[:max_req] == [200] * max_req
     assert statuses[max_req:] == [429] * (25 - max_req)
     db.expire_all()
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == max_req
+    assert (
+        db.scalar(select(func.count()).select_from(LiveSessionEvent).filter_by(session_id=sid))
+        == max_req
+    )
 
 
 def test_events_per_session_cap_rejects_batch_without_partial_inserts(env, monkeypatch):
@@ -198,7 +201,9 @@ def test_events_per_session_cap_rejects_batch_without_partial_inserts(env, monke
     assert over_cap.status_code == 429
     assert "event limit" in over_cap.json()["detail"].lower()
     db.expire_all()
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == 3
+    assert (
+        db.scalar(select(func.count()).select_from(LiveSessionEvent).filter_by(session_id=sid)) == 3
+    )
 
     # Exact-fit batch of 2 -> 5/5 used.
     exact = client.post(
@@ -207,7 +212,9 @@ def test_events_per_session_cap_rejects_batch_without_partial_inserts(env, monke
     )
     assert exact.status_code == 200, exact.text
     db.expire_all()
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == 5
+    assert (
+        db.scalar(select(func.count()).select_from(LiveSessionEvent).filter_by(session_id=sid)) == 5
+    )
 
     # One more event -> 429.
     extra = client.post(
@@ -278,7 +285,7 @@ def test_execute_pacing_and_per_session_cap(env, monkeypatch):
 
     # Backdate the CODE_RUN event so pacing passes, then reach MAX_EXECUTES_PER_SESSION.
     db.expire_all()
-    for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="CODE_RUN").all():
+    for ev in db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="CODE_RUN")).all():
         ev.created_at = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
 
@@ -289,7 +296,7 @@ def test_execute_pacing_and_per_session_cap(env, monkeypatch):
     assert second.status_code == 200, second.text
 
     db.expire_all()
-    for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="CODE_RUN").all():
+    for ev in db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="CODE_RUN")).all():
         ev.created_at = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
 
@@ -412,9 +419,11 @@ def test_retry_eval_enforces_cumulative_cap_across_resets(env, monkeypatch):
     assert retry_statuses[max_retries:] == [429, 429]
 
     db.expire_all()
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid, type="EVAL_RETRY").count() == (
-        max_retries
-    )
+    assert db.scalar(
+        select(func.count())
+        .select_from(LiveSessionEvent)
+        .filter_by(session_id=sid, type="EVAL_RETRY")
+    ) == (max_retries)
 
 
 def test_invalid_requests_do_not_spend_rate_limit_or_retry_quota(env, monkeypatch):
@@ -466,7 +475,7 @@ def test_invalid_requests_do_not_spend_rate_limit_or_retry_quota(env, monkeypatc
     assert client.post(f"/api/live-interview/{sid}/retry-eval").status_code == 409
 
     # 403 from another user must not exhaust owner's quota.
-    env["holder"]["user"] = db.query(User).filter(User.id == OTHER_ID).first()
+    env["holder"]["user"] = db.scalars(select(User).where(User.id == OTHER_ID)).first()
     assert (
         client.post(
             f"/api/live-interview/{sid}/events", json={"events": [_snapshot_event(0)]}
@@ -482,7 +491,7 @@ def test_invalid_requests_do_not_spend_rate_limit_or_retry_quota(env, monkeypatc
     assert client.post(f"/api/live-interview/{sid}/retry-eval").status_code == 403
 
     # Restore owner, start session, and verify first valid /events and /execute still succeed!
-    env["holder"]["user"] = db.query(User).filter(User.id == STUDENT_ID).first()
+    env["holder"]["user"] = db.scalars(select(User).where(User.id == STUDENT_ID)).first()
     assert client.post(f"/api/live-interview/{sid}/start").status_code == 200
 
     assert (

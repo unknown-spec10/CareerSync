@@ -60,7 +60,7 @@ class ConfidenceScorer:
 
         return round(score, 4)
 
-    def score_education(self, education_data: dict[str, Any], resume_word_count: int = 0) -> float:
+    def score_education(self, education_data: dict[str, Any]) -> float:
         """
         Score based on completeness of education entries.
         CGPA/grade is a critical field — missing grade caps section confidence at 0.70.
@@ -238,7 +238,7 @@ class ConfidenceScorer:
         """
         scores = {
             "contact": self.score_contact(contact),
-            "education": self.score_education(education, resume_word_count),
+            "education": self.score_education(education),
             "experience": self.score_experience(experience, resume_word_count),
             "skills": self.score_skills(skills),
             "projects": self.score_projects(projects),

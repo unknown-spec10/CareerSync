@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -93,16 +95,16 @@ class User(Base):
     )
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="user", uselist=False, cascade="all, delete-orphan"
     )
-    employer: Mapped[Optional["Employer"]] = relationship(
+    employer: Mapped[Employer | None] = relationship(
         "Employer", back_populates="user", uselist=False, cascade="all, delete-orphan"
     )
-    audit_logs: Mapped[list["AuditLog"]] = relationship(
+    audit_logs: Mapped[list[AuditLog]] = relationship(
         "AuditLog", back_populates="user", cascade="all, delete-orphan"
     )
-    human_reviews: Mapped[list["HumanReview"]] = relationship(
+    human_reviews: Mapped[list[HumanReview]] = relationship(
         "HumanReview", back_populates="reviewer", foreign_keys="HumanReview.reviewer_id"
     )
 
@@ -146,35 +148,35 @@ class Applicant(Base):
     )
 
     # Relationships
-    user: Mapped[Optional["User"]] = relationship("User", back_populates="applicant")
-    uploads: Mapped[list["Upload"]] = relationship(
+    user: Mapped[User | None] = relationship("User", back_populates="applicant")
+    uploads: Mapped[list[Upload]] = relationship(
         "Upload", back_populates="applicant", cascade="all, delete-orphan"
     )
-    parsed_record: Mapped[Optional["LLMParsedRecord"]] = relationship(
+    parsed_record: Mapped[LLMParsedRecord | None] = relationship(
         "LLMParsedRecord", back_populates="applicant", uselist=False, cascade="all, delete-orphan"
     )
-    job_recommendations: Mapped[list["JobRecommendation"]] = relationship(
+    job_recommendations: Mapped[list[JobRecommendation]] = relationship(
         "JobRecommendation", back_populates="applicant", cascade="all, delete-orphan"
     )
-    job_applications: Mapped[list["JobApplication"]] = relationship(
+    job_applications: Mapped[list[JobApplication]] = relationship(
         "JobApplication", back_populates="applicant", cascade="all, delete-orphan"
     )
-    human_reviews: Mapped[list["HumanReview"]] = relationship(
+    human_reviews: Mapped[list[HumanReview]] = relationship(
         "HumanReview", back_populates="applicant", cascade="all, delete-orphan"
     )
-    interview_sessions: Mapped[list["InterviewSession"]] = relationship(
+    interview_sessions: Mapped[list[InterviewSession]] = relationship(
         "InterviewSession", back_populates="applicant", cascade="all, delete-orphan"
     )
-    live_sessions: Mapped[list["LiveSession"]] = relationship(
+    live_sessions: Mapped[list[LiveSession]] = relationship(
         "LiveSession", back_populates="applicant", cascade="all, delete-orphan"
     )
-    ai_guru_coach_messages: Mapped[list["AiGuruCoachMessage"]] = relationship(
+    ai_guru_coach_messages: Mapped[list[AiGuruCoachMessage]] = relationship(
         "AiGuruCoachMessage", back_populates="applicant", cascade="all, delete-orphan"
     )
-    learning_paths: Mapped[list["LearningPath"]] = relationship(
+    learning_paths: Mapped[list[LearningPath]] = relationship(
         "LearningPath", back_populates="applicant", cascade="all, delete-orphan"
     )
-    credit_account: Mapped[Optional["CreditAccount"]] = relationship(
+    credit_account: Mapped[CreditAccount | None] = relationship(
         "CreditAccount", uselist=False, cascade="all, delete-orphan"
     )
 
@@ -209,7 +211,7 @@ class Upload(Base):
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship("Applicant", back_populates="uploads")
+    applicant: Mapped[Applicant | None] = relationship("Applicant", back_populates="uploads")
 
     __table_args__ = (
         # Name must match ensure_schema_shims()'s CREATE UNIQUE INDEX ... IF NOT EXISTS.
@@ -253,13 +255,13 @@ class Employer(Base):
     )
 
     # Relationships
-    user: Mapped[Optional["User"]] = relationship("User", back_populates="employer")
+    user: Mapped[User | None] = relationship("User", back_populates="employer")
     # Deliberately no `delete-orphan`: deleting a user account must not silently take the
     # company's job listings with it, because each job cascades on to every applicant's
     # `job_applications` and `job_recommendations` rows. `admin_delete_user` refuses while
     # the employer still owns jobs; the FK cascade remains the DB-level backstop for a
     # deliberate, checked deletion.
-    jobs: Mapped[list["Job"]] = relationship("Job", back_populates="employer")
+    jobs: Mapped[list[Job]] = relationship("Job", back_populates="employer")
 
 
 # ============================================================
@@ -311,7 +313,7 @@ class AuditLog(Base):
     )
 
     # Relationships
-    user: Mapped[Optional["User"]] = relationship("User", back_populates="audit_logs")
+    user: Mapped[User | None] = relationship("User", back_populates="audit_logs")
 
 
 class SystemConfiguration(Base):
