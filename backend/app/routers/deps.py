@@ -457,17 +457,14 @@ def authorize_applicant_access(db: Session, current_user, applicant, employer_sc
     )
 
 
-async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_MB):
-    """Validate uploaded file size"""
+def _measure_upload_file_size(file: UploadFile) -> int:
+    file.file.seek(0, 2)  # Seek to end
+    size = file.file.tell()  # Get size in bytes
+    file.file.seek(0)  # Reset to beginning
+    return size
 
-    def _measure_size() -> int:
-        file.file.seek(0, 2)  # Seek to end
-        size = file.file.tell()  # Get size in bytes
-        file.file.seek(0)  # Reset to beginning
-        return size
 
-    file_size = await asyncio.to_thread(_measure_size)
-
+def _check_file_size(file_size: int, max_size_mb: int) -> bool:
     max_size_bytes = max_size_mb * 1024 * 1024
     if file_size > max_size_bytes:
         raise HTTPException(
@@ -475,6 +472,18 @@ async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_
             detail=f"File size exceeds maximum allowed size of {max_size_mb}MB",
         )
     return True
+
+
+def validate_file_size_sync(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_MB) -> bool:
+    """Validate uploaded file size synchronously (for sync FastAPI routes)."""
+    file_size = _measure_upload_file_size(file)
+    return _check_file_size(file_size, max_size_mb)
+
+
+async def validate_file_size(file: UploadFile, max_size_mb: int = MAX_FILE_SIZE_MB):
+    """Validate uploaded file size"""
+    file_size = await asyncio.to_thread(_measure_upload_file_size, file)
+    return _check_file_size(file_size, max_size_mb)
 
 
 DATA_ROOT = resolve_storage_path(settings.FILE_STORAGE_PATH)
