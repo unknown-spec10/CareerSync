@@ -213,11 +213,11 @@ def test_both_paths_persist_identical_state_for_pending_review(
     sync_id = "app_parity_sync"
     background_applicant = _add_applicant(db, background_id)
     sync_applicant = _add_applicant(db, sync_id, user_id=SECOND_OWNER_ID)
-    background_dir = _make_resume_dir(tmp_path, background_id)
+    _make_resume_dir(tmp_path, background_id)
     _make_resume_dir(tmp_path, sync_id)
 
     # Path 1 — the background task, exactly as BackgroundTasks would call it.
-    background_outcome = embedding_tasks.parse_resume_task(background_id, background_dir)
+    background_outcome = embedding_tasks.parse_resume_task(background_id)
     assert background_outcome["ok"] is True, background_outcome
     assert background_outcome["status"] == PARSE_STATUS_PENDING_REVIEW
 
@@ -344,7 +344,7 @@ def test_sync_parse_failure_response_carries_a_failed_status(db, owner, monkeypa
     monkeypatch.setattr(
         embedding_tasks,
         "parse_resume_task",
-        lambda _applicant_id, _applicant_dir: {
+        lambda _applicant_id: {
             "ok": False,
             "reason": "applicant_dir_not_found",
             "applicant_id": sync_id,

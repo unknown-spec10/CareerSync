@@ -44,7 +44,7 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(embedding_tasks, "SessionLocal", TestingSessionLocal)
 
-    async def fake_run_parse_async(self, applicant_root, applicant_id, db_session=None):
+    async def fake_run_parse_async(self, applicant_root, applicant_id):
         return {
             "applicant_id": applicant_id,
             "normalized": {"skills": [{"name": "Python"}]},
@@ -90,7 +90,7 @@ def env(tmp_path, monkeypatch):
 
 
 def test_an_accepted_parse_embeds_once_and_skips_the_duplicate_task(env):
-    result = embedding_tasks.parse_resume_task("app_" + "b" * 32, "ignored")
+    result = embedding_tasks.parse_resume_task("app_" + "b" * 32)
 
     assert result["ok"] is True
     assert result["status"] == "accepted"
@@ -104,7 +104,7 @@ def test_a_failing_recommendation_chain_keeps_the_parse_accepted(env, monkeypatc
 
     monkeypatch.setattr(embedding_tasks, "generate_recommendations_task", _boom)
 
-    result = embedding_tasks.parse_resume_task("app_" + "b" * 32, "ignored")
+    result = embedding_tasks.parse_resume_task("app_" + "b" * 32)
 
     assert result["ok"] is True
     assert result["status"] == "accepted"

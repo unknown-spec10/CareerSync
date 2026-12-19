@@ -105,7 +105,7 @@ def test_dispatch_queues_the_parse_task_on_real_background_tasks():
     assert len(background_tasks.tasks) == 1
     task = background_tasks.tasks[0]
     assert task.func is embedding_tasks.parse_resume_task
-    assert task.args == ("app_queued", "/tmp/app_queued")
+    assert task.args == ("app_queued",)
 
 
 def _stored_text_resume(tmp_path: Path, text: str, name: str = "cv.txt") -> str:
@@ -139,7 +139,7 @@ def test_dispatch_queues_a_small_stored_text_resume(tmp_path):
     assert task_id == "app_stored"
     assert len(background_tasks.tasks) == 1
     assert background_tasks.tasks[0].func is embedding_tasks.parse_resume_task
-    assert background_tasks.tasks[0].args == ("app_stored", applicant_dir)
+    assert background_tasks.tasks[0].args == ("app_stored",)
 
 
 def test_dispatch_follows_the_pointer_past_a_stale_oversized_file(tmp_path):
@@ -233,8 +233,8 @@ def parse_env(monkeypatch, tmp_path):
 
     calls = {"parser": [], "embedding": [], "recommendations": [], "precompute": []}
 
-    async def fake_run_parse_async(self, applicant_root, applicant_id_arg, db_session=None):
-        calls["parser"].append((applicant_root, applicant_id_arg, db_session is not None))
+    async def fake_run_parse_async(self, applicant_root, applicant_id_arg):
+        calls["parser"].append((applicant_root, applicant_id_arg))
         return dict(ACCEPTED_RESULT)
 
     @contextlib.contextmanager
@@ -283,20 +283,17 @@ def parse_env(monkeypatch, tmp_path):
 def test_parse_resume_task_persists_an_accepted_record(parse_env):
     db_applicant_id = parse_env["applicant_db_id"]
 
-    result = embedding_tasks.parse_resume_task(
-        parse_env["applicant_id"], str(parse_env["tmp_path"])
-    )
+    result = embedding_tasks.parse_resume_task(parse_env["applicant_id"])
 
     assert result["ok"] is True, result
     assert result["status"] == "accepted"
     assert result["db_applicant_id"] == db_applicant_id
     assert result["overall_confidence"] == 0.95
 
-    # The async parser was actually awaited with a DB session (two-pass normalisation).
+    # The async parser was actually awaited with the applicant directory and id.
     assert len(parse_env["calls"]["parser"]) == 1
-    _, parser_applicant_id, had_session = parse_env["calls"]["parser"][0]
+    _, parser_applicant_id = parse_env["calls"]["parser"][0]
     assert parser_applicant_id == parse_env["applicant_id"]
-    assert had_session is True
 
     db = TestingSessionLocal()
     try:
@@ -331,7 +328,7 @@ def test_parse_resume_task_persists_an_accepted_record(parse_env):
 
 def test_parse_resume_task_reports_a_missing_applicant(parse_env):
     """The placeholder row is only written for an applicant that exists."""
-    result = embedding_tasks.parse_resume_task("app_does_not_exist", str(parse_env["tmp_path"]))
+    result = embedding_tasks.parse_resume_task("app_does_not_exist")
     assert result == {
         "ok": False,
         "reason": "applicant_not_found",
@@ -376,10 +373,10 @@ def upload_env(monkeypatch, tmp_path):
     db.commit()
 
     fake_storage = _FakeStorage()
-    queued: list[tuple[str, str]] = []
+    queued: list[str] = []
 
-    def fake_parse_task(applicant_id, applicant_dir):
-        queued.append((applicant_id, applicant_dir))
+    def fake_parse_task(applicant_id):
+        queued.append(applicant_id)
         return {"ok": True, "applicant_id": applicant_id}
 
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
@@ -426,7 +423,7 @@ def test_upload_queues_a_parse_only_when_async_parse_is_enabled(
     if async_enabled:
         # dispatch returns the applicant id as the task id, and the task is queued
         assert body["parse_task_id"] == body["applicant_id"]
-        assert [entry[0] for entry in upload_env["queued"]] == [body["applicant_id"]]
+        assert upload_env["queued"] == [body["applicant_id"]]
     else:
         assert body["parse_task_id"] is None
         assert upload_env["queued"] == []

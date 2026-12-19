@@ -126,7 +126,7 @@ def test_split_sizes_per_purpose():
 
 
 def test_present_serves_the_list_once_without_a_duplicate_key():
-    out = service_module._present(1, mock_db_empty_employers(), make_reranked(12), "jobs")
+    out = service_module._present(mock_db_empty_employers(), make_reranked(12), "jobs")
 
     # The legacy full-list copy is gone; `recommended` + `more_matches` carry every row.
     assert "job_recommendations" not in out
@@ -149,20 +149,18 @@ def test_present_serves_the_list_once_without_a_duplicate_key():
 def test_present_more_matches_pagination():
     db = mock_db_empty_employers()
 
-    page = service_module._present(1, db, make_reranked(30), "jobs", more_offset=5, more_limit=5)
+    page = service_module._present(db, make_reranked(30), "jobs", more_offset=5, more_limit=5)
     assert [e["job_id"] for e in page["more_matches"]] == [16, 17, 18, 19, 20]
     assert page["more_offset"] == 5
     assert page["more_limit"] == 5
     assert page["more_total"] == 20
 
-    past_end = service_module._present(
-        1, db, make_reranked(30), "jobs", more_offset=99, more_limit=10
-    )
+    past_end = service_module._present(db, make_reranked(30), "jobs", more_offset=99, more_limit=10)
     assert past_end["more_matches"] == []
     assert past_end["more_total"] == 20
 
     clamped = service_module._present(
-        1, db, make_reranked(30), "jobs", more_offset=-3, more_limit=10**9
+        db, make_reranked(30), "jobs", more_offset=-3, more_limit=10**9
     )
     assert clamped["more_offset"] == 0
     assert clamped["more_limit"] == MORE_MATCHES_MAX_LIMIT
@@ -187,7 +185,7 @@ def _run_facade(n, purpose="jobs", **kwargs):
     ]
     captured = {}
 
-    def fake_rerank(app, scored, db, purpose="jobs", interview_score=None):
+    def fake_rerank(app, scored, purpose="jobs", interview_score=None):
         captured["purpose"] = purpose
         return [
             {

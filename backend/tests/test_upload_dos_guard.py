@@ -82,10 +82,10 @@ def env(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(resume_router, "DATA_ROOT", storage_root)
 
-    queued: list[tuple[str, str]] = []
+    queued: list[str] = []
 
-    def fake_parse_task(applicant_id, applicant_dir):
-        queued.append((applicant_id, applicant_dir))
+    def fake_parse_task(applicant_id):
+        queued.append(applicant_id)
         return {"ok": True, "applicant_id": applicant_id}
 
     # Both the background task and the inline route import this at call time.

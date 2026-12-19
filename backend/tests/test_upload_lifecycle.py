@@ -837,10 +837,10 @@ def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(en
     """When ASYNC_PARSE_ENABLED is true, upload marks processing and queues exactly one task."""
     import app.embedding_tasks as embedding_tasks
 
-    queued: list[tuple[str, str]] = []
+    queued: list[str] = []
 
-    def fake_parse_task(applicant_id: str, applicant_dir: str):
-        queued.append((applicant_id, applicant_dir))
+    def fake_parse_task(applicant_id: str):
+        queued.append(applicant_id)
         return {"ok": True, "applicant_id": applicant_id}
 
     monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", True)

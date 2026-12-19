@@ -105,6 +105,6 @@ def dispatch_parse_task(
     oversized_chars = text_resume_over_limit(applicant_dir)
     if oversized_chars is not None:
         raise ParseInputTooLarge(applicant_id, oversized_chars)
-    background_tasks.add_task(parse_resume_task, applicant_id, applicant_dir)
+    background_tasks.add_task(parse_resume_task, applicant_id)
     logger.info("Queued parse task via BackgroundTasks for applicant %s", applicant_id)
     return applicant_id

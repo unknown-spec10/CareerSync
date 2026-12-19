@@ -497,18 +497,8 @@ def test_offline_explanation_does_not_read_the_applicant_vector():
     job = MagicMock()
     job.required_skills = [{"name": "Python"}, {"name": "React"}]
 
-    session = MagicMock()
-    session.query.side_effect = AssertionError("offline explanation queried the database")
-    session.scalars.side_effect = AssertionError("offline explanation queried the database")
-    session.scalar.side_effect = AssertionError("offline explanation queried the database")
-    session.execute.side_effect = AssertionError("offline explanation queried the database")
+    text = _offline_explanation_with_embeddings(applicant, job)
 
-    text = _offline_explanation_with_embeddings(applicant, job, db=session)
-
-    session.query.assert_not_called()
-    session.scalars.assert_not_called()
-    session.scalar.assert_not_called()
-    session.execute.assert_not_called()
     assert "Python" in text and "React" in text
 
 

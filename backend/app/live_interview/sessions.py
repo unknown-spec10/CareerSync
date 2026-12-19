@@ -272,7 +272,7 @@ def _created_response(session: LiveSession, problem: LiveProblem, language: str)
     )
 
 
-def _suggested_slug(applicant, db: DBSession) -> str | None:
+def _suggested_slug(applicant) -> str | None:
     """Soft lobby hint from the parsed resume (Decision 5): a suggestion,
     never a gate — and never a mislevelled one. The matched problem must
     sit inside the caller's experience band (the same junior/mid/senior
@@ -343,7 +343,7 @@ def list_problems(
     if suggested is None:
         # No skill tag matched the role (or there is no role): the resume hint
         # stays honest as a fallback, exactly as it did before the role work.
-        suggested = _suggested_slug(applicant, db)
+        suggested = _suggested_slug(applicant)
 
     ranked_all = rank_problems(role)
     by_id = {row["id"]: row for row in ranked_all}

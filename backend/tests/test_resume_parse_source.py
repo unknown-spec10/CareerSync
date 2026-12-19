@@ -141,7 +141,7 @@ def parse_env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         embedding_tasks,
         "parse_resume_task",
-        lambda applicant_id, _dir: queued.append(applicant_id) or {"ok": True},
+        lambda applicant_id: queued.append(applicant_id) or {"ok": True},
     )
 
     def override_db():
