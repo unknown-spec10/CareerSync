@@ -445,7 +445,7 @@ describe('Interview typing isolation, debounced draft writes, and panel memoizat
       })
 
       fireEvent.click(screen.getByRole('button', { name: 'Split' }))
-      const scratchpad = screen.getByLabelText('Design notes')
+      const scratchpad = screen.getByLabelText('Scratchpad', { selector: 'textarea' })
 
       // Initial edit transitions saveStatus 'saved' -> 'idle'
       fireEvent.change(scratchpad, { target: { value: 'n' } })
