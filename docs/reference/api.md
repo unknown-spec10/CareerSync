@@ -63,10 +63,13 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/admin/audit-logs` | `admin_list_audit_logs` | admin |
+| `GET` | `/api/admin/companies` | `admin_list_tracked_companies` | admin |
+| `POST` | `/api/admin/companies` | `admin_upsert_tracked_company` | admin |
 | `GET` | `/api/admin/config` | `admin_list_config` | admin |
 | `POST` | `/api/admin/credits/adjust` | `admin_adjust_credits` | admin |
 | `GET` | `/api/admin/credits/transactions` | `admin_list_credit_transactions` | admin |
 | `GET` | `/api/admin/jobs` | `admin_list_jobs` | admin |
+| `POST` | `/api/admin/jobs/sync` | `admin_sync_external_jobs` | admin |
 | `GET` | `/api/admin/jobs/{job_id}` | `admin_get_job_detail` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/approve` | `admin_approve_job` | admin |
 | `POST` | `/api/admin/jobs/{job_id}/reject` | `admin_reject_job` | admin |
@@ -99,6 +102,8 @@ silently drift.
 |---|---|---|---|
 | `GET` | `/api/job/{job_id}` | `get_job_details` | - |
 | `GET` | `/api/jobs` | `get_jobs` | - |
+| `GET` | `/api/jobs/{job_id}` | `get_unified_job_details` | - |
+| `POST` | `/api/jobs/{job_id}/click` | `track_external_job_click` | user |
 | `GET` | `/api/student/notifications` | `list_student_notifications` | user |
 | `POST` | `/api/student/notifications/read-all` | `mark_all_student_notifications_read` | user |
 | `POST` | `/api/student/notifications/{notification_id}/read` | `mark_student_notification_read` | user |
@@ -123,6 +128,8 @@ silently drift.
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
+| `PATCH` | `/api/jobs/{job_id}/application` | `upsert_external_job_application` | user |
+| `GET` | `/api/me/applications` | `get_my_applications` | user |
 | `GET` | `/api/student/applicant` | `get_current_student_applicant` | user |
 | `GET` | `/api/student/applications/jobs` | `get_student_job_applications` | user |
 | `DELETE` | `/api/student/applications/{application_id}` | `delete_external_job_application` | user |
@@ -202,4 +209,4 @@ silently drift.
 
 ---
 
-**122 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**129 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

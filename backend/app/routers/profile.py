@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -29,6 +29,7 @@ from ..db import (
     Applicant,
     AuditLog,
     Employer,
+    ExternalJobSource,
     Job,
     JobApplication,
     LLMParsedRecord,
@@ -1035,29 +1036,69 @@ def get_current_student_applicant(
 
 def _serialize_student_application(
     app: JobApplication,
-    job: Job | None,
-    employer: Employer | None,
-    upload: Upload | None,
+    job: Job | None = None,
+    employer: Employer | None = None,
+    upload: Upload | None = None,
+    external_source: ExternalJobSource | None = None,
 ) -> dict[str, Any]:
-    is_external = app.job_id is None
+    now = utcnow()
+    is_manual_external = app.job_id is None
+    if job is not None:
+        source_type = getattr(job, "source_type", "internal") or "internal"
+        active = bool(job.status == "approved" and (job.expires_at is None or job.expires_at > now))
+        if source_type == "external":
+            active = bool(
+                active
+                and external_source is not None
+                and external_source.is_active
+                and external_source.is_india_eligible
+            )
+        job_title = job.title
+        company = employer.company_name if employer is not None else "Unknown"
+        company_id = job.employer_id
+        apply_url = (
+            external_source.apply_url
+            if source_type == "external" and external_source is not None
+            else None
+        )
+        experience_tier: str | None = getattr(job, "experience_tier", None) or "unknown"
+        location_city = job.location_city
+        location_state = job.location_state
+        work_type = job.work_type
+        job_is_active: bool | None = active
+    else:
+        source_type = "external"
+        job_title = app.external_title
+        company = app.external_company
+        company_id = None
+        apply_url = app.external_url
+        experience_tier = None
+        location_city = None
+        location_state = None
+        work_type = None
+        job_is_active = None
     return {
+        "id": app.id,
         "application_id": app.id,
         "job_id": app.job_id,
-        "is_external": is_external,
-        "job_title": (
-            app.external_title
-            if is_external
-            else (job.title if job is not None else app.external_title)
-        ),
-        "company": (
-            app.external_company
-            if is_external
-            else (employer.company_name if employer is not None else app.external_company)
-        ),
+        "is_external": is_manual_external,
+        "source_type": source_type,
+        "job_title": job_title,
+        "company": company,
+        "company_id": company_id,
+        "apply_url": apply_url,
         "cover_letter": app.cover_letter,
+        "notes": app.notes,
         "status": app.status,
+        "clicked_at": app.clicked_at.isoformat() if app.clicked_at else None,
         "applied_at": app.applied_at.isoformat() if app.applied_at else None,
         "updated_at": app.updated_at.isoformat() if app.updated_at else None,
+        "job_is_active": job_is_active,
+        "is_active": job_is_active,
+        "experience_tier": experience_tier,
+        "location_city": location_city,
+        "location_state": location_state,
+        "work_type": work_type,
         "external_url": app.external_url,
         "salary_range": app.salary_range,
         "interview_date": app.interview_date.isoformat() if app.interview_date else None,
@@ -1070,6 +1111,35 @@ def _serialize_student_application(
         ),
         "resume_filename": upload.file_name if upload is not None else None,
     }
+
+
+def _list_student_applications(
+    db: Session, current_user, status_filter: str | None = None
+) -> dict[str, Any]:
+    applicant = latest_applicant_for_user(db, current_user.id)
+    owner_conditions = [JobApplication.user_id == current_user.id]
+    if applicant is not None:
+        owner_conditions.append(JobApplication.applicant_id == applicant.id)
+
+    stmt = (
+        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
+        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+        .where(or_(*owner_conditions))
+    )
+    if status_filter:
+        normalized = "in_progress" if status_filter == "clicked" else status_filter
+        stmt = stmt.where(JobApplication.status == normalized)
+    rows = db.execute(
+        stmt.order_by(JobApplication.updated_at.desc(), JobApplication.id.desc())
+    ).all()
+    result = [
+        _serialize_student_application(app, job, employer, upload, external_source)
+        for app, job, employer, upload, external_source in rows
+    ]
+    return {"applications": result, "total": len(result)}
 
 
 def _validate_student_status_transition(old_status: str, new_status: str) -> None:
@@ -1098,25 +1168,129 @@ def get_student_job_applications(
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role("student"))],
 ):
-    """Get all job applications (internal and external) by current student."""
-    applicant = latest_applicant_for_user(db, current_user.id)
-    if not applicant:
-        return {"applications": [], "total": 0}
+    """Get all tracked applications (internal and external) for the current student."""
+    return _list_student_applications(db, current_user)
 
-    applications = db.execute(
-        select(JobApplication, Job, Employer, Upload)
-        .outerjoin(Job, JobApplication.job_id == Job.id)
-        .outerjoin(Employer, Job.employer_id == Employer.id)
-        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
-        .where(JobApplication.applicant_id == applicant.id)
-    ).all()
 
-    result = [
-        _serialize_student_application(app, job, employer, upload)
-        for app, job, employer, upload in applications
-    ]
+@router.get("/api/me/applications")
+def get_my_applications(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+    status_filter: Annotated[str | None, Query(alias="status")] = None,
+):
+    """Unified application tracker feed, including closed listings and no-resume rows."""
+    if status_filter is not None:
+        status_filter = status_filter.strip().lower()
+        if status_filter not in {
+            "saved",
+            "in_progress",
+            "clicked",
+            "applied",
+            "under_review",
+            "shortlisted",
+            "interviewing",
+            "offered",
+            "accepted",
+            "declined",
+            "rejected",
+            "withdrawn",
+        }:
+            raise HTTPException(status_code=400, detail="Invalid application status filter")
+    return _list_student_applications(db, current_user, status_filter=status_filter)
 
-    return {"applications": result, "total": len(result)}
+
+@router.patch("/api/jobs/{job_id}/application")
+def upsert_external_job_application(
+    job_id: int,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+    payload: Annotated[dict[str, Any], Body()],
+):
+    """Manually update a tracked external application status and/or notes."""
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if getattr(job, "source_type", "internal") != "external":
+        raise HTTPException(
+            status_code=400,
+            detail="Use the student application status endpoint for internal jobs.",
+        )
+    valid_statuses = {
+        "saved",
+        "in_progress",
+        "applied",
+        "under_review",
+        "shortlisted",
+        "interviewing",
+        "offered",
+        "rejected",
+        "withdrawn",
+        "accepted",
+        "declined",
+    }
+    raw_status = payload.get("status")
+    new_status = str(raw_status).strip().lower() if raw_status is not None else None
+    if new_status is not None and new_status not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=("Invalid status. Must be one of: " + ", ".join(sorted(valid_statuses))),
+        )
+    if "notes" in payload:
+        notes = payload.get("notes")
+        if notes is not None:
+            notes = str(notes).strip()
+            if len(notes) > 4000:
+                raise HTTPException(
+                    status_code=400, detail="Notes must be 4000 characters or fewer"
+                )
+            notes = notes or None
+    else:
+        notes = None
+
+    now = utcnow()
+    application = db.scalars(
+        select(JobApplication).where(
+            JobApplication.user_id == current_user.id,
+            JobApplication.job_id == job_id,
+        )
+    ).first()
+    if application is None:
+        if new_status is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        applicant = latest_applicant_for_user(db, current_user.id)
+        application = JobApplication(
+            user_id=current_user.id,
+            applicant_id=applicant.id if applicant is not None else None,
+            job_id=job_id,
+            status=new_status,
+            notes=notes,
+            applied_at=now if new_status == "applied" else None,
+        )
+        db.add(application)
+    else:
+        if new_status is not None:
+            application.status = new_status
+            if new_status == "applied" and application.applied_at is None:
+                application.applied_at = now
+        if "notes" in payload:
+            application.notes = notes
+        application.updated_at = now
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(application)
+    return {
+        "id": application.id,
+        "application_id": application.id,
+        "job_id": application.job_id,
+        "status": application.status,
+        "notes": application.notes,
+        "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
+    }
 
 
 @router.patch("/api/student/applications/{application_id}/status")
@@ -1133,7 +1307,11 @@ def update_student_job_application_status(
 
     application = db.scalars(
         select(JobApplication).where(
-            JobApplication.id == application_id, JobApplication.applicant_id == applicant.id
+            JobApplication.id == application_id,
+            or_(
+                JobApplication.applicant_id == applicant.id,
+                JobApplication.user_id == current_user.id,
+            ),
         )
     ).first()
     if not application:
@@ -1176,16 +1354,23 @@ def update_student_job_application(
         raise HTTPException(status_code=404, detail="Applicant profile not found")
 
     row = db.execute(
-        select(JobApplication, Job, Employer, Upload)
+        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
         .outerjoin(Job, JobApplication.job_id == Job.id)
         .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(Upload, JobApplication.upload_id == Upload.id)
-        .where(JobApplication.id == application_id, JobApplication.applicant_id == applicant.id)
+        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+        .where(
+            JobApplication.id == application_id,
+            or_(
+                JobApplication.applicant_id == applicant.id,
+                JobApplication.user_id == current_user.id,
+            ),
+        )
     ).first()
     if not row:
         raise HTTPException(status_code=404, detail="Application not found")
 
-    application, job, employer, upload = row
+    application, job, employer, upload, external_source = row
     fields_set = payload.model_fields_set
     is_external = application.job_id is None
 
@@ -1243,7 +1428,7 @@ def update_student_job_application(
     db.commit()
     db.refresh(application)
 
-    return _serialize_student_application(application, job, employer, upload)
+    return _serialize_student_application(application, job, employer, upload, external_source)
 
 
 @router.delete("/api/student/applications/{application_id}")

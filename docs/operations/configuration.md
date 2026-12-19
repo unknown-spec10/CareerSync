@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (69 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (71 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -205,6 +205,18 @@ router. Callers own recovery (question bank, learning-path template, offline exp
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `ASYNC_PARSE_ENABLED` | `True` | `True` hands the parse to the request's `BackgroundTasks` and returns immediately; `False` parses inside the upload request. The demo deploy sets `False`: Cloud Run throttles CPU after the response, so a queued job stalls and the row stays `processing`. There is no queue: Cloud Tasks was removed, `backend/app/tasks/dispatch.py` has no other branch, and there is no `/internal/parse` route. `POST /parse/{applicant_id}` with `?sync=true` forces the in-request path locally. |
+
+---
+
+## External job ingestion
+
+External ATS boards (Greenhouse, Lever, Ashby) sync from the admin endpoint
+(`POST /api/admin/jobs/sync`) or the CLI (`backend/scripts/external_jobs_cli.py`); there is no
+background worker or Cloud Scheduler job in this profile.
+
+| Variable | Default | Effect / why you'd change it |
+|---|---|---|
+| `STORE_NON_INDIA_JOBS` | `False` | When `False`, only postings classified as India-eligible are upserted into canonical `jobs` rows; fetched counts still include the whole board. Set `True` to store every posting (the public visibility predicate still hides non-India external rows unless flagged eligible). |
 
 ---
 

@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
-  Calendar, Check, CheckCircle, Clock, Copy, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
+  Bookmark, Calendar, Check, CheckCircle, Clock, Copy, ExternalLink, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -64,6 +64,14 @@ export const STAGE_OPTIONS = [
 // keeps the same hairline, so five lanes do not read as five products.
 const LANES = [
   {
+    id: 'in_progress',
+    label: 'In Progress',
+    dotClass: 'bg-primary-400',
+    tone: 'neutral',
+    emptyIcon: Bookmark,
+    emptyText: 'No saved or in-progress roles',
+  },
+  {
     id: 'applied',
     label: 'Applied',
     dotClass: 'bg-ink-subtle',
@@ -108,6 +116,9 @@ const LANES = [
 // Every status the backend can store, mapped to a lane. Unknown values fall
 // back to the first lane rather than being silently merged into a wrong one.
 const STATUS_LABELS = {
+  saved: 'Saved',
+  in_progress: 'In Progress',
+  clicked: 'In Progress',
   applied: 'Applied',
   interviewing: 'Interviewing',
   interview: 'Interviewing',
@@ -124,6 +135,7 @@ const STATUS_LABELS = {
 export function mapStatusToColumn(status) {
   if (!status) return 'applied'
   const s = status.toLowerCase()
+  if (['saved', 'in_progress', 'clicked'].includes(s)) return 'in_progress'
   if (s === 'accepted' || s === 'declined' || s === 'withdrawn') return 'closed'
   if (s === 'offered') return 'offered'
   if (s === 'rejected') return 'rejected'
@@ -191,6 +203,20 @@ function EmptyLaneCard({ lane }) {
   )
 }
 
+const EXTERNAL_STATUS_OPTIONS = [
+  { value: 'saved', label: 'Saved' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'applied', label: 'Applied' },
+  { value: 'under_review', label: 'Under Review' },
+  { value: 'shortlisted', label: 'Shortlisted' },
+  { value: 'interviewing', label: 'Interviewing' },
+  { value: 'offered', label: 'Offer received' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'declined', label: 'Offer declined' },
+  { value: 'rejected', label: 'Not selected' },
+  { value: 'withdrawn', label: 'Withdrawn' },
+]
+
 function ApplicationCard({
   app,
   laneId,
@@ -200,9 +226,15 @@ function ApplicationCard({
   onWithdraw,
   onStageChange,
   onOpenDetails,
+  onExternalStatusChange,
+  onSaveNotes,
   statusPending,
 }) {
   const [showCoverLetter, setShowCoverLetter] = useState(false)
+  const [notesDraft, setNotesDraft] = useState(app.notes || '')
+  useEffect(() => {
+    setNotesDraft(app.notes || '')
+  }, [app.notes])
   const coverLetterCopy = useCopyStatus({
     copiedMessage: 'Cover letter copied to clipboard.',
     failedMessage: 'Could not copy cover letter to clipboard.',
@@ -222,7 +254,9 @@ function ApplicationCard({
   const coverLetterText = typeof app.cover_letter === 'string' ? app.cover_letter.trim() : ''
   const hasCoverLetter = Boolean(coverLetterText)
   const hasJobId = Boolean(app.job_id)
-  const isExternal = Boolean(app.is_external)
+  const isManualExternal = Boolean(app.is_external)
+  const isCanonicalExternal = app.source_type === 'external' && app.job_id != null
+  const isExternal = isManualExternal || isCanonicalExternal
   const normalizedStatus = String(app.status || 'applied').toLowerCase()
   const statusLabel = STATUS_LABELS[normalizedStatus] || app.status || 'Applied'
   const isInterviewing = laneId === 'interviewing'
@@ -276,12 +310,25 @@ function ApplicationCard({
               </p>
             </div>
           </div>
-          {isExternal && (
-            <StatusBadge size="xs" tone="neutral" label="External" className="shrink-0" />
-          )}
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+            {isExternal && (
+              <StatusBadge size="xs" tone="neutral" label="External" />
+            )}
+            {app.job_is_active === false && (
+              <span className="rounded-pill border border-warning/25 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning-ink">
+                Listing closed
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Status / date info */}
+        {laneId === 'in_progress' && (
+          <div className="flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3">
+            <Bookmark className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{statusLabel}{formattedDate ? ` · ${formattedDate}` : ''}</span>
+          </div>
+        )}
         {isInterviewing && (
           <div
             className={`flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3 ${
@@ -377,7 +424,7 @@ function ApplicationCard({
                           : 'Copy'}
                     </span>
                   </button>
-                  {isExternal && onOpenDetails && (
+                  {isManualExternal && onOpenDetails && (
                     <button
                       type="button"
                       onClick={() => onOpenDetails(app)}
@@ -428,7 +475,56 @@ function ApplicationCard({
             </div>
           )}
 
-          {onStageChange && (
+          {isCanonicalExternal && (
+            <div className="space-y-2">
+              {app.apply_url && app.job_is_active !== false && (
+                <a
+                  href={app.apply_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-caption font-semibold text-primary-700 hover:underline dark:text-primary-300"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  Apply on Company Site
+                </a>
+              )}
+              <label className="block">
+                <span className="app-label mb-1 block">Status</span>
+                <select
+                  aria-label="Application status"
+                  value={EXTERNAL_STATUS_OPTIONS.some((opt) => opt.value === app.status) ? app.status : 'in_progress'}
+                  disabled={statusPending}
+                  onChange={(event) => onExternalStatusChange?.(app, event.target.value)}
+                  className="app-input-sm w-full"
+                >
+                  {EXTERNAL_STATUS_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="app-label mb-1 block">Notes</span>
+                <textarea
+                  aria-label="Application notes"
+                  value={notesDraft}
+                  onChange={(event) => setNotesDraft(event.target.value)}
+                  rows={2}
+                  className="app-input-sm w-full"
+                  placeholder="Recruiter, referral, next step..."
+                />
+                <button
+                  type="button"
+                  onClick={() => onSaveNotes?.(app, notesDraft)}
+                  disabled={statusPending || notesDraft === (app.notes || '')}
+                  className="mt-1.5 text-caption font-semibold text-primary-700 hover:underline disabled:opacity-50 dark:text-primary-300"
+                >
+                  Save notes
+                </button>
+              </label>
+            </div>
+          )}
+
+          {onStageChange && !isCanonicalExternal && (
             <select
               aria-label={`Stage for ${roleTitle}`}
               value={stageSelectValue}
@@ -456,7 +552,7 @@ function ApplicationCard({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            {onOpenDetails && (
+            {onOpenDetails && !isCanonicalExternal && (
               <button
                 type="button"
                 onClick={() => onOpenDetails(app)}
@@ -465,7 +561,7 @@ function ApplicationCard({
                 Details &amp; Notes
               </button>
             )}
-            {canWithdraw && (
+            {canWithdraw && !isCanonicalExternal && (
               <button
                 type="button"
                 onClick={() => onWithdraw?.(app)}
@@ -506,6 +602,8 @@ export default function ApplicationTracker({
   onWithdraw,
   onStageChange,
   onOpenDetails,
+  onExternalStatusChange,
+  onSaveNotes,
   onPrepareAI,
 }) {
   const grouped = groupApplicationsByLane(applications)
@@ -513,7 +611,7 @@ export default function ApplicationTracker({
 
   return (
     <div className="overflow-x-auto pb-2">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         {LANES.map((lane) => (
           <section
             key={lane.id}
@@ -552,6 +650,8 @@ export default function ApplicationTracker({
                     onWithdraw={onWithdraw}
                     onStageChange={onStageChange}
                     onOpenDetails={onOpenDetails}
+                    onExternalStatusChange={onExternalStatusChange}
+                    onSaveNotes={onSaveNotes}
                     statusPending={pending.has(app.application_id)}
                   />
                 ))
