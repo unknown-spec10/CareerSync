@@ -42,7 +42,22 @@ const profilePayload = {
     verdict: 'Ready for junior roles.',
   },
   technical_skills: {
-    React: { level: 'Strong', score_history: [0.8], trend_summary: 'Improving.' },
+    'Code Quality': {
+      level: 'Strong',
+      score_history: [0.8],
+      modes: ['coding'],
+      entries: [
+        {
+          score: 0.8,
+          session_id: 'sess-101',
+          mode: 'coding',
+          problem_title: 'Rate Limiter',
+          completed_at: '2026-12-18T10:00:00',
+          url: '/dashboard/interview/results/sess-101',
+        },
+      ],
+      trend_summary: 'Improving.',
+    },
   },
 }
 
@@ -162,5 +177,156 @@ describe('AiGuruPage — layout and naming contract', () => {
     expect(
       await within(log).findByText(/Pause for 60 seconds to verify boundary inputs/i)
     ).toBeInTheDocument()
+  })
+
+  it('links multi-mode skill pills directly to their exact debriefs with mode badges and tooltips', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...profilePayload,
+        session_links: [
+          { session_id: 'sess-coding', mode: 'coding', url: '/dashboard/interview/results/sess-coding' },
+          { session_id: 'sess-design', mode: 'discussion', url: '/dashboard/interview/results/sess-design' },
+          { session_id: 'sess-behav', mode: 'behavioral', url: '/dashboard/interview/results/sess-behav' },
+        ],
+        technical_skills: {
+          'Code Quality': {
+            level: 'Strong',
+            score_history: [0.85],
+            modes: ['coding'],
+            entries: [
+              {
+                score: 0.85,
+                session_id: 'sess-coding',
+                mode: 'coding',
+                problem_title: 'Rate Limiter',
+                completed_at: '2026-12-18T12:00:00',
+                url: '/dashboard/interview/results/sess-coding',
+              },
+            ],
+            trend_summary: 'Clean modular code.',
+          },
+          'Architecture & Domain Depth': {
+            level: 'Good',
+            score_history: [0.75],
+            modes: ['discussion'],
+            entries: [
+              {
+                score: 0.75,
+                session_id: 'sess-design',
+                mode: 'discussion',
+                problem_title: 'URL Shortener',
+                completed_at: '2026-12-15T12:00:00',
+                url: '/dashboard/interview/results/sess-design',
+              },
+            ],
+            trend_summary: 'Solid caching baseline.',
+          },
+          'STAR Story Structure': {
+            level: 'Moderate',
+            score_history: [0.68],
+            modes: ['behavioral'],
+            entries: [
+              {
+                score: 0.68,
+                session_id: 'sess-behav',
+                mode: 'behavioral',
+                problem_title: 'Conflict Resolution',
+                completed_at: '2026-12-14T12:00:00',
+                url: '/dashboard/interview/results/sess-behav',
+              },
+            ],
+            trend_summary: 'Clear situation framing.',
+          },
+          Communication: {
+            level: 'Strong',
+            score_history: [0.72, 0.8, 0.88],
+            modes: ['coding', 'discussion', 'behavioral'],
+            entries: [
+              {
+                score: 0.72,
+                session_id: 'sess-coding',
+                mode: 'coding',
+                problem_title: 'Rate Limiter',
+                completed_at: '2026-12-11T12:00:00',
+                url: '/dashboard/interview/results/sess-coding',
+              },
+              {
+                score: 0.8,
+                session_id: 'sess-design',
+                mode: 'discussion',
+                problem_title: 'URL Shortener',
+                completed_at: '2026-12-15T12:00:00',
+                url: '/dashboard/interview/results/sess-design',
+              },
+              {
+                score: 0.88,
+                session_id: 'sess-behav',
+                mode: 'behavioral',
+                problem_title: 'Conflict Resolution',
+                completed_at: '2026-12-18T12:00:00',
+                url: '/dashboard/interview/results/sess-behav',
+              },
+            ],
+            trend_summary: 'Steady pacing across all formats.',
+          },
+        },
+      },
+    })
+
+    renderAiGuru()
+
+    const cqCard = (await screen.findByText('Code Quality')).closest('article')
+    expect(within(cqCard).getByText('Coding')).toBeInTheDocument()
+    const cqLink = within(cqCard).getByRole('link', { name: '85%' })
+    expect(cqLink).toHaveAttribute('href', '/dashboard/interview/results/sess-coding')
+    expect(cqLink).toHaveAttribute('title', expect.stringContaining('Rate Limiter'))
+    expect(cqLink).toHaveAttribute('title', expect.stringContaining('Coding'))
+
+    const archCard = screen.getByText('Architecture & Domain Depth').closest('article')
+    expect(within(archCard).getByText('System Design')).toBeInTheDocument()
+    const archLink = within(archCard).getByRole('link', { name: '75%' })
+    expect(archLink).toHaveAttribute('href', '/dashboard/interview/results/sess-design')
+    expect(archLink).toHaveAttribute('title', expect.stringContaining('URL Shortener'))
+    expect(archLink).toHaveAttribute('title', expect.stringContaining('System Design'))
+
+    const starCard = screen.getByText('STAR Story Structure').closest('article')
+    expect(within(starCard).getByText('Behavioral')).toBeInTheDocument()
+    const starLink = within(starCard).getByRole('link', { name: '68%' })
+    expect(starLink).toHaveAttribute('href', '/dashboard/interview/results/sess-behav')
+    expect(starLink).toHaveAttribute('title', expect.stringContaining('Conflict Resolution'))
+    expect(starLink).toHaveAttribute('title', expect.stringContaining('Behavioral'))
+
+    const commCard = screen.getByText('Communication').closest('article')
+    expect(within(commCard).getByText('All modes')).toBeInTheDocument()
+    const commLinks = within(commCard).getAllByRole('link')
+    expect(commLinks.map((el) => el.getAttribute('href'))).toEqual([
+      '/dashboard/interview/results/sess-coding',
+      '/dashboard/interview/results/sess-design',
+      '/dashboard/interview/results/sess-behav',
+    ])
+  })
+
+  it('renders static non-clickable chips for skills without verified rubric entries', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...profilePayload,
+        session_links: [
+          { session_id: 'sess-101', mode: 'coding', url: '/dashboard/interview/results/sess-101' },
+        ],
+        technical_skills: {
+          React: {
+            level: 'Strong',
+            score_history: [0.82],
+            trend_summary: 'Legacy skill with no rubric provenance.',
+          },
+        },
+      },
+    })
+
+    renderAiGuru()
+
+    const reactCard = (await screen.findByText('React')).closest('article')
+    expect(within(reactCard).getByText('82%')).toBeInTheDocument()
+    expect(within(reactCard).queryByRole('link', { name: '82%' })).not.toBeInTheDocument()
   })
 })
