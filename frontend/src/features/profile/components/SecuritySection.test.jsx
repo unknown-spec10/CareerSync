@@ -498,4 +498,110 @@ describe('SecuritySection — verified primary email change', () => {
     expect(toast.error).not.toHaveBeenCalled()
     expect(mocks.logout).not.toHaveBeenCalled()
   })
+
+  it('links request email change validation errors with aria-required, aria-invalid, aria-describedby, focuses first invalid field, and clears errors on edit', async () => {
+    const user = userEvent.setup()
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      hasPassword: true,
+    })
+
+    const newEmailInput = screen.getByLabelText(/new email address/i)
+    const passwordInput = screen.getByLabelText(/^account password$/i)
+    expect(newEmailInput).toHaveAttribute('aria-required', 'true')
+    expect(passwordInput).toHaveAttribute('aria-required', 'true')
+    expect(newEmailInput).not.toHaveFocus()
+
+    // Submit with both invalid -> focuses new email first in DOM order.
+    await user.click(screen.getByRole('button', { name: /send verification code/i }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(newEmailInput).toHaveAttribute('aria-invalid', 'true')
+    expect(newEmailInput).toHaveAttribute('aria-describedby', 'new-email-address-error')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'email-change-account-password-error')
+    expect(newEmailInput).toHaveFocus()
+    expect(newEmailInput).toHaveAccessibleDescription('Please enter a valid new email address')
+    expect(passwordInput).toHaveAccessibleDescription(
+      'Please enter your current password to confirm'
+    )
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts).toHaveLength(2)
+    expect(alerts[0]).toHaveAttribute('id', 'new-email-address-error')
+    expect(alerts[0]).toHaveTextContent('Please enter a valid new email address')
+    expect(alerts[1]).toHaveAttribute('id', 'email-change-account-password-error')
+    expect(alerts[1]).toHaveTextContent('Please enter your current password to confirm')
+
+    // Editing email clears its error; submitting with empty password focuses password.
+    await user.type(newEmailInput, 'priya.sharma@gmail.com')
+    expect(newEmailInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByText('Please enter a valid new email address')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /send verification code/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'email-change-account-password-error')
+    expect(passwordInput).toHaveFocus()
+
+    // Editing password clears its error.
+    await user.type(passwordInput, 'CurrentPass123!')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('marks verification code invalid with aria-required, aria-describedby, focuses it, and clears error on edit', async () => {
+    const user = userEvent.setup()
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      pendingEmail: 'priya.sharma@gmail.com',
+      hasPassword: true,
+    })
+
+    const codeInput = screen.getByLabelText(/verification code/i)
+    expect(codeInput).toHaveAttribute('aria-required', 'true')
+    // Must not steal focus on initial mount with a pre-existing pendingEmail.
+    expect(codeInput).not.toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: /confirm email change/i }))
+
+    expect(api.post).not.toHaveBeenCalled()
+    expect(codeInput).toHaveAttribute('aria-invalid', 'true')
+    expect(codeInput).toHaveAttribute('aria-describedby', 'email-change-verification-code-error')
+    expect(codeInput).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent('Please enter the 6-digit verification code')
+
+    // Editing clears the field error.
+    await user.type(codeInput, '1')
+    expect(codeInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('moves keyboard focus to the next step input when requesting or cancelling an email change', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        pending_email: 'priya.sharma@gmail.com',
+        expires_in_minutes: 15,
+      },
+    })
+    api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
+
+    renderSection({
+      userEmail: 'priya.sharma@university.edu',
+      hasPassword: true,
+    })
+
+    await user.type(screen.getByLabelText(/new email address/i), 'priya.sharma@gmail.com')
+    await user.type(screen.getByLabelText(/^account password$/i), 'CurrentPass123!')
+    await user.click(screen.getByRole('button', { name: /send verification code/i }))
+
+    const codeInput = await screen.findByLabelText(/verification code/i)
+    await waitFor(() => expect(codeInput).toHaveFocus())
+
+    await user.click(screen.getByRole('button', { name: /cancel request/i }))
+
+    const newEmailInput = await screen.findByLabelText(/new email address/i)
+    await waitFor(() => expect(newEmailInput).toHaveFocus())
+  })
 })
