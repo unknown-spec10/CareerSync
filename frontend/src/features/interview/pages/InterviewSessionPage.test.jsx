@@ -160,7 +160,10 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    const notes = await screen.findByLabelText('Design notes')
+    const notes = await screen.findByLabelText('Scratchpad', { selector: 'textarea' })
+    expect(notes.tagName).toBe('TEXTAREA')
+    expect(notes).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('textbox', { name: 'Scratchpad' })).toBe(notes)
     expect(notes).toHaveValue('requirements: idempotent retries')
     expect(screen.queryByText('EDITOR_PANE')).not.toBeInTheDocument()
     expect(screen.queryByText('COPILOT_PANEL')).not.toBeInTheDocument()
@@ -199,7 +202,10 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    const notes = await screen.findByLabelText('Story notes')
+    const notes = await screen.findByLabelText('STAR Scratchpad')
+    expect(notes.tagName).toBe('TEXTAREA')
+    expect(notes).not.toHaveAttribute('aria-label')
+    expect(screen.getByRole('textbox', { name: 'STAR Scratchpad' })).toBe(notes)
     expect(notes).toHaveValue('Situation: Q3 roadmap clash')
     expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Situation'))
     expect(notes).toHaveAttribute('placeholder', expect.stringContaining('Action'))
@@ -261,7 +267,7 @@ describe('InterviewSessionPage (live workspace)', () => {
       </MemoryRouter>
     )
 
-    expect(await screen.findByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+    expect(await screen.findByLabelText('Scratchpad', { selector: 'textarea' })).toHaveValue('API -> Queue -> Worker')
 
     await user.click(screen.getByRole('tab', { name: 'Whiteboard' }))
     expect(await screen.findByTestId('mock-whiteboard')).toHaveTextContent(savedScene)
@@ -270,7 +276,7 @@ describe('InterviewSessionPage (live workspace)', () => {
     expect(screen.getByText(/reliable webhook delivery system/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Scratchpad' }))
-    expect(screen.getByLabelText('Design notes')).toHaveValue('API -> Queue -> Worker')
+    expect(screen.getByLabelText('Scratchpad', { selector: 'textarea' })).toHaveValue('API -> Queue -> Worker')
   })
 
   it('keeps end dialog open with inline error and retry button when endInterview fails', async () => {
