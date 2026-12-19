@@ -109,6 +109,8 @@ mako==1.4.3
     # via alembic
 markupsafe==3.0.4
     # via mako
+nh3==0.3.8
+    # via -r requirements.txt
 numpy==1.26.4
     # via
     #   -r requirements.txt

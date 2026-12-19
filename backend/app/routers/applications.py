@@ -5,7 +5,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -205,6 +205,11 @@ def apply_to_job(
     job = db.scalars(select(Job).where(Job.id == job_id, *active_job_criteria(utcnow()))).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found or not available")
+    if getattr(job, "source_type", "internal") == "external":
+        raise HTTPException(
+            status_code=400,
+            detail="This is an external job. Apply on the company site instead.",
+        )
 
     # Get student's applicant profile
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -213,13 +218,22 @@ def apply_to_job(
         # rather than the old 400.
         raise HTTPException(status_code=404, detail="Please upload your resume first")
 
-    # Check if already applied
+    # Check if already applied - bookmarks now share this table and are keyed by
+    # user account, so lookup must cover both user_id and legacy applicant rows.
     existing = db.scalars(
         select(JobApplication)
-        .where(JobApplication.applicant_id == applicant.id, JobApplication.job_id == job_id)
+        .where(
+            JobApplication.job_id == job_id,
+            or_(
+                JobApplication.user_id == current_user.id,
+                JobApplication.applicant_id == applicant.id,
+            ),
+        )
+        .order_by(JobApplication.id.asc())
         .limit(1)
     ).first()
-    if existing and existing.status != "withdrawn":
+    promotable = existing is not None and existing.status in ("saved", "in_progress")
+    if existing and existing.status != "withdrawn" and not promotable:
         # Duplicate application: a state conflict (409), not a malformed request.
         raise HTTPException(status_code=409, detail="You have already applied to this job")
 
@@ -252,33 +266,65 @@ def apply_to_job(
     if existing:
         now = utcnow()
         new_upload_id = chosen_upload_id if chosen_upload_id is not None else existing.upload_id
-        # Conditional update closes the concurrent-reapply race: only one request
-        # can move the row out of withdrawn and write the reapply audit entry.
-        reactivated = db.execute(
-            update(JobApplication)
-            .where(JobApplication.id == existing.id, JobApplication.status == "withdrawn")
-            .values(
-                status="applied",
-                cover_letter=application_data.cover_letter,
-                applied_at=now,
-                updated_at=now,
-                upload_id=new_upload_id,
-                employer_notes=None,
+        if promotable:
+            # A bookmark/in-progress row from the unified tracker becomes the
+            # submitted application in place: never insert a second row for
+            # the same (user_id, job_id).
+            promoted = db.execute(
+                update(JobApplication)
+                .where(
+                    JobApplication.id == existing.id,
+                    JobApplication.status.in_(("saved", "in_progress")),
+                )
+                .values(
+                    user_id=current_user.id,
+                    applicant_id=applicant.id,
+                    status="applied",
+                    cover_letter=application_data.cover_letter,
+                    applied_at=now,
+                    updated_at=now,
+                    upload_id=new_upload_id,
+                    employer_notes=None,
+                )
+                .execution_options(synchronize_session=False)
             )
-            .execution_options(synchronize_session=False)
-        )
-        if reactivated.rowcount != 1:
-            db.rollback()
-            raise HTTPException(status_code=409, detail="You have already applied to this job")
+            if promoted.rowcount != 1:
+                db.rollback()
+                raise HTTPException(status_code=409, detail="You have already applied to this job")
+            action = "student_application_submit_from_saved"
+            old_status = existing.status
+        else:
+            # Conditional update closes the concurrent-reapply race: only one request
+            # can move the row out of withdrawn and write the reapply audit entry.
+            reactivated = db.execute(
+                update(JobApplication)
+                .where(JobApplication.id == existing.id, JobApplication.status == "withdrawn")
+                .values(
+                    user_id=current_user.id,
+                    applicant_id=applicant.id,
+                    status="applied",
+                    cover_letter=application_data.cover_letter,
+                    applied_at=now,
+                    updated_at=now,
+                    upload_id=new_upload_id,
+                    employer_notes=None,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if reactivated.rowcount != 1:
+                db.rollback()
+                raise HTTPException(status_code=409, detail="You have already applied to this job")
+            action = "student_application_reapply"
+            old_status = "withdrawn"
         application = existing
         db.add(
             AuditLog(
-                action="student_application_reapply",
+                action=action,
                 target_type="JobApplication",
                 target_id=existing.id,
                 user_id=current_user.id,
                 details={
-                    "old_status": "withdrawn",
+                    "old_status": old_status,
                     "new_status": "applied",
                     "applicant_id": applicant.id,
                     "job_id": job_id,
@@ -288,6 +334,7 @@ def apply_to_job(
     else:
         # Create application
         application = JobApplication(
+            user_id=current_user.id,
             applicant_id=applicant.id,
             job_id=job_id,
             upload_id=chosen_upload_id,
