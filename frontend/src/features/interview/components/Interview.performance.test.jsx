@@ -1080,4 +1080,54 @@ describe('Frame-batched streaming store and block-level Markdown', () => {
       cafSpy.mockRestore()
     }
   })
+
+  it('omits aria-controls on inactive tabs and when the execution output drawer is collapsed', async () => {
+    const { container } = render(
+      <LiveInterviewHarness
+        initialState={makeActiveState(2, { execution_enabled: true })}
+      />
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const assertNoDanglingAriaControls = () => {
+      const elements = container.querySelectorAll('[aria-controls]')
+      for (const el of elements) {
+        const targetId = el.getAttribute('aria-controls')
+        expect(document.getElementById(targetId)).not.toBeNull()
+      }
+    }
+
+    const casesTab = screen.getByRole('tab', { name: 'Test Cases' })
+    const consoleTab = screen.getByRole('tab', { name: 'Console Output' })
+    const toggleDrawerBtn = screen.getByRole('button', {
+      name: 'Collapse or expand output drawer',
+    })
+
+    expect(casesTab).toHaveAttribute('aria-controls', 'interview-drawer-cases-panel')
+    expect(consoleTab).not.toHaveAttribute('aria-controls')
+    expect(screen.getByRole('tab', { name: 'Problem Statement' })).not.toHaveAttribute(
+      'aria-controls'
+    )
+    expect(screen.getByRole('tab', { name: 'AI Assistant' })).not.toHaveAttribute(
+      'aria-controls'
+    )
+    assertNoDanglingAriaControls()
+
+    // Collapse the output drawer: TabPanels unmount, so drawer tabs must omit aria-controls
+    fireEvent.click(toggleDrawerBtn)
+    expect(toggleDrawerBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(casesTab).not.toHaveAttribute('aria-controls')
+    expect(consoleTab).not.toHaveAttribute('aria-controls')
+    assertNoDanglingAriaControls()
+
+    // Re-expand the output drawer: active drawer tab restores valid aria-controls
+    fireEvent.click(toggleDrawerBtn)
+    expect(toggleDrawerBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(casesTab).toHaveAttribute('aria-controls', 'interview-drawer-cases-panel')
+    expect(consoleTab).not.toHaveAttribute('aria-controls')
+    assertNoDanglingAriaControls()
+  })
 })

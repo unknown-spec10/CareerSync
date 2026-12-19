@@ -109,6 +109,16 @@ export function Tab({
   const ctx = useContext(TabsContext)
   const isSelected = selected !== undefined ? selected : ctx?.value === value
   const isFocusable = isSelected || ctx?.focusableValue === value
+  // Only reference the default panel while selected; TabPanel unmounts
+  // inactive panels, so an aria-controls ID on an unselected tab would be
+  // a dangling reference. Explicit `controls` overrides (including `null`
+  // to suppress when a caller unmounts an active panel) take precedence.
+  const ariaControls =
+    controls !== undefined
+      ? controls || undefined
+      : isSelected
+        ? ctx?.getPanelId(value)
+        : undefined
 
   return (
     <button
@@ -117,7 +127,7 @@ export function Tab({
       id={id ?? ctx?.getTabId(value)}
       data-tab-value={value}
       aria-selected={isSelected}
-      aria-controls={controls ?? ctx?.getPanelId(value)}
+      aria-controls={ariaControls}
       tabIndex={isFocusable ? 0 : -1}
       onClick={(event) => {
         ctx?.onChange?.(value)

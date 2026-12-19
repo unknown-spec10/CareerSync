@@ -1159,6 +1159,7 @@ export default function Interview({
                       <Tab
                         key={tab}
                         value={tab}
+                        controls={drawerOpen ? undefined : null}
                         className={`h-full px-md border-b-2 font-body text-body transition-colors ${
                           drawerTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                         }`}
