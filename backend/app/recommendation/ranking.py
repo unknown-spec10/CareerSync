@@ -12,6 +12,7 @@ score_pair() -> rank_candidates().
 
 import logging
 from collections.abc import Iterable
+from types import SimpleNamespace
 
 from sqlalchemy import func, null, select
 from sqlalchemy.orm import Session, joinedload
@@ -298,25 +299,36 @@ def ensure_applicant_job_recommendation(
         )
         return None
 
-    embedder = Embedder(db)
-    active_jobs = list(db.scalars(select(Job).where(*active_job_criteria(utcnow()))).all())
+    # Snapshot plain values needed for explanation generation before any
+    # embedder commit or transaction release expires the ORM instances.
+    applicant_snapshot = SimpleNamespace(
+        id=applicant.id,
+        display_name=applicant.display_name,
+        parsed_record=SimpleNamespace(normalized=dict(profile_view.normalized_of(applicant))),
+    )
+    job_snapshot = SimpleNamespace(
+        id=job.id,
+        title=job.title,
+        required_skills=job.required_skills,
+        min_experience_years=job.min_experience_years,
+    )
 
-    job_ids = {j.id for j in active_jobs}
-    if job.id not in job_ids:
-        active_jobs.append(job)
-
-    tfidf_scorer = get_tfidf_scorer(db, active_jobs)
+    tfidf_scorer = get_tfidf_scorer(db, include_job=job)
     ctx = RankingContext(db, applicant_id)
-    ctx.embedder = embedder
-    ctx.semantic_scorer = SemanticScorer(embedder)
-    ctx.document_scorer = DocumentScorer(embedder)
     ctx.application_counts = fetch_application_counts(db, [job.id])
 
     try:
         user_skills = profile_view.skills(applicant)
         breakdown = score_pair(applicant, job, db, ctx, tfidf_scorer.score(user_skills, job.id))
 
-        combined = generate_combined_match_explanations(applicant, job, breakdown, db=db)
+        # Release the active read transaction before the external LLM call so
+        # no database connection is held across network I/O.
+        if db.in_transaction():
+            db.rollback()
+
+        combined = generate_combined_match_explanations(
+            applicant_snapshot, job_snapshot, breakdown, db=None
+        )
         explanation = combined["explanation"]
         explanation_source = combined["explanation_source"]
         breakdown["explanation_source"] = explanation_source

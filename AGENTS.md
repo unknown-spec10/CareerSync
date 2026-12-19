@@ -24,7 +24,7 @@ Two environments exist and must never be conflated:
 | Git | `master`, pushed to `origin` (GitHub) | `main`, has a remote |
 | Backend layout | `backend/app/` | its own layout, ported by file copy, never merged |
 
-GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests on Python 3.11/3.12, backend and frontend container `/health` checks, `frontend-checks` (lint, unit tests, static `audit:feedback`, build), and parallel `frontend-browser-checks` (`audit:failures` and `test:e2e` against `vite preview`) on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it runs the release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
+GitHub Actions CI (`.github/workflows/ci.yml`) runs `repo-hygiene` (pre-commit `check-yaml`, `check-json`, `check-merge-conflict`, `detect-private-key`, plus `bash -n` and `shellcheck` across `deploy/cloudrun/*.sh`), backend tests on Python 3.11/3.12 via `.github/workflows/_verify-backend.yml`, backend and frontend container `/health` checks, and frontend verification via `.github/workflows/_verify-frontend.yml` (`frontend-checks` for lint, unit tests, static `audit:feedback`, and build in parallel with `frontend-browser-checks` for `audit:failures` and `test:e2e` against `vite preview`) on every pull request targeting `master` and every push to `master`. Cloud Run releases are manual: trigger `.github/workflows/release-cloudrun.yml` with `workflow_dispatch`; it shares `.github/workflows/_verify-backend.yml` and `.github/workflows/_verify-frontend.yml` with CI as release gates, builds the images, and executes the traffic-gated rollout via `deploy/cloudrun/deploy.sh`. Run the matching commands locally before pushing or releasing.
 
 ## Commands
 
@@ -42,14 +42,16 @@ python scripts/init_db.py                                          # DESTRUCTIVE
 ```
 
 Frontend, from `frontend/`: `npm install`, `npm run dev` (:3000), `npm run lint`, `npm test`,
-`npm run audit:feedback`, `npm run audit:failures`, `npm run build`, `npm run preview`,
-`npm run test:e2e`.
+`npm run audit:feedback`, `npm run audit:failures` (uses 4 concurrent workers by default;
+override with `--concurrency=<n>` or `AUDIT_CONCURRENCY=<n>`, e.g. `--concurrency=1` for
+serial debugging), `npm run build`, `npm run preview`, `npm run test:e2e`.
 
 Release gate checks (identical to `.github/workflows/release-cloudrun.yml`, which shares
-`.github/workflows/_verify-backend.yml` with `.github/workflows/ci.yml`). Install
-`backend/requirements-dev.lock` on Python 3.11 to match the container runtime; CI and
-releases also verify that `backend/requirements.lock` and `backend/requirements-dev.lock`
-have not drifted from `backend/requirements.txt` and `backend/requirements-dev.txt`.
+`.github/workflows/_verify-backend.yml` and `.github/workflows/_verify-frontend.yml` with
+`.github/workflows/ci.yml`). Install `backend/requirements-dev.lock` on Python 3.11 to match
+the container runtime; CI and releases also verify that `backend/requirements.lock` and
+`backend/requirements-dev.lock` have not drifted from `backend/requirements.txt` and
+`backend/requirements-dev.txt`.
 
 Lockfiles (regenerate for Linux Python 3.11 whenever `backend/requirements.txt` or
 `backend/requirements-dev.txt` changes):
@@ -79,7 +81,7 @@ npm ci
 npm run lint
 npm test
 npm run audit:feedback
-npm run audit:failures
+npm run audit:failures                   # default 4 workers; override via -- --concurrency=<n> or AUDIT_CONCURRENCY=<n>
 npm run build
 # In one terminal: npm run preview -- --host 127.0.0.1 --port 4173
 # In another terminal:
@@ -100,9 +102,15 @@ docker run --rm -v "$(pwd):/repo" -w /repo/backend \
     pytest tests/ -q --ignore=tests/test_api.py
   "
 
-# Cloud Run deploy script syntax and lint (matching CI)
-bash -n deploy/cloudrun/deploy.sh
-shellcheck deploy/cloudrun/deploy.sh
+# Repo hygiene hooks and Cloud Run shell syntax/lint (matching CI repo-hygiene)
+for hook in check-yaml check-json check-merge-conflict detect-private-key; do
+  pre-commit run "$hook" --all-files
+done
+for script in deploy/cloudrun/*.sh; do bash -n "$script"; done
+shellcheck deploy/cloudrun/*.sh
+
+# GitHub Actions SHA-pinning check (matching CI and pre-commit)
+python backend/scripts/check_workflow_pinning.py
 
 # Container builds (same targets as .github/workflows/ci.yml)
 docker build -t careersync-backend backend/
@@ -166,7 +174,7 @@ Violating one of these is a bug even if the feature appears to work.
 **Python** — relative imports inside `app`; type hints on every signature; 4-space indent,
 100 columns. Linting and formatting are enforced by Ruff (`backend/pyproject.toml`, Python 3.11
 target) via `ruff check .`, `ruff format --check .`, and the root `.pre-commit-config.yaml`
-(`pre-commit install` once per clone).
+(`pre-commit install` once per clone, or run all hooks on demand with `pre-commit run --all-files`).
 
 ## Code Quality & Maintainability
 

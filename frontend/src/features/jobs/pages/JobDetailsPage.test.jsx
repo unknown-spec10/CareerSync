@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const jobPayload = {
   job: {
@@ -199,7 +200,7 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     expect(screen.queryByText('Backend Developer')).not.toBeInTheDocument()
   })
 
-  it('keeps the current job match state when the previous job profile read arrives late', async () => {
+  it('reuses the shared profile read across job navigation and discards stale responses after invalidate', async () => {
     seedStudentSession()
     const profiles = [deferred(), deferred()]
     let profileCalls = 0
@@ -227,13 +228,21 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     await screen.findByText('Backend Developer')
     await userEvent.click(screen.getByRole('button', { name: 'go to job 2' }))
     expect(await screen.findByText('Data Analyst')).toBeInTheDocument()
+    // Navigating to job 2 reuses the single in-flight shared profile read.
+    expect(profileCalls).toBe(1)
+
+    // Invalidating the shared profile starts a fresher read; the stale first
+    // read resolving late must not overwrite the newer skills.
+    act(() => {
+      invalidate(CACHE_KEYS.studentProfile)
+    })
+    await waitFor(() => expect(profileCalls).toBe(2))
 
     await act(async () => {
       profiles[1].resolve({ data: { skills: [{ name: 'React' }] } })
     })
     expect(await screen.findByText('1 / 1 Matched')).toBeInTheDocument()
 
-    // Job 1's profile (Vue) lands late: it belongs to the job the user left.
     await act(async () => {
       profiles[0].resolve({ data: { skills: [{ name: 'Vue' }] } })
     })
@@ -487,6 +496,39 @@ describe('JobDetailsPage — apply failure paths', () => {
     ).not.toBeInTheDocument()
     expect(applicationsReads).toBeGreaterThanOrEqual(2)
   })
+
+  it('keeps ApplyReviewModal open with cover letter intact and shows inline alert on non-409 failure', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { applicant_id: 'app_1', resume_filename: 'resume.pdf', skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Application service unavailable' } },
+    })
+
+    renderDetails()
+
+    await screen.findByText('Backend Developer')
+    await userEvent.click(await screen.findByRole('button', { name: /apply for this position/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    const coverLetter = within(dialog).getByLabelText(/cover letter \(optional\)/i)
+    await userEvent.type(coverLetter, 'Keep my drafted cover letter')
+    await userEvent.click(within(dialog).getByRole('button', { name: /submit application/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Application service unavailable')
+    expect(coverLetter).toHaveValue('Keep my drafted cover letter')
+    expect(screen.getAllByText('Application service unavailable')).toHaveLength(1)
+
+    // Closing and reopening clears the stale submit error.
+    await userEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /apply for this position/i }))
+    const reopenedDialog = await screen.findByRole('dialog')
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
 })
 
 describe('JobDetailsPage — practice-interview bridge', () => {
@@ -650,5 +692,117 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/insufficient credits/i)
     expect(screen.getByRole('link', { name: /see plans/i })).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('places Apply, Save Job, and Not Interested inside the sticky left rail while keeping career-prep links in the right column', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    const applyBtn = await screen.findByRole('button', { name: /apply for this position/i })
+    const saveBtn = screen.getByRole('button', { name: /save job/i })
+    const dismissBtn = screen.getByRole('button', { name: /not interested/i })
+    const interviewBtn = screen.getByRole('button', { name: /practice interview for this role/i })
+    const learningPathBtn = await screen.findByRole('button', { name: /build learning path for missing skills/i })
+
+    const leftRail = screen.getByText('Requirements').closest('[class*="lg:col-span-1"]')
+    const rightColumn = screen.getByText('Job Description').closest('[class*="lg:col-span-2"]')
+
+    expect(leftRail).not.toBeNull()
+    expect(rightColumn).not.toBeNull()
+
+    // Core application & triage actions live in the sticky left rail
+    expect(leftRail.contains(applyBtn)).toBe(true)
+    expect(leftRail.contains(saveBtn)).toBe(true)
+    expect(leftRail.contains(dismissBtn)).toBe(true)
+
+    // Secondary career-prep actions remain below the main description in the right column
+    expect(rightColumn.contains(interviewBtn)).toBe(true)
+    expect(rightColumn.contains(learningPathBtn)).toBe(true)
+    expect(leftRail.contains(interviewBtn)).toBe(false)
+    expect(leftRail.contains(learningPathBtn)).toBe(false)
+  })
+
+  it('maintains sequential heading levels when rendering markdown headings inside JobDescription', async () => {
+    const markdownPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        description: '# Overview\n\n## Team Context\n\n### Responsibilities\n- Maintain APIs',
+      },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: markdownPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderDetails()
+    await screen.findByRole('heading', { level: 1, name: 'Backend Developer' })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Job Description')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Overview')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Team Context')).toBe(true)
+    expect(outline.some((h) => h.level === 4 && h.text === 'Responsibilities')).toBe(true)
+  })
+
+  it('defers GET /api/student/resumes until ApplyReviewModal opens on JobDetailsPage', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [{ name: 'React' }] } })
+      if (url === '/api/student/resumes') {
+        return Promise.resolve({
+          data: {
+            resumes: [{ id: 42, label: 'Primary CV', is_primary: true }],
+            max_resumes: 10,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const countResumeGets = () =>
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resumes').length
+
+    renderDetails()
+    const applyBtn = await screen.findByRole('button', { name: /apply for this position/i })
+    expect(countResumeGets()).toBe(0)
+
+    await userEvent.click(applyBtn)
+    await waitFor(() => expect(countResumeGets()).toBe(1))
+  })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in employers', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'hr@example.com', role: 'employer' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
+  })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in admins', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 10, email: 'admin@example.com', role: 'admin' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
   })
 })

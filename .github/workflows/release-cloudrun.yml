@@ -11,7 +11,7 @@ on:
         options:
           - "demo"
       dry_run:
-        description: "Run verification, image builds, and provenance attestations without deploying"
+        description: "Run verification and local container builds without registry logins, pushes, attestations, or deployment"
         type: boolean
         required: false
         default: false
@@ -24,8 +24,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-release-guard:
+    name: Validate release branch and mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce master branch for live releases
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" != "true" ] && [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::Live releases (dry_run=false) are only allowed from refs/heads/master (got ${GITHUB_REF}). Re-run with dry_run=true to validate this branch locally." >&2
+            exit 1
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry-run mode enabled on ${GITHUB_REF}: verification and local container builds will run without registry logins, pushes, attestations, or deployment."
+          else
+            echo "Live release mode enabled on ${GITHUB_REF}: immutable SHA-tagged images will be pushed and deployed to Cloud Run."
+          fi
+
   verify-backend:
     name: Verify backend tests
+    needs:
+      - validate-release-guard
     uses: ./.github/workflows/_verify-backend.yml
     with:
       python-version: "3.11"
@@ -33,155 +56,25 @@ jobs:
 
   verify-frontend:
     name: Verify frontend release gates
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: "frontend/package-lock.json"
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Install Playwright Chromium for failure-mode audit
-        working-directory: frontend
-        run: npx playwright install --with-deps chromium
-
-      - name: Lint frontend
-        working-directory: frontend
-        run: npm run lint
-
-      - name: Run frontend unit tests
-        working-directory: frontend
-        run: npm test
-
-      - name: Run static UI feedback audit gate
-        working-directory: frontend
-        run: |
-          npm run audit:feedback
-          npm run audit:feedback -- --json > /tmp/audit-feedback.json
-          node -e '
-            const fs = require("node:fs");
-            const raw = fs.readFileSync("/tmp/audit-feedback.json", "utf8");
-            const start = raw.indexOf("{");
-            const report = JSON.parse(raw.slice(start));
-            const blocking = ["double-report", "duplicate-toast", "dead-error-state"];
-            const failures = blocking.filter((r) => (report.rules?.[r]?.length || 0) > 0);
-            if (failures.length) {
-              console.error("Blocking UI feedback audit findings:", failures.map((r) => `${r}=${report.rules[r].length}`).join(", "));
-              process.exit(1);
-            }
-          '
-
-      - name: Run browser failure-mode audit gate
-        working-directory: frontend
-        run: |
-          npm run audit:failures | tee /tmp/audit-failures.txt
-          node -e '
-            const fs = require("node:fs");
-            const out = fs.readFileSync("/tmp/audit-failures.txt", "utf8");
-            const summaryMatch = out.match(/### Summary \((\d+) route-scenario runs/);
-            if (!summaryMatch || Number(summaryMatch[1]) === 0) {
-              console.error("Failure-mode audit did not execute any route-scenario runs");
-              process.exit(1);
-            }
-            const checks = [
-              "duplicated message (occurrences > 1)",
-              "empty state while failing (scenario A)",
-              "blank or crashed (#root <= 200 chars)",
-              "page load failed (harness/infrastructure, not a UX finding)",
-              "unhandled page errors",
-              "401 did not redirect to /login",
-            ];
-            const failed = [];
-            for (const label of checks) {
-              const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              const match = out.match(new RegExp(`- ${escaped}: (\\d+)`));
-              if (!match || Number(match[1]) !== 0) {
-                failed.push(`${label}=${match ? match[1] : "missing"}`);
-              }
-            }
-            if (failed.length) {
-              console.error("Blocking failure-mode audit findings:", failed.join(", "));
-              process.exit(1);
-            }
-          '
-
-      - name: Build frontend bundle
-        working-directory: frontend
-        run: npm run build
-
-      - name: Run Playwright E2E smoke tests
-        working-directory: frontend
-        run: |
-          set -euo pipefail
-          rm -f /tmp/e2e-results.json /tmp/vite-preview.log
-          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/vite-preview.log 2>&1 &
-          PREVIEW_PID=$!
-          cleanup() {
-            kill -TERM -- -"$PREVIEW_PID" 2>/dev/null || true
-            wait "$PREVIEW_PID" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-
-          ready=false
-          for attempt in $(seq 1 30); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4173 || true)"
-            if [ "$status" = "200" ]; then
-              echo "Vite preview responded HTTP 200 on attempt $attempt"
-              ready=true
-              break
-            fi
-            if ! kill -0 "$PREVIEW_PID" 2>/dev/null; then
-              echo "Vite preview exited prematurely" >&2
-              cat /tmp/vite-preview.log >&2 || true
-              exit 1
-            fi
-            sleep 1
-          done
-
-          if [ "$ready" != "true" ]; then
-            echo "Vite preview did not respond HTTP 200 in time (last status: ${status:-none})" >&2
-            cat /tmp/vite-preview.log >&2 || true
-            exit 1
-          fi
-
-          E2E_BASE_URL=http://127.0.0.1:4173 PLAYWRIGHT_JSON_OUTPUT_NAME=/tmp/e2e-results.json \
-            npm run test:e2e -- --reporter=list,json
-
-          node -e '
-            const fs = require("node:fs");
-            const report = JSON.parse(fs.readFileSync("/tmp/e2e-results.json", "utf8"));
-            const stats = report.stats || {};
-            const expected = Number(stats.expected || 0);
-            const skipped = Number(stats.skipped || 0);
-            const unexpected = Number(stats.unexpected || 0);
-            if (unexpected > 0 || skipped > 0 || expected === 0) {
-              console.error(`E2E gate failed: expected=${expected}, skipped=${skipped}, unexpected=${unexpected}`);
-              process.exit(1);
-            }
-          '
+    needs:
+      - validate-release-guard
+    uses: ./.github/workflows/_verify-frontend.yml
 
   build-api:
-    name: Build and attest API image
+    name: Build API image
     needs:
       - verify-backend
       - verify-frontend
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment || 'demo' }}
+    timeout-minutes: 20
+    environment: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && (inputs.environment || 'demo') || '' }}
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve image metadata
         id: meta
@@ -196,31 +89,60 @@ jobs:
           echo "image_tag=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME || 'deepdocker2023' }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build API image (local dry run)
+        if: ${{ inputs.dry_run }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          outputs: type=image,push=false,oci-mediatypes=false
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=backend
 
       - name: Build and push API image to Docker Hub
         id: build
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          outputs: type=image,push=true,oci-mediatypes=false
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Write API dry-run summary
+        if: ${{ inputs.dry_run }}
         env:
           IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          set -euo pipefail
-          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-            --output type=image,push=true,oci-mediatypes=false \
-            --metadata-file api.metadata.json \
-            -t "${IMAGE_URI}:${IMAGE_TAG}" \
-            -t "${IMAGE_URI}:latest" \
-            -f backend/Dockerfile backend
-          DIGEST="$(python3 -c 'import json; print(json.load(open("api.metadata.json"))["containerimage.digest"])')"
-          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### API Image Dry Run"
+            echo "- Mode: local build only (\`push=false\`)"
+            echo "- Ref: \`${REF_NAME}\`"
+            echo "- Candidate tag (not pushed): \`${IMAGE_URI}:${IMAGE_TAG}\`"
+            echo "- Docker Hub login, image push, and release manifest upload were skipped."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write API release manifest and checksum
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
         env:
           IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
@@ -249,7 +171,8 @@ jobs:
           (cd dist-manifests/api && sha256sum api-release-manifest.json > api-release-manifest.json.sha256)
 
       - name: Upload API release manifest artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-release-manifest-${{ github.sha }}
           path: dist-manifests/api/
@@ -261,22 +184,25 @@ jobs:
       - verify-backend
       - verify-frontend
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment || 'demo' }}
+    timeout-minutes: 20
+    environment: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && (inputs.environment || 'demo') || '' }}
     permissions:
       contents: read
       id-token: write
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.10
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v2.1.10
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
       - name: Set up Cloud SDK
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
         uses: google-github-actions/setup-gcloud@77153586974f5f0c471b83229e65301f536e2c11 # v2.1.3
 
       - name: Resolve image metadata and VITE_API_URL
@@ -288,12 +214,17 @@ jobs:
           API_SERVICE: ${{ vars.API_SERVICE || 'careersync-api' }}
           API_URL_VAR: ${{ vars.API_URL }}
           COMMIT_SHA: ${{ github.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           IMAGE_URI="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/web"
           VITE_API_URL="${API_URL_VAR}"
           if [ -z "$VITE_API_URL" ]; then
-            VITE_API_URL="$(gcloud run services describe "$API_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)' 2>/dev/null || true)"
+            if [ "$DRY_RUN" = "true" ]; then
+              VITE_API_URL="https://dry-run.invalid"
+            else
+              VITE_API_URL="$(gcloud run services describe "$API_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)' 2>/dev/null || true)"
+            fi
           fi
           if [ -z "$VITE_API_URL" ]; then
             echo "ERROR: VITE_API_URL could not be resolved. Set vars.API_URL in the GitHub environment or deploy ${API_SERVICE} once first." >&2
@@ -305,16 +236,33 @@ jobs:
           echo "vite_api_url=${VITE_API_URL}" >> "$GITHUB_OUTPUT"
 
       - name: Configure Docker auth for Artifact Registry
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
         env:
           REGISTRY: ${{ steps.meta.outputs.registry }}
         run: gcloud auth configure-docker "$REGISTRY" --quiet
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build Web image (local dry run)
+        if: ${{ inputs.dry_run }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: false
+          provenance: false
+          sbom: false
+          build-args: |
+            VITE_API_URL=${{ steps.meta.outputs.vite_api_url }}
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=frontend
 
       - name: Build and push Web image to Artifact Registry
         id: build
-        uses: docker/build-push-action@14487ce63c7a62a4a324b0bfb37086795e31c6c1 # v6.16.0
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: frontend
           file: frontend/Dockerfile
@@ -325,15 +273,36 @@ jobs:
           build-args: |
             VITE_API_URL=${{ steps.meta.outputs.vite_api_url }}
           tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
 
       - name: Attest Web image build provenance
-        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.3.0
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v2.3.0
         with:
           subject-name: ${{ steps.meta.outputs.image_uri }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
+      - name: Write Web dry-run summary
+        if: ${{ inputs.dry_run }}
+        env:
+          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          VITE_API_URL: ${{ steps.meta.outputs.vite_api_url }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          {
+            echo "### Web Image Dry Run"
+            echo "- Mode: local build only (\`push: false\`)"
+            echo "- Ref: \`${REF_NAME}\`"
+            echo "- Candidate tag (not pushed): \`${IMAGE_URI}:${IMAGE_TAG}\`"
+            echo "- Build \`VITE_API_URL\`: \`${VITE_API_URL}\`"
+            echo "- GCP authentication, Artifact Registry push, provenance attestation, and release manifest upload were skipped."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Write Web release manifest and checksum
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
         env:
           IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
           IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
@@ -364,7 +333,8 @@ jobs:
           (cd dist-manifests/web && sha256sum web-release-manifest.json > web-release-manifest.json.sha256)
 
       - name: Upload Web release manifest artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-release-manifest-${{ github.sha }}
           path: dist-manifests/web/
@@ -375,24 +345,25 @@ jobs:
     needs:
       - build-api
       - build-web
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: ${{ inputs.environment || 'demo' }}
     permissions:
       contents: read
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download API release manifest
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: api-release-manifest-${{ github.sha }}
           path: dist-manifests/api
 
       - name: Download Web release manifest
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-release-manifest-${{ github.sha }}
           path: dist-manifests/web
@@ -417,7 +388,7 @@ jobs:
           echo "web_image_ref=${WEB_IMAGE_REF}" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud via Workload Identity Federation
-        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.10
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v2.1.10
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
@@ -453,3 +424,13 @@ jobs:
           EMBEDDING_MODEL: ${{ vars.EMBEDDING_MODEL }}
           MAX_RECOMMENDATIONS: ${{ vars.MAX_RECOMMENDATIONS }}
         run: bash deploy/cloudrun/deploy.sh --deploy-only
+
+      - name: Upload Cloud Run release manifest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudrun-release-manifest-${{ github.sha }}
+          path: |
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json.sha256
+          if-no-files-found: error
+          include-hidden-files: true

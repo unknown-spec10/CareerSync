@@ -1,7 +1,9 @@
 import { useId } from 'react'
-import { AlertTriangle, Award, CheckCircle, Sparkles } from 'lucide-react'
+import { AlertTriangle, Award, CheckCircle, FileText, Pencil, Sparkles } from 'lucide-react'
 import CircularGauge from '../../../shared/components/CircularGauge'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import Heading from '../../../shared/components/Heading'
+import { getSuggestionTarget } from '../utils/resumeTemplates'
 
 const BREAKDOWN_LABELS = {
   keyword_match: 'Keyword Match (35%)',
@@ -28,6 +30,8 @@ export default function ScorecardSection({
   recommendations,
   onRetry,
   headingRef,
+  onEditSuggestion,
+  onExportTailoredPdf,
 }) {
   const breakdownIdPrefix = useId()
   const totalRating = scorecard ? scoreRating(scorecard.total) : ''
@@ -54,14 +58,15 @@ export default function ScorecardSection({
         <div className="mb-8 p-6 rounded-panel border border-hairline">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-hairline min-w-0">
             <div>
-              <h4
+              <Heading
+                level={3}
                 ref={headingRef}
                 tabIndex={-1}
                 className="text-title text-ink flex items-center gap-2 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               >
-                <Award className="w-5 h-5 text-warning" aria-hidden="true" />
+                <Award className="w-5 h-5 text-warning-ink" aria-hidden="true" />
                 ATS Resume Grader
-              </h4>
+              </Heading>
               <p className="text-caption text-ink-muted mt-1">Checks your resume&apos;s keywords, structure, and ATS readability.</p>
             </div>
             {/* Selector. The option labels are long job titles, so the select
@@ -147,28 +152,55 @@ export default function ScorecardSection({
                 {/* Top Actionable Suggestions */}
                 {scorecard.suggestions && scorecard.suggestions.length > 0 && (
                   <div className="mt-4 pt-4 border-t border-hairline">
-                    <h5 className="app-label mb-2.5 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-primary-500 dark:text-primary-400" aria-hidden="true" />
-                      Improvement Checklist
-                    </h5>
+                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <Heading level={4} className="app-label flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-primary-500 dark:text-primary-400" aria-hidden="true" />
+                        Improvement Checklist
+                      </Heading>
+                      {onExportTailoredPdf && (
+                        <button
+                          type="button"
+                          onClick={onExportTailoredPdf}
+                          className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
+                        >
+                          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Tailor &amp; Export PDF</span>
+                        </button>
+                      )}
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                       {scorecard.suggestions.map((sugg, idx) => {
                         const isPositive = sugg.toLowerCase().includes('excellent') || sugg.toLowerCase().includes('great job')
+                        const target = isPositive ? null : getSuggestionTarget(sugg)
                         return (
                           <div
                             key={`sugg-${sugg.slice(0, 30)}-${idx}`}
-                            className={`flex items-start gap-2 p-2 rounded-card text-caption ${
+                            className={`flex flex-col justify-between gap-2 p-2.5 rounded-card text-caption ${
                               isPositive
                                 ? 'bg-success/10 text-success-ink border border-success/25'
                                 : 'bg-warning/10 text-warning-ink border border-warning/25'
                             }`}
                           >
-                            {isPositive ? (
-                              <CheckCircle className="w-4 h-4 text-success-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
-                            ) : (
-                              <AlertTriangle className="w-4 h-4 text-warning-ink flex-shrink-0 mt-0.5" aria-hidden="true" />
+                            <div className="flex items-start gap-2">
+                              {isPositive ? (
+                                <CheckCircle className="w-4 h-4 text-success-ink shrink-0 mt-0.5" aria-hidden="true" />
+                              ) : (
+                                <AlertTriangle className="w-4 h-4 text-warning-ink shrink-0 mt-0.5" aria-hidden="true" />
+                              )}
+                              <span className="leading-tight">{sugg}</span>
+                            </div>
+                            {!isPositive && target && onEditSuggestion && (
+                              <div className="flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => onEditSuggestion(target.anchor)}
+                                  className="inline-flex items-center gap-1 rounded-pill border border-warning/35 bg-surface-raised px-2.5 py-0.5 text-[11px] font-semibold text-ink transition-colors hover:border-primary-500 hover:text-primary-600 dark:hover:text-primary-400"
+                                >
+                                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                                  <span>{target.actionLabel}</span>
+                                </button>
+                              </div>
                             )}
-                            <span className="leading-tight">{sugg}</span>
                           </div>
                         )
                       })}

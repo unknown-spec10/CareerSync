@@ -36,13 +36,14 @@ const getCompletionGuidance = (completion, missingCount) => {
 export default function ProfileHeader({
   profile,
   editing,
+  isDirty = true,
   savingProfile,
   onToggleEdit,
   onSaveProfile,
-  uploadingResume,
-  parsingResume,
+  uploadingResume = false,
+  parsingResume = false,
   parseStatus = null,
-  onResumeUpload,
+  onOpenUploadModal,
   statusMessage = '',
   statusType = 'info',
   hasActiveUploadStatus = false,
@@ -56,6 +57,7 @@ export default function ProfileHeader({
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [avatarDeleteDialogOpen, setAvatarDeleteDialogOpen] = useState(false)
   const [deletingAvatar, setDeletingAvatar] = useState(false)
+  const [avatarDeleteError, setAvatarDeleteError] = useState('')
   const completenessLabelId = useId()
 
   const handleAvatarUpload = async (e) => {
@@ -93,8 +95,20 @@ export default function ProfileHeader({
     }
   }
 
+  const openAvatarDeleteDialog = () => {
+    setAvatarDeleteError('')
+    setAvatarDeleteDialogOpen(true)
+  }
+
+  const closeAvatarDeleteDialog = () => {
+    if (deletingAvatar) return
+    setAvatarDeleteDialogOpen(false)
+    setAvatarDeleteError('')
+  }
+
   const performAvatarDelete = async () => {
     try {
+      setAvatarDeleteError('')
       setDeletingAvatar(true)
       await api.delete('/api/auth/profile/picture')
       onProfilePictureChange('')
@@ -108,10 +122,11 @@ export default function ProfileHeader({
       }
 
       toast.success('Profile picture removed')
+      setAvatarDeleteError('')
       setAvatarDeleteDialogOpen(false)
     } catch (err) {
       logApiFailure('Error deleting profile picture:', err)
-      toast.error(getApiError(err, 'Failed to remove profile picture'))
+      setAvatarDeleteError(getApiError(err, 'Failed to remove profile picture'))
     } finally {
       setDeletingAvatar(false)
     }
@@ -158,7 +173,7 @@ export default function ProfileHeader({
             <h1 className="app-page-title">My Profile</h1>
             <p className="app-page-subtitle">Manage your academic and professional identity</p>
           </div>
-          <div className="relative group w-20 h-20 flex-shrink-0">
+          <div className="relative group w-20 h-20 shrink-0">
             <div className="w-full h-full rounded-pill overflow-hidden border-2 border-surface-raised shadow-soft bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center">
               {profile.profile_picture_url ? (
                 <img
@@ -185,7 +200,7 @@ export default function ProfileHeader({
               {profile.profile_picture_url && (
                 <button
                   type="button"
-                  onClick={() => setAvatarDeleteDialogOpen(true)}
+                  onClick={openAvatarDeleteDialog}
                   aria-label="Remove Photo"
                   className="app-btn-danger h-auto p-1.5 rounded-pill"
                   title="Remove Photo"
@@ -209,26 +224,26 @@ export default function ProfileHeader({
             <button
               type="button"
               onClick={onToggleEdit}
-              className={`inline-flex items-center justify-center gap-2 whitespace-nowrap ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
+              disabled={editing && savingProfile}
+              className={`inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60 ${editing ? 'app-btn-secondary' : 'app-btn-primary'}`}
             >
               <Edit2 className="h-4 w-4 shrink-0" />
               {editing ? 'Cancel' : 'Edit Profile'}
             </button>
-            <FileUploadButton
-              accept=".pdf,.docx,.txt"
-              onChange={onResumeUpload}
+            <button
+              type="button"
+              onClick={onOpenUploadModal}
               disabled={uploadBusy}
-              aria-label="Upload Resume"
-              className="app-btn-secondary inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500"
+              className="app-btn-secondary inline-flex items-center justify-center gap-2 whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {uploadBusy ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />}
               <span>Upload Resume</span>
-            </FileUploadButton>
+            </button>
             {editing && (
               <button
                 type="button"
                 onClick={onSaveProfile}
-                disabled={savingProfile}
+                disabled={savingProfile || !isDirty}
                 aria-busy={savingProfile}
                 className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
               >
@@ -324,11 +339,12 @@ export default function ProfileHeader({
         isOpen={avatarDeleteDialogOpen}
         title="Remove profile picture?"
         message="Your current profile picture will be removed and your initials avatar will be shown instead."
+        error={avatarDeleteError}
         confirmLabel="Remove"
         destructive
         loading={deletingAvatar}
         onConfirm={performAvatarDelete}
-        onClose={() => !deletingAvatar && setAvatarDeleteDialogOpen(false)}
+        onClose={closeAvatarDeleteDialog}
       />
     </>
   )

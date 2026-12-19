@@ -6,17 +6,21 @@ import {
   ShieldCheck, Users, ClipboardList, HelpCircle
 } from 'lucide-react'
 import api from '../api/api'
-import { loadCurrentUser, loadCredits, loadApplications } from '../api/queries'
+import { loadCurrentUser, loadCredits, loadApplications, loadNotifications } from '../api/queries'
 import secureStorage from '../utils/secureStorage'
 import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
+import Drawer from './Drawer'
 import ErrorBoundary from './ErrorBoundary'
 import HelpSupportModal from './HelpSupportModal'
+import LiveRegion from './LiveRegion'
+import Tooltip from './Tooltip'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
-import { useDialog } from '../hooks/useDialog'
+import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+import { buildInterviewReminder } from '../utils/calendarExport'
 import { isSubmittedApplicationStatus } from '../utils/applicationStatus'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
@@ -40,16 +44,89 @@ const NOTIFICATION_DOT_COLORS = {
   warning: 'bg-warning',
   success: 'bg-success',
   interview: 'bg-interactive-purple',
+  job_alert: 'bg-primary-600 dark:bg-primary-400',
 }
 
 function notificationFingerprint(list) {
-  return list.map((item) => `${item.id}:${item.body}`).join('|')
+  return list.map((item) => item.id).join('|')
+}
+
+function StudentWalletCard({
+  credits,
+  creditsError,
+  creditsLoading,
+  currentCredits,
+  limitCredits,
+  creditPct,
+  walletColor,
+  collapsed = false,
+  onClick,
+}) {
+  const walletTooltip = credits
+    ? `${currentCredits} available · ${limitCredits}/week`
+    : 'AI credits'
+
+  return (
+    <Tooltip
+      content={walletTooltip}
+      disabled={!collapsed}
+      describeTrigger={Boolean(credits)}
+    >
+      <button
+        type="button"
+        onClick={onClick}
+        aria-haspopup="dialog"
+        className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
+      >
+        <div className="flex justify-between items-center mb-xs w-full">
+          <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
+          <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
+        </div>
+        {credits ? (
+          collapsed ? (
+            <div className="text-[11px] font-bold text-ink text-center">
+              {currentCredits}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-baseline gap-1.5 mb-xs">
+                <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
+                <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
+              </div>
+              <ProgressBar
+                decorative
+                value={creditPct}
+                min={0}
+                max={100}
+                className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
+                barClassName={`${walletColor} h-1.5 rounded-pill`}
+              />
+            </>
+          )
+        ) : creditsError ? (
+          collapsed ? (
+            <p className="text-caption font-semibold text-error-ink text-center text-[10px]">
+              Unavailable
+            </p>
+          ) : (
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-caption font-semibold text-error-ink">Unavailable</span>
+              <span className="font-body text-[11px] text-ink-subtle">Tap to retry</span>
+            </div>
+          )
+        ) : (
+          <p className={`text-caption font-semibold text-ink-subtle ${collapsed ? 'text-center text-[10px]' : ''}`}>
+            {creditsLoading ? 'Loading…' : 'No credits yet'}
+          </p>
+        )}
+      </button>
+    </Tooltip>
+  )
 }
 
 export default function DashboardLayout({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const notificationPanelRef = useRef(null)
   const notificationFingerprintRef = useRef('')
   const seenFingerprintRef = useRef({ userId: null, fingerprint: null })
 
@@ -59,18 +136,20 @@ export default function DashboardLayout({ children }) {
   // The stored session user paints the first frame; the shared `user` query
   // below refreshes it from /api/auth/me.
   const [user, setUser] = useState(() => secureStorage.getItem('user'))
+  const [reminderNow, setReminderNow] = useState(() => new Date())
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   // Theme lives in one place: the shared hook owns the class, the
   // <meta name="color-scheme"> hint, persistence and cross-tab sync.
   const { theme, toggleTheme } = useTheme()
-  // Notifications derived from the shared `applications` read below, never
-  // fetched here (the endpoint and its normalisation are owned by
-  // `shared/api/queries.js`).
+  // Notifications combine persisted job alerts (loaded through the shared
+  // `notifications` cache entry owned by `shared/api/queries.js`) with the
+  // client-derived application/credit notices below.
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
+  const [notificationStatusMessage, setNotificationStatusMessage] = useState('')
   const [collapsed, setCollapsed] = useState(() => {
     return localStorage.getItem('sidebar-collapsed') === 'true'
   })
@@ -94,7 +173,7 @@ export default function DashboardLayout({ children }) {
     loadCredits,
     { enabled: isStudent }
   )
-  // Rendering below treats "no balance yet" as null (wallet hidden).
+  // Rendering below treats "no balance yet" as null (wallet shows onboarding state).
   const credits = cachedCredits ?? null
   // The bell's application count/stage notifications come from the same entry
   // the job board's Applied badges and the applications page read. No snapshot
@@ -106,6 +185,14 @@ export default function DashboardLayout({ children }) {
     loadApplications,
     { enabled: isStudent }
   )
+  const {
+    data: serverNotificationsData,
+    refetch: refetchNotifications,
+  } = useCachedQuery(
+    CACHE_KEYS.notifications,
+    loadNotifications,
+    { enabled: isStudent }
+  )
 
   const toggleCollapse = () => {
     setCollapsed(prev => {
@@ -114,13 +201,6 @@ export default function DashboardLayout({ children }) {
       return next
     })
   }
-
-  // Mobile navigation is a native modal drawer: the browser provides the
-  // inert background, focus containment and Esc/back-gesture dismissal.
-  const mobileDrawerRef = useDialog({
-    open: mobileMenuOpen,
-    onClose: () => setMobileMenuOpen(false),
-  })
 
   // react-router derives the `navigate` callback from the current pathname, so
   // its identity changes on every route change. Keep it in a ref rather than an
@@ -177,12 +257,39 @@ export default function DashboardLayout({ children }) {
   // the key explicitly instead of waiting for a tick.
   useEffect(() => {
     if (!isStudent) return undefined
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') refetchCredits()
+    let midnightTimer = null
+    const scheduleMidnightRefresh = () => {
+      const now = new Date()
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        50
+      )
+      midnightTimer = setTimeout(() => {
+        setReminderNow(new Date())
+        scheduleMidnightRefresh()
+      }, Math.max(1000, nextMidnight.getTime() - now.getTime()))
     }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        // Re-derive date-bucketed interview reminders against the current wall
+        // clock when the tab is restored (crossing midnight while hidden).
+        setReminderNow(new Date())
+        refetchCredits()
+        refetchNotifications()
+      }
+    }
+    scheduleMidnightRefresh()
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [isStudent, refetchCredits])
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [isStudent, refetchCredits, refetchNotifications])
 
   // Primitive inputs for the bell. Depend on values, never objects: a cached
   // `credits` revalidation replaces it with an equal-valued object and
@@ -198,6 +305,15 @@ export default function DashboardLayout({ children }) {
   // Stable identity: a fresh `[]` per render would re-run the derivation
   // effect forever once the list is empty.
   const applicationsList = useMemo(() => applicationsData ?? [], [applicationsData])
+  const serverJobAlerts = useMemo(
+    () => serverNotificationsData?.notifications ?? [],
+    [serverNotificationsData]
+  )
+  const serverUnreadAlertsCount = useMemo(() => {
+    const serverCount = serverNotificationsData?.unread_count
+    if (typeof serverCount === 'number') return serverCount
+    return serverJobAlerts.filter((item) => !item.is_read).length
+  }, [serverNotificationsData, serverJobAlerts])
 
   const readSeenFingerprint = (uid) => {
     if (!uid) return null
@@ -220,8 +336,9 @@ export default function DashboardLayout({ children }) {
     }
   }
 
-  // Notifications are derived, never fetched: a credits or applications change
-  // only rebuilds this list from the cached reads. Seen state is persisted per
+  // Derived notices rebuild when the cached credits or applications reads
+  // change; persisted job alerts arrive through the notifications cache entry.
+  // Seen state is persisted per
   // user by fingerprint so remounting or revalidating equal data never
   // resurrects the unread dot until the derived items genuinely change.
   useEffect(() => {
@@ -232,6 +349,7 @@ export default function DashboardLayout({ children }) {
       notificationFingerprintRef.current = ''
       setNotifications([])
       setHasNewNotifications(false)
+      setUnreadNotificationCount(0)
       return
     }
 
@@ -239,13 +357,13 @@ export default function DashboardLayout({ children }) {
     // assemble in one pass without flashing the unread dot or onboarding prompt.
     if (!applicationsLoaded || creditsLoading) return
 
-    const list = []
+    const derivedList = []
     const apps = applicationsList.filter((app) => isSubmittedApplicationStatus(app.status))
 
     // Welcome notification: only for onboarding students with no applicant
     // wallet yet (404 -> null) and no tracked applications; never on server error.
     if (!creditsLoaded && !hasCreditsError && !creditsLoading && apps.length === 0) {
-      list.push({
+      derivedList.push({
         id: 'welcome',
         title: 'Welcome to CareerSync',
         body: 'Ready to accelerate your career? Upload your resume to begin!',
@@ -254,53 +372,54 @@ export default function DashboardLayout({ children }) {
       })
     }
 
-    // Credits Notification
+    // Credits Notification: alert only when balance drops below the low-credit threshold.
     if (creditsLoaded) {
       const pct = creditLimit > 0 ? (creditBalance / creditLimit) * 100 : 0
       if (pct < 25) {
-        list.push({
+        derivedList.push({
           id: 'credits-low',
           title: 'Low Credits Warning',
           body: `Only ${creditBalance} credits left. Refill to avoid mock practice interruptions.`,
           type: 'warning',
           action: 'credits',
         })
-      } else {
-        list.push({
-          id: 'credits-good',
-          title: 'Quota Available',
-          body: `You have ${creditBalance} credits available for mock practice.`,
-          type: 'success',
-          action: 'credits',
-        })
       }
     }
 
-    if (apps.length > 0) {
-      list.push({
-        id: 'apps-count',
-        title: 'Application Pipeline Active',
-        body: `You are currently tracking ${apps.length} active job applications.`,
-        type: 'info',
-        action: 'applications',
-      })
-
-      const interviewing = apps.find(a => a.status?.toLowerCase() === 'interviewing')
-      if (interviewing) {
-        list.push({
-          id: 'interviewing-status',
-          title: 'Interview Scheduled',
-          body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-          type: 'interview',
-          action: 'applications',
-        })
+    const interviewingApps = apps.filter(
+      (a) => a.status?.toLowerCase() === 'interviewing'
+    )
+    interviewingApps.forEach((interviewing, index) => {
+      const appKey =
+        interviewing.application_id ?? interviewing.id ?? interviewing.job_id ?? index
+      const reminder = buildInterviewReminder(interviewing, appKey, reminderNow)
+      if (reminder) {
+        derivedList.push(reminder)
       }
-    }
+    })
 
-    const fingerprint = notificationFingerprint(list)
+    const alertList = serverJobAlerts.map((alert) => ({
+      id: `job-alert-${alert.id}`,
+      alertId: alert.id,
+      jobId: alert.job_id,
+      title: alert.title,
+      body: alert.body,
+      type: 'job_alert',
+      action: 'job_alert',
+      isRead: Boolean(alert.is_read),
+    }))
+
+    const list = [...alertList, ...derivedList]
+    const fingerprint = notificationFingerprint(derivedList)
     notificationFingerprintRef.current = fingerprint
+    const seenFingerprint = readSeenFingerprint(userId)
+    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|') : [])
+    const unreadDerivedCount = derivedList.filter((item) => !seenIds.has(item.id)).length
+    const unreadTotal = unreadDerivedCount + serverUnreadAlertsCount
+
     setNotifications(list)
-    setHasNewNotifications(list.length > 0 && fingerprint !== readSeenFingerprint(userId))
+    setHasNewNotifications(unreadTotal > 0)
+    setUnreadNotificationCount(unreadTotal)
   }, [
     userId,
     isStudent,
@@ -311,44 +430,70 @@ export default function DashboardLayout({ children }) {
     creditLimit,
     applicationsLoaded,
     applicationsList,
+    serverJobAlerts,
+    serverUnreadAlertsCount,
+    reminderNow,
   ])
-
-  // Track the notification popover's open state so the bell can expose
-  // aria-expanded. The popover itself handles light dismiss and the top layer.
-  useEffect(() => {
-    const panel = notificationPanelRef.current
-    if (!panel) return undefined
-    const onToggle = (event) => setNotificationsOpen(event.newState === 'open')
-    panel.addEventListener('toggle', onToggle)
-    return () => panel.removeEventListener('toggle', onToggle)
-  }, [])
-
-  // Popover is progressive enhancement: where the API is missing the panel is
-  // driven by React state and the `hidden` attribute instead.
-  const supportsPopover =
-    typeof window !== 'undefined' && 'popover' in HTMLElement.prototype
 
   const markNotificationsSeen = () => {
     if (notificationFingerprintRef.current) {
       writeSeenFingerprint(userId, notificationFingerprintRef.current)
     }
     setHasNewNotifications(false)
+    setUnreadNotificationCount(0)
+    if (isStudent && serverUnreadAlertsCount > 0) {
+      api
+        .post('/api/student/notifications/read-all')
+        .then(() => {
+          invalidate(CACHE_KEYS.notifications)
+        })
+        .catch(() => {
+          // silent-ok: server read-all retries on next bell open or revalidation
+        })
+    }
   }
 
-  const closeNotificationsPanel = () => {
-    if (supportsPopover) {
-      try {
-        notificationPanelRef.current?.hidePopover?.()
-      } catch {
-        // Popover may already be closed.
-      }
-    }
-    setNotificationsOpen(false)
+  const {
+    isOpen: notificationsPanelOpen,
+    close: closeNotificationsPanel,
+    triggerProps: notificationTriggerProps,
+    panelProps: notificationPanelProps,
+  } = usePopover({
+    id: 'notifications-panel',
+    label: 'Notifications',
+    onOpen: markNotificationsSeen,
+  })
+
+  // Clear any previous status announcement when the panel opens so a repeated
+  // Mark read action can be announced again from a clean live region.
+  useEffect(() => {
+    if (notificationsPanelOpen) setNotificationStatusMessage('')
+  }, [notificationsPanelOpen])
+
+  const announceNotificationStatus = (message) => {
+    // Toggle through empty first so clicking Mark read repeatedly still causes
+    // a DOM text change and is re-announced by assistive technology.
+    setNotificationStatusMessage('')
+    queueMicrotask(() => {
+      setNotificationStatusMessage(message)
+    })
   }
 
   const handleNotificationClick = (notif) => {
-    closeNotificationsPanel()
-    if (notif.action === 'credits') {
+    closeNotificationsPanel({ restoreFocus: false })
+    if (notif.action === 'job_alert') {
+      if (!notif.isRead && notif.alertId) {
+        api
+          .post(`/api/student/notifications/${notif.alertId}/read`)
+          .then(() => {
+            invalidate(CACHE_KEYS.notifications)
+          })
+          .catch(() => {
+            // silent-ok: read-all or next sync reconciles individual read state
+          })
+      }
+      navigate(`/job/${notif.jobId}`)
+    } else if (notif.action === 'credits') {
       setCreditsOpen(true)
     } else if (notif.action === 'applications') {
       navigate('/student/applications')
@@ -382,7 +527,7 @@ export default function DashboardLayout({ children }) {
           {
             label: 'Job search',
             links: [
-              { to: '/jobs', label: 'Recommended Jobs', icon: Briefcase },
+              { to: '/jobs', matchPrefixes: ['/job/'], label: 'Recommended Jobs', icon: Briefcase },
               { to: '/student/applications', label: 'My Applications', icon: ClipboardList },
             ],
           },
@@ -391,7 +536,7 @@ export default function DashboardLayout({ children }) {
             links: [
               { to: '/dashboard/interview', label: 'Interview Prep', icon: Sparkles },
               { to: '/student/ai-guru', label: 'AI Guru', icon: Shield },
-              { to: '/dashboard/learning-paths', label: 'Learning Paths', icon: BookOpen },
+              { to: '/dashboard/learning-paths', matchPrefixes: ['/dashboard/learning-path/'], label: 'Learning Paths', icon: BookOpen },
             ],
           },
         ]
@@ -415,7 +560,11 @@ export default function DashboardLayout({ children }) {
   const isNavLinkActive = (link) => (
     (location.pathname + location.search) === link.to
     || (link.to.includes('?tab=') && location.pathname === link.to.split('?')[0] && location.search.includes(link.to.split('?')[1]))
-    || (!link.to.includes('?tab=') && (location.pathname === link.to || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))))
+    || (!link.to.includes('?tab=') && (
+      location.pathname === link.to
+      || (link.to !== '/student/dashboard' && location.pathname.startsWith(link.to))
+      || Boolean(link.matchPrefixes?.some((prefix) => location.pathname.startsWith(prefix)))
+    ))
   )
 
   // Dynamic styling variables for credit wallet
@@ -425,8 +574,8 @@ export default function DashboardLayout({ children }) {
   const creditPct = Math.min(Math.max(rawPct, 0), 100)
   const walletColor = creditPct >= 50 ? 'bg-success' : creditPct >= 25 ? 'bg-warning' : 'bg-error'
   const notificationBellLabel = hasNewNotifications
-    ? (notifications.length > 0
-      ? `Notifications (${notifications.length} unread)`
+    ? (unreadNotificationCount > 0
+      ? `Notifications (${unreadNotificationCount} unread)`
       : 'Notifications (unread)')
     : 'Notifications'
 
@@ -434,7 +583,7 @@ export default function DashboardLayout({ children }) {
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink font-body transition-colors duration-200">
       
       {/* --- DESKTOP SIDEBAR --- */}
-      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline flex-shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
+      <aside aria-label="Dashboard sidebar" className={`hidden md:flex flex-col h-screen bg-surface-raised border-r border-hairline shrink-0 z-30 transition-all duration-300 ${collapsed ? 'w-20 p-md' : 'w-64 p-lg'}`}>
         
         {/* Brand Header */}
         <div className={`mb-xl flex items-center px-xs ${collapsed ? 'flex-col gap-3 justify-center' : 'gap-1'}`}>
@@ -444,20 +593,17 @@ export default function DashboardLayout({ children }) {
               CareerSync AI
             </span>
           </div>
-          <button
-            type="button"
-            onClick={toggleCollapse}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!collapsed}
- className="relative group/toggle p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
-          >
-            {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/toggle:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                Expand Sidebar
-              </div>
-            )}
-          </button>
+          <Tooltip content="Expand Sidebar" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={toggleCollapse}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!collapsed}
+              className="p-1 rounded-card text-ink-muted hover:bg-surface-sunken hover:text-ink transition-all active:scale-95 duration-150 shrink-0"
+            >
+              {collapsed ? <ChevronRight aria-hidden="true" className="w-5 h-5" /> : <ChevronLeft aria-hidden="true" className="w-5 h-5" />}
+            </button>
+          </Tooltip>
         </div>
 
         {/* User Card — for students this is the way into Profile settings. */}
@@ -518,26 +664,22 @@ export default function DashboardLayout({ children }) {
                   const Icon = link.icon
                   const active = isNavLinkActive(link)
                   return (
-                    <Link
-                      key={link.to}
-                      to={link.to}
-                      aria-current={active ? 'page' : undefined}
-                      className={`relative group flex items-center py-2 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
-                        active
-                          ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
-                          : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
-                      } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-                    >
-                      <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                      <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
-                        {link.label}
-                      </span>
-                      {collapsed && (
-                        <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+                    <Tooltip key={link.to} content={link.label} disabled={!collapsed}>
+                      <Link
+                        to={link.to}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex items-center py-2 rounded-card transition-colors duration-200 active:translate-x-1 min-w-0 ${
+                          active
+                            ? 'bg-primary-600 text-white dark:bg-primary-500 font-body font-semibold shadow-soft-xs'
+                            : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
+                        } ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+                      >
+                        <Icon aria-hidden="true" className="w-5 h-5 shrink-0" />
+                        <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap truncate ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-none opacity-100 ml-md'}`}>
                           {link.label}
-                        </div>
-                      )}
-                    </Link>
+                        </span>
+                      </Link>
+                    </Tooltip>
                   )
                 })}
               </div>
@@ -547,114 +689,71 @@ export default function DashboardLayout({ children }) {
 
         {/* Sidebar Wallet — the canonical entry to the credits drawer */}
         {user?.role === 'student' && (
-          <div className="relative group/wallet">
-            <button
-              type="button"
-              onClick={() => setCreditsOpen(true)}
-              aria-haspopup="dialog"
-              className={`w-full rounded-card border border-hairline bg-surface-raised mb-sm mt-md shadow-soft-xs transition-colors duration-200 hover:border-hairline-strong text-left ${collapsed ? 'p-2 flex flex-col items-center gap-1.5' : 'p-md'}`}
-            >
-              <div className="flex justify-between items-center mb-xs w-full">
-                <span className={collapsed ? 'sr-only' : 'text-overline text-ink-subtle'}>AI Credits</span>
-                <Coins aria-hidden="true" className={`h-4 w-4 text-primary-600 dark:text-primary-400 ${collapsed ? 'mx-auto' : ''}`} />
-              </div>
-              {credits ? (
-                collapsed ? (
-                  <div className="text-[11px] font-bold text-ink text-center">
-                    {currentCredits}
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex items-baseline gap-1.5 mb-xs">
-                      <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                      <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
-                    </div>
-                    <ProgressBar
-                      decorative
-                      value={creditPct}
-                      min={0}
-                      max={100}
-                      className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
-                      barClassName={`${walletColor} h-1.5 rounded-pill`}
-                    />
-                  </>
-                )
-              ) : (
-                <p className={`text-caption font-semibold ${creditsError ? 'text-error-ink' : 'text-ink-subtle'} ${collapsed ? 'text-center text-[10px]' : ''}`}>
-                  {creditsError ? 'Unavailable' : creditsLoading ? 'Loading…' : 'No credits yet'}
-                </p>
-              )}
-            </button>
-
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/wallet:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                {credits ? `${currentCredits} available · ${limitCredits}/week` : 'AI credits'}
-              </div>
-            )}
-          </div>
+          <StudentWalletCard
+            credits={credits}
+            creditsError={creditsError}
+            creditsLoading={creditsLoading}
+            currentCredits={currentCredits}
+            limitCredits={limitCredits}
+            creditPct={creditPct}
+            walletColor={walletColor}
+            collapsed={collapsed}
+            onClick={() => setCreditsOpen(true)}
+          />
         )}
 
         {/* Footer actions */}
         <div className="pt-md border-t border-hairline space-y-1">
-          <button
-            type="button"
-            onClick={() => setHelpOpen(true)}
-            aria-haspopup="dialog"
-            className={`relative group/help w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
-            <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-              Help &amp; Support
-            </span>
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/help:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+          <Tooltip content="Help & Support" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-haspopup="dialog"
+              className={`w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              <HelpCircle aria-hidden="true" className="w-5 h-5 shrink-0" />
+              <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                 Help &amp; Support
-              </div>
-            )}
-          </button>
+              </span>
+            </button>
+          </Tooltip>
 
-          <button type="button"
-            onClick={toggleTheme}
- className={`relative group/theme w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            {theme === 'light' ? (
-              <>
-                <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-                  Dark Theme
-                </span>
-              </>
-            ) : (
-              <>
-                <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
-                <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-                  Light Theme
-                </span>
-              </>
-            )}
-            
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/theme:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
-                {theme === 'light' ? 'Dark Theme' : 'Light Theme'}
-              </div>
-            )}
-          </button>
+          <Tooltip content={theme === 'light' ? 'Dark Theme' : 'Light Theme'} disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className={`w-full flex items-center py-2.5 text-ink-muted hover:bg-surface-sunken hover:text-ink rounded-card transition-colors text-left ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              {theme === 'light' ? (
+                <>
+                  <Moon aria-hidden="true" className="w-5 h-5 shrink-0" />
+                  <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                    Dark Theme
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Sun aria-hidden="true" className="w-5 h-5 shrink-0" />
+                  <span className={`font-body text-sm transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
+                    Light Theme
+                  </span>
+                </>
+              )}
+            </button>
+          </Tooltip>
           
-          <button type="button"
-            onClick={handleLogout}
- className={`relative group/logout w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
-          >
-            <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
-            <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
-              Logout
-            </span>
-            
-            {collapsed && (
-              <div aria-hidden="true" className="absolute left-full ml-sm px-md py-sm rounded-card border border-hairline bg-surface-overlay text-ink text-caption shadow-soft opacity-0 group-hover/logout:opacity-100 transition-opacity duration-200 pointer-events-none whitespace-nowrap z-50">
+          <Tooltip content="Logout" disabled={!collapsed}>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className={`w-full flex items-center py-2.5 text-error-ink rounded-card transition-colors text-left hover:bg-error/10 ${collapsed ? 'justify-center px-0' : 'px-md'}`}
+            >
+              <LogOut aria-hidden="true" className="w-5 h-5 shrink-0" />
+              <span className={`font-body text-sm font-semibold transition-all duration-300 overflow-hidden whitespace-nowrap ${collapsed ? 'max-w-0 opacity-0 pointer-events-none' : 'max-w-[150px] opacity-100 ml-md'}`}>
                 Logout
-              </div>
-            )}
-          </button>
+              </span>
+            </button>
+          </Tooltip>
         </div>
       </aside>
 
@@ -665,7 +764,7 @@ export default function DashboardLayout({ children }) {
         {/* sticky top-0 pins the header above the scrolling main portal;
             solid opaque bg + z-30 keep page content from showing through
             behind it. Notification dropdown (z-50) still floats above. */}
-        <header className="sticky top-0 bg-canvas border-b border-hairline h-16 flex-shrink-0 flex items-center px-margin-desktop z-30 shadow-soft-xs transition-all duration-300">
+        <header className="sticky top-0 bg-canvas border-b border-hairline h-16 shrink-0 flex items-center px-margin-desktop z-30 shadow-soft-xs transition-all duration-300">
           <div className="w-full max-w-container-max mx-auto flex justify-between items-center">
             
             {/* Left Header - Mobile menu trigger */}
@@ -677,9 +776,9 @@ export default function DashboardLayout({ children }) {
               >
                 <Menu className="w-6 h-6" />
               </button>
-              <h2 className="truncate font-display text-title font-bold capitalize tracking-[-0.02em] text-ink">
+              <p className="truncate font-display text-title font-bold capitalize tracking-[-0.02em] text-ink">
                 {headerTitleFor(location.pathname)}
-              </h2>
+              </p>
             </div>
 
             {/* Right Header Controls */}
@@ -711,14 +810,9 @@ export default function DashboardLayout({ children }) {
               <div className="relative">
                 <button
                   type="button"
-                  popovertarget={supportsPopover ? 'notifications-panel' : undefined}
+                  {...notificationTriggerProps}
                   aria-label={notificationBellLabel}
-                  aria-expanded={notificationsOpen}
-                  onClick={() => {
-                    markNotificationsSeen()
-                    if (!supportsPopover) setNotificationsOpen((open) => !open)
-                  }}
- className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
+                  className="p-sm text-ink-muted hover:text-ink transition-colors rounded-pill hover:bg-surface-sunken active:scale-95 relative"
                 >
                   <Bell aria-hidden="true" className="w-5 h-5" />
                   {hasNewNotifications && (
@@ -726,22 +820,26 @@ export default function DashboardLayout({ children }) {
                   )}
                 </button>
 
-                {/* Notifications panel: a light-dismissed popover, so no
-                    outside-click listener and no stacking context to fight. */}
+                {/* Notifications panel: progressive-enhancement popover with
+                    disclosure region semantics and Escape focus restoration. */}
                 <div
-                  id="notifications-panel"
-                  ref={notificationPanelRef}
-                  popover={supportsPopover ? 'auto' : undefined}
-                  hidden={!supportsPopover && !notificationsOpen}
+                  {...notificationPanelProps}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
+                      <LiveRegion message={notificationStatusMessage} />
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
                         <span className="font-body text-caption font-semibold text-ink">Notifications</span>
                         <button
                           type="button"
                           onClick={() => {
+                            const hadNotifications = notifications.length > 0
                             setNotifications([])
                             markNotificationsSeen()
+                            announceNotificationStatus(
+                              hadNotifications
+                                ? 'All notifications marked as read.'
+                                : 'Notifications are already cleared.'
+                            )
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
                         >
@@ -787,30 +885,48 @@ export default function DashboardLayout({ children }) {
               </div>
 
               {/* Profile Avatar Trigger */}
-              {user && (
-                <button
-                  type="button"
-                  aria-label={user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'}
-                  className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
-                  onClick={() => navigate(user.role === 'admin' ? '/admin/dashboard' : '/student/profile')}
-                >
-                  {user.profile_picture_url ? (
-                    <img
-                      src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
-                      alt="User Avatar"
-                      loading="lazy"
-                      decoding="async"
-                      width="32"
-                      height="32"
-                      className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
-                      {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
-                    </div>
-                  )}
-                </button>
-              )}
+              {user && (() => {
+                const avatarVisual = user.profile_picture_url ? (
+                  <img
+                    src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
+                    alt="User Avatar"
+                    loading="lazy"
+                    decoding="async"
+                    width="32"
+                    height="32"
+                    className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
+                    {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+                  </div>
+                )
+
+                if (user.role === 'student' || user.role === 'admin') {
+                  const targetPath = user.role === 'admin' ? '/admin/dashboard' : '/student/profile'
+                  const ariaLabel = user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'
+                  return (
+                    <button
+                      type="button"
+                      aria-label={ariaLabel}
+                      className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
+                      onClick={() => navigate(targetPath)}
+                    >
+                      {avatarVisual}
+                    </button>
+                  )
+                }
+
+                return (
+                  <div
+                    role="img"
+                    aria-label={user.name || user.email || 'Account'}
+                    className="flex select-none items-center gap-xs rounded-card"
+                  >
+                    {avatarVisual}
+                  </div>
+                )
+              })()}
             </div>
 
           </div>
@@ -831,13 +947,13 @@ export default function DashboardLayout({ children }) {
       </div>
 
       {/* --- MOBILE DRAWER (native modal dialog) --- */}
-      {mobileMenuOpen && (
-        <dialog
-          ref={mobileDrawerRef}
-          className="app-drawer-left md:hidden"
-          aria-label="Navigation menu"
-          closedby="any"
-        >
+      <Drawer
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        side="left"
+        title="Navigation menu"
+        className="md:hidden"
+      >
           <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
               <div className="flex justify-between items-center mb-xl">
                 <div className="flex items-center">
@@ -895,30 +1011,20 @@ export default function DashboardLayout({ children }) {
               </nav>
 
               {/* Wallet (Mobile) — opens the same credits drawer */}
-              {user?.role === 'student' && credits && (
-                <button
-                  type="button"
-                  onClick={() => { setMobileMenuOpen(false); setCreditsOpen(true) }}
-                  aria-haspopup="dialog"
-                  className="w-full rounded-card p-md mb-sm mt-md border border-hairline bg-surface-raised text-left"
-                >
-                  <div className="flex justify-between items-center mb-xs">
-                    <span className="text-overline text-ink-subtle">Credits</span>
-                    <Coins aria-hidden="true" className="h-4 w-4 text-primary-600 dark:text-primary-400" />
-                  </div>
-                  <div className="flex items-baseline gap-1.5 mb-xs">
-                    <span className="font-display text-title font-bold tabular-nums text-ink">{currentCredits}</span>
-                    <span className="font-body text-[11px] text-ink-subtle">available · {limitCredits}/week</span>
-                  </div>
-                  <ProgressBar
-                    decorative
-                    value={creditPct}
-                    min={0}
-                    max={100}
-                    className="w-full bg-hairline rounded-pill h-1.5 overflow-hidden"
-                    barClassName={`${walletColor} h-1.5 rounded-pill`}
-                  />
-                </button>
+              {user?.role === 'student' && (
+                <StudentWalletCard
+                  credits={credits}
+                  creditsError={creditsError}
+                  creditsLoading={creditsLoading}
+                  currentCredits={currentCredits}
+                  limitCredits={limitCredits}
+                  creditPct={creditPct}
+                  walletColor={walletColor}
+                  onClick={() => {
+                    setMobileMenuOpen(false)
+                    setCreditsOpen(true)
+                  }}
+                />
               )}
 
               {/* Footer (Mobile) */}
@@ -963,8 +1069,7 @@ export default function DashboardLayout({ children }) {
                 </button>
               </div>
           </div>
-        </dialog>
-      )}
+      </Drawer>
 
       {creditsOpen && (
         <Suspense fallback={null}>

@@ -21,20 +21,39 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ...account_lifecycle import (
+    build_account_deletion_cancel_url,
+    build_user_data_export_archive,
+    cancel_scheduled_deletion,
+    count_employer_owned_jobs,
+    purge_due_scheduled_deletions,
+    schedule_account_deletion,
+)
 from ...api_deps import get_db
 from ...auth import (
     create_access_token,
     get_current_user,
     get_password_hash,
+    has_password,
     verify_password,
 )
 from ...config import settings
+from ...db import User
 from ...db.helpers import latest_applicant_for_user
-from ...schemas import Token, UserRegister, UserRegisterResponse, UserResponse
+from ...schemas import (
+    AccountDeleteRequest,
+    AccountDeletionCancelRequest,
+    Token,
+    UserRegister,
+    UserRegisterResponse,
+    UserResponse,
+)
 from ...utils import sanitize_filename, sanitize_text, validate_email
 from ..deps import (
     _clear_code_attempts,
@@ -90,6 +109,8 @@ def _looks_like_image(content: bytes, file_ext: str) -> bool:
 
 
 # Login refusals live in one shared module so OAuth answers the same vocabulary.
+from typing import Annotated
+
 from ...core.time import utcnow
 from .refusals import (  # noqa: E402  (grouped with the router construction below)
     CodedRefusalRoute,
@@ -105,7 +126,7 @@ router = APIRouter(route_class=CodedRefusalRoute)
 
 
 @router.post("/api/auth/register", response_model=UserRegisterResponse)
-def register(user_data: UserRegister, request: Request, db: Session = Depends(get_db)):
+def register(user_data: UserRegister, request: Request, db: Annotated[Session, Depends(get_db)]):
     """Register a new user and send verification email"""
 
     from ...db import User
@@ -211,13 +232,18 @@ def register(user_data: UserRegister, request: Request, db: Session = Depends(ge
 @router.post("/api/auth/login", response_model=Token)
 def login(
     request: Request,
-    form_data: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db),
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Login and receive access token"""
     rate_limit(request, max_requests=10, window=60)
 
     from ...db import User
+
+    # Opportunistic sweep for accounts whose deletion grace period elapsed.
+    # Cloud Run throttles post-response CPU, so purges run inside requests
+    # (or the admin purge endpoint / offline script), never a background task.
+    purge_due_scheduled_deletions(db)
 
     # Registration and OAuth both store a normalised email; normalise here too
     # or a user who types "Deep@Gmail.com" gets a 401 for an account that exists.
@@ -280,13 +306,14 @@ def login(
 
 
 @router.get("/api/auth/me", response_model=UserResponse)
-def get_current_user_info(current_user=Depends(get_current_user)):
+def get_current_user_info(current_user: Annotated[User, Depends(get_current_user)]):
     """Get current user information"""
     logger.info(
         f"get_current_user_info called for user: {current_user.email} (id: {current_user.id})"
     )
     logger.info(f"current_user.profile_picture_url in DB: {current_user.profile_picture_url}")
     user_response = UserResponse.model_validate(current_user)
+    user_response.has_password = has_password(current_user)
     if user_response.profile_picture_url:
         # Serve through the API: the bucket stays private (it also holds resumes)
         # and the URL stays valid no matter where the object physically lives.
@@ -299,11 +326,11 @@ def get_current_user_info(current_user=Depends(get_current_user)):
 
 @router.patch("/api/auth/profile")
 def update_profile(
-    name: str | None = Body(None, embed=True),
-    phone: str | None = Body(None, embed=True),
-    location: str | None = Body(None, embed=True),
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    name: Annotated[str | None, Body(embed=True)] = None,
+    phone: Annotated[str | None, Body(embed=True)] = None,
+    location: Annotated[str | None, Body(embed=True)] = None,
 ):
     """Update user profile (name, phone, location).
 
@@ -330,7 +357,10 @@ def update_profile(
 
 
 @router.patch("/api/auth/deactivate")
-def deactivate_account(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def deactivate_account(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
     """Deactivate currently authenticated user account."""
 
     user = get_user_or_404(db, current_user.id)
@@ -344,12 +374,183 @@ def deactivate_account(current_user=Depends(get_current_user), db: Session = Dep
     return {"status": "success", "message": "Account deactivated successfully"}
 
 
+@router.get("/api/auth/export")
+def export_account_data(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """Download a ZIP archive of the authenticated user's personal data and files."""
+    rate_limit(request, max_requests=5, window=3600, key=f"export:user:{current_user.id}")
+
+    user = get_user_or_404(db, current_user.id)
+    archive_file, filename = build_user_data_export_archive(db, user)
+
+    def _iter_chunks():
+        try:
+            while True:
+                chunk = archive_file.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive_file.close()
+
+    return StreamingResponse(
+        _iter_chunks(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.delete("/api/auth/account")
+def delete_own_account(
+    request: Request,
+    payload: Annotated[AccountDeleteRequest, Body()],
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """Deactivate the account now and schedule permanent deletion after a grace period.
+
+    Requires explicit re-authentication: current password for password accounts,
+    or matching account email plus the confirmation phrase ``DELETE`` for OAuth
+    accounts. Admin accounts (400) and employers that still own job listings
+    (409) are refused so privileged accounts and other applicants' data stay
+    protected. A cancellation link is emailed to the account address; the
+    cleanup is swept by :func:`purge_due_scheduled_deletions` once the grace
+    period elapses.
+    """
+    rate_limit(request, max_requests=10, window=300, key=f"delete-account:user:{current_user.id}")
+
+    user = get_user_or_404(db, current_user.id)
+
+    if (user.role or "").lower() == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin accounts cannot be deleted via self-service.",
+        )
+
+    owned_jobs = count_employer_owned_jobs(db, user)
+    if owned_jobs:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This account owns {owned_jobs} job listing(s). Deleting it would remove "
+                "those listings and every applicant's application to them. Close or "
+                "reassign your job listings first, or deactivate your account instead."
+            ),
+        )
+
+    attempt_key = f"delete-account:{user.id}"
+    if _code_attempts_exceeded(db, attempt_key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed confirmation attempts. Try again later.",
+        )
+
+    if has_password(user):
+        if not payload.password or not verify_password(
+            payload.password, getattr(user, "password_hash", "")
+        ):
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect",
+            )
+    else:
+        typed_email = (payload.confirm_email or "").strip().lower()
+        typed_phrase = (payload.confirmation_phrase or "").strip().upper()
+        if typed_email != (user.email or "").strip().lower():
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Entered email does not match your account email",
+            )
+        if typed_phrase != "DELETE":
+            _record_failed_code_attempt(db, attempt_key)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail='Please type "DELETE" to confirm permanent account deletion',
+            )
+
+    user_id = user.id
+    email = user.email
+    try:
+        raw_token, scheduled_for = schedule_account_deletion(db, user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account could not be scheduled for deletion because linked records remain.",
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+    _clear_code_attempts(db, attempt_key)
+
+    cancel_url = build_account_deletion_cancel_url(raw_token)
+    email_sent = False
+    try:
+        from ...email_verification import send_account_deletion_scheduled_email
+
+        email_sent = bool(
+            send_account_deletion_scheduled_email(
+                to_email=email,
+                user_name=user.name or "",
+                cancel_url=cancel_url,
+                scheduled_for=scheduled_for,
+                grace_days=max(1, int(settings.ACCOUNT_DELETION_GRACE_DAYS or 7)),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Error sending account deletion email: %s", type(exc).__name__)
+
+    logger.info(
+        "User %s (%s) scheduled account deletion for %s", user_id, email, scheduled_for.isoformat()
+    )
+    return {
+        "status": "success",
+        "message": (
+            "Your account has been deactivated and is scheduled for permanent deletion on "
+            f"{scheduled_for.date().isoformat()}. Check your email for a link to cancel."
+        ),
+        "deletion_scheduled_for": scheduled_for.isoformat(),
+        "cancellation_email_sent": email_sent,
+    }
+
+
+@router.post("/api/auth/account/deletion/cancel")
+def cancel_account_deletion(
+    request: Request,
+    payload: Annotated[AccountDeletionCancelRequest, Body()],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Cancel a pending account deletion using the emailed token and reactivate it."""
+    rate_limit(request, max_requests=20, window=300)
+    user = cancel_scheduled_deletion(db, payload.token)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired account deletion cancellation link.",
+        )
+    logger.info("User %s cancelled scheduled account deletion", user.id)
+    return {
+        "status": "success",
+        "message": "Account deletion cancelled. You can sign in again.",
+    }
+
+
 @router.post("/api/auth/profile/picture")
 async def upload_profile_picture(
     request: Request,
-    file: UploadFile = File(...),
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    file: Annotated[UploadFile, File()],
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Upload a profile picture for the current user (GCS or Local)"""
     rate_limit(request, max_requests=5, window=300, key=f"user:{current_user.id}")
@@ -437,7 +638,10 @@ async def upload_profile_picture(
 
 
 @router.delete("/api/auth/profile/picture")
-def delete_profile_picture(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_profile_picture(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
     """Delete the profile picture for the current user"""
     from ...core.storage import get_storage_client
     from ..media import avatar_object_key

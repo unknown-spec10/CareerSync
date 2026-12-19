@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { useScrollableFocus } from '../hooks/useScrollableFocus'
 
-export const ScrollportContext = createContext(null)
+const ScrollportContext = createContext(null)
 
 export function useScrollportContext() {
   return useContext(ScrollportContext)

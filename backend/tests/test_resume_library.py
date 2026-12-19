@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -150,7 +150,9 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
     assert first_body["profile_synced"] is True
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     uploads.persist_parse_result(
         applicant,
         {
@@ -160,7 +162,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
         },
         db,
     )
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     record.llm_provenance = {"summary": "user_edited"}
     db.commit()
 
@@ -180,7 +182,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
 
     # Master profile must remain untouched.
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "accepted"
     assert record.normalized["summary"] == "Hand-edited master summary"
     assert record.llm_provenance == {"summary": "user_edited"}
@@ -212,7 +214,7 @@ def test_multi_resume_append_preserves_files_and_protects_master_profile(env):
     assert third_body["is_primary"] is True
 
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "processing"
     assert len(env["client"].get("/api/student/resumes").json()["resumes"]) == 3
 
@@ -228,7 +230,7 @@ def test_same_filename_different_bytes_disambiguates_storage_path(env):
     assert len(resumes) == 2
 
     db = env["db"]
-    rows = db.query(Upload).filter(Upload.file_type == "resume").all()
+    rows = db.scalars(select(Upload).where(Upload.file_type == "resume")).all()
     paths = {row.storage_path for row in rows}
     assert len(paths) == 2
     for path in paths:
@@ -351,7 +353,7 @@ def test_delete_soft_archives_referenced_resume_and_hard_deletes_unreferenced(en
 
     db = env["db"]
     db.expire_all()
-    row1 = db.query(Upload).filter_by(id=r1["upload_id"]).one()
+    row1 = db.scalars(select(Upload).filter_by(id=r1["upload_id"])).one()
     assert row1.archived_at is not None
     assert row1.is_primary is False
     assert (env["storage_root"] / row1.storage_path).exists()
@@ -369,14 +371,14 @@ def test_delete_soft_archives_referenced_resume_and_hard_deletes_unreferenced(en
     assert resumes[0]["is_primary"] is True
 
     # Delete r2 (unreferenced): must hard-delete DB row and storage file.
-    row2_path = db.query(Upload).filter_by(id=r2["upload_id"]).one().storage_path
+    row2_path = db.scalars(select(Upload).filter_by(id=r2["upload_id"])).one().storage_path
     del_r2 = env["client"].delete(f"/api/student/resumes/{r2['upload_id']}")
     assert del_r2.status_code == 200, del_r2.text
     assert del_r2.json()["archived"] is False
     assert del_r2.json()["new_primary_id"] is None
 
     db.expire_all()
-    assert db.query(Upload).filter_by(id=r2["upload_id"]).first() is None
+    assert db.scalars(select(Upload).filter_by(id=r2["upload_id"])).first() is None
     assert not (env["storage_root"] / row2_path).exists()
 
 
@@ -419,7 +421,9 @@ def test_library_only_upload_skips_marksheets_and_preserves_master_metadata(env)
     assert first.status_code == 200, first.text
     first_body = first.json()
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     uploads.persist_parse_result(
         applicant,
         {
@@ -462,8 +466,10 @@ def test_failed_parse_retry_defaults_to_syncing_profile(env):
     assert first.status_code == 200, first.text
     first_body = first.json()
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).first()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).first()
     if record is None:
         record = LLMParsedRecord(
             applicant_id=applicant.id,
@@ -485,7 +491,7 @@ def test_failed_parse_retry_defaults_to_syncing_profile(env):
     body = retry.json()
     assert body["profile_synced"] is True
     db.expire_all()
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     assert record.parse_status == "processing"
 
 
@@ -502,7 +508,7 @@ def test_reupload_of_archived_resume_creates_new_row_and_keeps_history(env):
 
     db = env["db"]
     db.expire_all()
-    archived_row = db.query(Upload).filter_by(id=first_body["upload_id"]).one()
+    archived_row = db.scalars(select(Upload).filter_by(id=first_body["upload_id"])).one()
     original_created_at = archived_row.created_at
     original_label = archived_row.label
 
@@ -514,7 +520,7 @@ def test_reupload_of_archived_resume_creates_new_row_and_keeps_history(env):
     assert again_body["label"] == "New Label"
 
     db.expire_all()
-    old_row = db.query(Upload).filter_by(id=first_body["upload_id"]).one()
+    old_row = db.scalars(select(Upload).filter_by(id=first_body["upload_id"])).one()
     assert old_row.archived_at is not None
     assert old_row.label == original_label
     assert old_row.created_at == original_created_at
@@ -523,3 +529,133 @@ def test_reupload_of_archived_resume_creates_new_row_and_keeps_history(env):
     by_job = {item["job_id"]: item for item in applications}
     assert by_job[100]["upload_id"] == first_body["upload_id"]
     assert by_job[100]["resume_label"] == original_label
+
+
+def test_missing_applicant_manage_and_preview_preserve_exact_errors(env):
+    """Profile-less students must receive the exact 403/404 status codes and details."""
+    _as(env, STUDENT_A)
+    archived = _upload(env, "archived.pdf", PDF_PREFIX + b"archived", label="Archived").json()
+    active = _upload(env, "active.pdf", PDF_PREFIX + b"active", label="Active").json()
+
+    assert (
+        env["client"]
+        .post("/api/jobs/100/apply", json={"upload_id": archived["upload_id"]})
+        .status_code
+        == 200
+    )
+    del_resp = env["client"].delete(f"/api/student/resumes/{archived['upload_id']}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["archived"] is True
+
+    # Student B has no Applicant row at all.
+    _as(env, STUDENT_B)
+    client = env["client"]
+
+    # Manage endpoints (allow_archived=False, missing_applicant_detail=None).
+    for method, url, kwargs in (
+        ("patch", f"/api/student/resumes/{active['upload_id']}", {"json": {"label": "X"}}),
+        ("delete", f"/api/student/resumes/{active['upload_id']}", {}),
+    ):
+        resp = getattr(client, method)(url, **kwargs)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Access denied. You can only manage your own resumes."
+
+    for target_id in (archived["upload_id"], 999999):
+        patch_resp = client.patch(f"/api/student/resumes/{target_id}", json={"label": "X"})
+        assert patch_resp.status_code == 404
+        assert patch_resp.json()["detail"] == "Resume not found"
+
+        del_missing = client.delete(f"/api/student/resumes/{target_id}")
+        assert del_missing.status_code == 404
+        assert del_missing.json()["detail"] == "Resume not found"
+
+    # Preview-token endpoint (allow_archived=True, missing_applicant_detail="No resume uploaded yet").
+    tok_none = client.post("/api/student/resume/preview-token")
+    assert tok_none.status_code == 404
+    assert tok_none.json()["detail"] == "No resume uploaded yet"
+
+    tok_unknown = client.post("/api/student/resume/preview-token", params={"upload_id": 999999})
+    assert tok_unknown.status_code == 404
+    assert tok_unknown.json()["detail"] == "No resume uploaded yet"
+
+    for other_id in (active["upload_id"], archived["upload_id"]):
+        tok_other = client.post("/api/student/resume/preview-token", params={"upload_id": other_id})
+        assert tok_other.status_code == 403
+        assert tok_other.json()["detail"] == "Access denied. You can only access your own resumes."
+
+    # Preview endpoint (allow_archived=True, missing_applicant_detail="Applicant profile not found").
+    prev_none = client.get("/api/student/resume/preview")
+    assert prev_none.status_code == 404
+    assert prev_none.json()["detail"] == "Applicant profile not found"
+
+    prev_unknown = client.get("/api/student/resume/preview", params={"upload_id": 999999})
+    assert prev_unknown.status_code == 404
+    assert prev_unknown.json()["detail"] == "Applicant profile not found"
+
+    for other_id in (active["upload_id"], archived["upload_id"]):
+        prev_other = client.get("/api/student/resume/preview", params={"upload_id": other_id})
+        assert prev_other.status_code == 403
+        assert prev_other.json()["detail"] == "Access denied. You can only access your own resumes."
+
+
+def test_active_resume_db_helpers_order_and_filter(env):
+    """Shared db helpers filter out archived/non-resume rows and order primary-first then newest."""
+    import datetime as dt
+
+    from app.db.helpers import active_resumes_for_applicant, primary_active_resume_for_applicant
+
+    db = env["db"]
+    applicant = Applicant(user_id=STUDENT_A.id, applicant_id="app_" + "1" * 32, display_name="A")
+    db.add(applicant)
+    db.commit()
+    db.refresh(applicant)
+
+    assert active_resumes_for_applicant(db, applicant.id) == []
+    assert primary_active_resume_for_applicant(db, applicant.id) is None
+
+    t1 = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    t2 = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
+    older_primary = Upload(
+        applicant_id=applicant.id,
+        file_name="older_primary.pdf",
+        file_type="resume",
+        storage_path="older_primary.pdf",
+        file_hash="1" * 64,
+        is_primary=True,
+        created_at=t1,
+    )
+    newer_secondary = Upload(
+        applicant_id=applicant.id,
+        file_name="newer_secondary.pdf",
+        file_type="resume",
+        storage_path="newer_secondary.pdf",
+        file_hash="2" * 64,
+        is_primary=False,
+        created_at=t2,
+    )
+    archived_primary = Upload(
+        applicant_id=applicant.id,
+        file_name="archived.pdf",
+        file_type="resume",
+        storage_path="archived.pdf",
+        file_hash="3" * 64,
+        is_primary=True,
+        archived_at=t2,
+        created_at=t2,
+    )
+    marksheet = Upload(
+        applicant_id=applicant.id,
+        file_name="marks.pdf",
+        file_type="marksheet",
+        storage_path="marks.pdf",
+        file_hash="4" * 64,
+        is_primary=True,
+        created_at=t2,
+    )
+    db.add_all([older_primary, newer_secondary, archived_primary, marksheet])
+    db.commit()
+
+    active = active_resumes_for_applicant(db, applicant.id)
+    assert [row.id for row in active] == [older_primary.id, newer_secondary.id]
+    primary = primary_active_resume_for_applicant(db, applicant.id)
+    assert primary is not None and primary.id == older_primary.id

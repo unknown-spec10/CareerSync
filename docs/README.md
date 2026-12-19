@@ -40,10 +40,10 @@ How the system is built and why.
 | [architecture/overview.md](architecture/overview.md) | Deployment topology, layers, one-request trace, cross-cutting concerns |
 | [architecture/serverless-decisions.md](architecture/serverless-decisions.md) | The runtime's constraints and the decisions taken because of them — read before adding anything asynchronous |
 | [architecture/backend.md](architecture/backend.md) | Package map, composition root, routers, `core/` services, conventions |
-| [architecture/data-model.md](architecture/data-model.md) | The 33 tables, how they group, key relationships, ID rules |
+| [architecture/data-model.md](architecture/data-model.md) | The 37 tables and 0001-0017 migrations, how they group, key relationships, ID rules |
 | [architecture/resume-pipeline.md](architecture/resume-pipeline.md) | The offline rule-based parser: ingest → OCR → segment → extract → parse |
 | [architecture/recommendations.md](architecture/recommendations.md) | Retrieval → ranking → reranking → persistence, weights, purposes |
-| [architecture/interview.md](architecture/interview.md) | Live session lifecycle, deterministic machine, SSE turns/copilot, poll-driven debrief |
+| [architecture/interview.md](architecture/interview.md) | Live session lifecycle (coding, discussion, behavioral STAR), deterministic machine, SSE turns/copilot, curated reference solutions and poll-driven debrief |
 | [architecture/learning-paths.md](architecture/learning-paths.md) | Skill-gap → roadmap generation, video lookup, credit gating |
 | [architecture/frontend.md](architecture/frontend.md) | Feature-first layout, routing, API client, state and error handling |
 
@@ -56,7 +56,7 @@ How to run, configure, test and fix it.
 | [operations/local-development.md](operations/local-development.md) | venv or Docker, seeding, ports, daily commands |
 | [operations/configuration.md](operations/configuration.md) | Every setting, its default, and what breaks without it |
 | [operations/deployment.md](operations/deployment.md) | Cloud Run services, canary release, secrets, Litestream |
-| [operations/testing.md](operations/testing.md) | pytest and Vitest: what runs, what is mocked, what is excluded |
+| [operations/testing.md](operations/testing.md) | pytest and Vitest: what runs, what is mocked, what is excluded, accessibility/ESLint guardrails |
 | [operations/troubleshooting.md](operations/troubleshooting.md) | Symptom → cause → fix for the failures we actually hit |
 
 ## Reference

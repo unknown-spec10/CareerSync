@@ -8,8 +8,12 @@ payload + transcript tail instead of per-answer grades. Returns None (and
 persists nothing) when the provider is unavailable — never a fake profile.
 """
 
+import datetime
 import json
 import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
@@ -17,14 +21,20 @@ from sqlalchemy.orm import Session as DBSession
 from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
 from ..core.time import utcnow
-from ..db import Applicant, LiveDebrief, LiveSession, LiveTurn
-from .adapters import debrief_missing_concepts, debrief_weak_skills
-from .evaluation import parse_json_object
-from .problems import CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
+from ..db import Applicant, LiveDebrief, LiveProblem, LiveSession, LiveTurn
+from .adapters import (
+    RUBRIC_LABELS,
+    STRONG_RUBRIC_FRACTION,
+    WEAK_RUBRIC_FRACTION,
+    debrief_missing_concepts,
+    debrief_weak_skills,
+)
+from .evaluation import parse_json_object, required_rubric
+from .problems import BEHAVIORAL, CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
 
 logger = logging.getLogger(__name__)
 
-AI_GURU_PROMPT = """You are analyzing the technical live interview performance of a candidate to build a living, cumulative model of their strengths, weaknesses, role readiness, and technical growth.
+AI_GURU_PROMPT = """You are analyzing the live interview performance of a candidate (coding, system-design discussion, and behavioral STAR formats) to build a living, cumulative model of their strengths, weaknesses, role readiness, and growth.
 
 Inputs provided:
 1. Candidate Resume details: {resume_context}
@@ -45,7 +55,7 @@ Strictest Rules for JSON Output:
    - 'example_coverage': Do they give concrete examples or keep answers abstract?
    - 'time_pressure': How do they perform under pressure?
    - 'context_assumption': Do they explain things clearly or assume too much pre-existing context?
-6. In 'technical_skills', map specific skills evaluated (e.g. "Problem Solving", "Code Quality", "Communication", "AI Collaboration"). For each:
+6. In 'technical_skills', map specific skills evaluated (e.g. "Problem Solving", "Code Quality", "Communication", "AI Collaboration", "STAR Story Structure", "Ownership & Impact", "Reflection & Growth"). For each:
    - 'level': "Strong" | "Good" | "Moderate" | "Needs Work"
    - 'score_history': list of average scores (0.0 to 1.0) across all sessions where it was tested, in chronological order.
    - 'trend_summary': a one-sentence summary of their trajectory for this skill.
@@ -118,8 +128,65 @@ def _evaluate_with_llm(
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class ScoredSessionSummary:
+    """Scalar projection of a READY scored LiveSession row (omits session notepad/role_context)."""
+
+    id: str
+    problem_id: str
+    mode: str | None
+    overall_score: float | None
+    completed_at: datetime.datetime | None
+    created_at: datetime.datetime
+    role_title: str | None
+    problem_title: str | None = None
+    debrief_payload: dict | None = None
+
+
+def fetch_scored_session_summaries(db: DBSession, applicant_id: int) -> list[ScoredSessionSummary]:
+    """Chronological list (oldest first) of projected READY scored live sessions."""
+    rows = db.execute(
+        select(
+            LiveSession.id,
+            LiveSession.problem_id,
+            LiveSession.mode,
+            LiveSession.overall_score,
+            LiveSession.completed_at,
+            LiveSession.created_at,
+            LiveSession.role_title,
+            LiveProblem.title.label("problem_title"),
+            LiveDebrief.payload.label("debrief_payload"),
+        )
+        .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+        .outerjoin(LiveDebrief, LiveDebrief.session_id == LiveSession.id)
+        .where(
+            LiveSession.applicant_id == applicant_id,
+            LiveSession.status == "ready",
+            LiveSession.overall_score.isnot(None),
+        )
+        .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
+    ).all()
+    return [
+        ScoredSessionSummary(
+            id=row.id,
+            problem_id=row.problem_id,
+            mode=row.mode,
+            overall_score=row.overall_score,
+            completed_at=row.completed_at,
+            created_at=row.created_at,
+            role_title=row.role_title,
+            problem_title=row.problem_title,
+            debrief_payload=row.debrief_payload if isinstance(row.debrief_payload, dict) else None,
+        )
+        for row in rows
+    ]
+
+
 def generate_live_ai_guru_profile(
-    applicant_id: int, db: DBSession, latest_session_id: str | None = None
+    applicant_id: int,
+    db: DBSession,
+    latest_session_id: str | None = None,
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession] | None = None,
 ) -> dict | None:
     """Regenerate the cumulative profile from READY live sessions.
 
@@ -144,21 +211,35 @@ def generate_live_ai_guru_profile(
             "projects": fields["projects"],
         }
 
-        sessions = db.scalars(
-            select(LiveSession)
-            .where(
-                LiveSession.applicant_id == applicant_id,
-                LiveSession.status == "ready",
-                LiveSession.overall_score.isnot(None),
-            )
-            .order_by(LiveSession.created_at.asc())
-        ).all()
+        sessions = (
+            list(scored_sessions)
+            if scored_sessions is not None
+            else fetch_scored_session_summaries(db, applicant_id)
+        )
         if not sessions:
             logger.warning("Live AI Guru: no READY scored sessions for applicant %d", applicant_id)
             return None
 
         latest = next((s for s in sessions if s.id == latest_session_id), sessions[-1])
         past_sessions = [s for s in sessions if s.id != latest.id]
+
+        latest_details = db.execute(
+            select(
+                LiveSession.role_context,
+                LiveProblem.title.label("problem_title"),
+                LiveProblem.difficulty.label("problem_difficulty"),
+            )
+            .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+            .where(LiveSession.id == latest.id)
+            .limit(1)
+        ).first()
+        latest_role_context = latest_details.role_context if latest_details else None
+        latest_problem_title = (
+            latest_details.problem_title
+            if latest_details and latest_details.problem_title is not None
+            else latest.problem_id
+        )
+        latest_problem_difficulty = latest_details.problem_difficulty if latest_details else None
 
         debrief_row = db.get(LiveDebrief, latest.id)
         payload = (debrief_row.payload or {}) if debrief_row else {}
@@ -172,16 +253,16 @@ def generate_live_ai_guru_profile(
 
         latest_session_data = {
             "session_id": latest.id,
-            "problem": latest.problem.title if latest.problem else latest.problem_id,
-            "difficulty": latest.problem.difficulty if latest.problem else None,
+            "problem": latest_problem_title,
+            "difficulty": latest_problem_difficulty,
             # Mode and role shape what the debrief graded: a discussion round
             # says nothing about code quality, and a role says which stack the
             # candidate was measured against.
             "mode": latest.mode or "coding",
-            "role": (latest.role_context or {}).get("title")
-            if latest.role_context
+            "role": (latest_role_context or {}).get("title")
+            if latest_role_context
             else latest.role_title,
-            "role_skills": role_skills(latest.role_context),
+            "role_skills": role_skills(latest_role_context),
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),
             "rubric": payload.get("rubric"),
@@ -244,6 +325,65 @@ def generate_live_ai_guru_profile(
         return None
 
 
+_BEHAVIORAL_TOKEN_WORDS = frozenset(
+    {
+        "star",
+        "behavioral",
+        "behavioural",
+        "leadership",
+        "conflict",
+        "ownership",
+        "stakeholder",
+        "mentor",
+        "mentoring",
+        "coaching",
+        "influence",
+        "ambiguity",
+        "storytelling",
+        "teamwork",
+        "collaboration",
+    }
+)
+_BEHAVIORAL_PHRASES = (
+    "prioritiz",
+    "cross-functional",
+    "cross functional",
+    "star method",
+    "star format",
+    "star interview",
+    "star story",
+)
+
+
+def _has_behavioral_keyword(lower: str) -> bool:
+    """Whole-token behavioral match; never substring-match 'star' in 'start'."""
+    tokens = set(re.findall(r"[a-z0-9]+", lower))
+    if tokens & _BEHAVIORAL_TOKEN_WORDS:
+        return True
+    return any(phrase in lower for phrase in _BEHAVIORAL_PHRASES)
+
+
+_BEHAVIORAL_KEYWORD_SLUGS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("roadmap", "cross-functional", "stakeholder", "influence", "alignment"),
+        "cross-functional-roadmap-conflict",
+    ),
+    (("ambigu", "leadership", "initiative", "decision", "ownership"), "leading-under-ambiguity"),
+    (
+        ("failure", "mistake", "postmortem", "accountability", "reflection", "recover"),
+        "recovering-from-a-failure",
+    ),
+    (
+        ("conflict", "disagree", "teammate", "manager", "pushback", "communication"),
+        "resolving-team-conflict",
+    ),
+    (
+        ("prioritiz", "deadline", "competing", "scope", "resource"),
+        "prioritizing-competing-deadlines",
+    ),
+    (("mentor", "coach", "growth", "feedback", "teamwork", "bar"), "mentoring-and-raising-the-bar"),
+)
+
 _DISCUSSION_KEYWORDS = (
     "system design",
     "architecture",
@@ -297,6 +437,18 @@ def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: in
     """Deterministically map a weakness description to a problem slug in PROBLEMS."""
     lower = weakness.lower()
 
+    if _has_behavioral_keyword(lower):
+        ranked_behavioral = rank_problems(
+            {"title": weakness, "skills": [weakness]}, mode=BEHAVIORAL
+        )
+        if ranked_behavioral and ranked_behavioral[0]["score"] > 0:
+            chosen = _prefer_unused_slug(ranked_behavioral, used_slugs)
+            if chosen:
+                return chosen
+        for keywords, slug in _BEHAVIORAL_KEYWORD_SLUGS:
+            if slug in PROBLEMS and slug not in used_slugs and any(kw in lower for kw in keywords):
+                return slug
+
     if any(kw in lower for kw in _DISCUSSION_KEYWORDS):
         ranked_discussion = rank_problems(
             {"title": weakness, "skills": [weakness]}, mode=DISCUSSION
@@ -311,7 +463,13 @@ def _match_practice_slug(weakness: str, used_slugs: set[str], fallback_index: in
         if ranked_discussion:
             return ranked_discussion[0]["id"]
 
-    ranked = rank_problems({"title": weakness, "skills": [weakness]})
+    # Generic weaknesses should not be pulled into behavioral practice merely
+    # because a STAR scenario happens to share a skill tag (e.g. "Communication").
+    ranked = [
+        row
+        for row in rank_problems({"title": weakness, "skills": [weakness]})
+        if row.get("mode") != BEHAVIORAL
+    ]
     if ranked and ranked[0]["score"] > 0:
         chosen = _prefer_unused_slug(ranked, used_slugs)
         if chosen:
@@ -354,8 +512,10 @@ def build_practice_links(weaknesses: list[str]) -> list[dict]:
     return links
 
 
-def build_session_links(scored_sessions: list[LiveSession]) -> list[dict]:
-    """Build chronological debrief links from scored READY LiveSession rows."""
+def build_session_links(
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> list[dict]:
+    """Build chronological debrief links from scored READY session summaries or rows."""
     links: list[dict] = []
     for s in scored_sessions:
         completed = s.completed_at or s.created_at
@@ -370,6 +530,151 @@ def build_session_links(scored_sessions: list[LiveSession]) -> list[dict]:
             }
         )
     return links
+
+
+def _normalize_skill_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+
+
+_CANONICAL_RUBRIC_LOOKUP: dict[str, str] = {}
+for _rubric_key, _rubric_label in RUBRIC_LABELS.items():
+    _CANONICAL_RUBRIC_LOOKUP[_rubric_key] = _rubric_key
+    _CANONICAL_RUBRIC_LOOKUP[_normalize_skill_name(_rubric_key)] = _rubric_key
+    _CANONICAL_RUBRIC_LOOKUP[_normalize_skill_name(_rubric_label)] = _rubric_key
+
+
+def _canonical_rubric_key(skill_name: str) -> str | None:
+    raw = (skill_name or "").strip()
+    if not raw:
+        return None
+    lower = raw.lower()
+    if lower in _CANONICAL_RUBRIC_LOOKUP:
+        return _CANONICAL_RUBRIC_LOOKUP[lower]
+    return _CANONICAL_RUBRIC_LOOKUP.get(_normalize_skill_name(raw))
+
+
+def _level_from_score(score: float) -> str:
+    if score >= STRONG_RUBRIC_FRACTION:
+        return "Strong"
+    if score >= 0.7:
+        return "Good"
+    if score >= WEAK_RUBRIC_FRACTION:
+        return "Moderate"
+    return "Needs Work"
+
+
+def _resolve_problem_title(session: ScoredSessionSummary | LiveSession) -> str:
+    title = getattr(session, "problem_title", None)
+    if title:
+        return str(title)
+    catalog = PROBLEMS.get(session.problem_id)
+    if catalog and catalog.get("title"):
+        return str(catalog["title"])
+    return session.problem_id
+
+
+def build_skill_trajectories(
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> dict[str, dict]:
+    """Derive chronological per-rubric-skill score entries from persisted LiveDebrief payloads."""
+    trajectories: dict[str, dict] = {}
+    for session in scored_sessions:
+        payload = getattr(session, "debrief_payload", None)
+        if not isinstance(payload, dict):
+            continue
+        rubric = payload.get("rubric")
+        if not isinstance(rubric, dict):
+            continue
+
+        mode = session.mode or CODING
+        completed = session.completed_at or session.created_at
+        completed_iso = completed.isoformat() if completed else None
+        problem_title = _resolve_problem_title(session)
+        debrief_url = f"/dashboard/interview/results/{session.id}"
+
+        for rubric_key in required_rubric(mode):
+            item = rubric.get(rubric_key)
+            if not isinstance(item, dict):
+                continue
+            raw_score = item.get("score")
+            raw_max = item.get("max", 5)
+            if raw_score is None:
+                continue
+            try:
+                score_val = float(raw_score)
+                max_val = float(5 if raw_max is None else raw_max)
+            except (TypeError, ValueError):
+                continue
+            if max_val <= 0:
+                continue
+            normalized = round(max(0.0, min(1.0, score_val / max_val)), 4)
+
+            bucket = trajectories.setdefault(
+                rubric_key,
+                {
+                    "label": RUBRIC_LABELS.get(rubric_key, rubric_key.replace("_", " ").title()),
+                    "rubric_key": rubric_key,
+                    "modes": [],
+                    "score_history": [],
+                    "entries": [],
+                },
+            )
+            if mode not in bucket["modes"]:
+                bucket["modes"].append(mode)
+            bucket["score_history"].append(normalized)
+            bucket["entries"].append(
+                {
+                    "score": normalized,
+                    "session_id": session.id,
+                    "mode": mode,
+                    "problem_title": problem_title,
+                    "completed_at": completed_iso,
+                    "url": debrief_url,
+                }
+            )
+    return trajectories
+
+
+def enrich_technical_skills(
+    technical_skills: dict | None,
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> dict:
+    """Ground technical_skills scores and debrief links in persisted debrief rubrics
+    without mutating the input dict. Preserves LLM level and trend_summary."""
+    trajectories = build_skill_trajectories(scored_sessions)
+    enriched: dict[str, dict] = {}
+    consumed: set[str] = set()
+
+    for skill_name, raw_data in (technical_skills or {}).items():
+        skill_data = dict(raw_data) if isinstance(raw_data, dict) else {}
+        rubric_key = _canonical_rubric_key(skill_name)
+        if rubric_key and rubric_key in trajectories and rubric_key not in consumed:
+            traj = trajectories[rubric_key]
+            consumed.add(rubric_key)
+            display_name = traj["label"] if skill_name.lower() == rubric_key else skill_name
+            skill_data["score_history"] = list(traj["score_history"])
+            skill_data["entries"] = [dict(entry) for entry in traj["entries"]]
+            skill_data["rubric_key"] = rubric_key
+            skill_data["modes"] = list(traj["modes"])
+            enriched[display_name] = skill_data
+        else:
+            if isinstance(skill_data.get("score_history"), list):
+                skill_data["score_history"] = list(skill_data["score_history"])
+            enriched[skill_name] = skill_data
+
+    for rubric_key, traj in trajectories.items():
+        if rubric_key in consumed:
+            continue
+        latest_score = traj["score_history"][-1]
+        enriched[traj["label"]] = {
+            "level": _level_from_score(latest_score),
+            "score_history": list(traj["score_history"]),
+            "entries": [dict(entry) for entry in traj["entries"]],
+            "rubric_key": rubric_key,
+            "modes": list(traj["modes"]),
+        }
+
+    return enriched
 
 
 AI_GURU_COACH_SYSTEM = """You are AI Guru, a concise, practical technical interview coach inside CareerSync.
@@ -401,8 +706,15 @@ def answer_ai_guru_question(
         return None
 
     profile = dict(applicant.candidate_profile or {})
-    latest = db.scalars(
-        select(LiveSession)
+    latest = db.execute(
+        select(
+            LiveSession.id,
+            LiveSession.problem_id,
+            LiveSession.mode,
+            LiveSession.overall_score,
+            LiveProblem.title.label("problem_title"),
+        )
+        .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
         .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.status == "ready",
@@ -417,7 +729,7 @@ def answer_ai_guru_question(
         payload = (debrief_row.payload or {}) if debrief_row else {}
         latest_debrief_data = {
             "session_id": latest.id,
-            "problem": latest.problem.title if latest.problem else latest.problem_id,
+            "problem": latest.problem_title or latest.problem_id,
             "mode": latest.mode or CODING,
             "overall_score": latest.overall_score,
             "executive_summary": payload.get("executive_summary"),

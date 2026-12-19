@@ -1,6 +1,7 @@
 import React from 'react'
 import { AlertTriangle, RefreshCw, Home, Bug, Mail, CheckCircle2 } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
+import { copyTextToClipboard } from '../utils/clipboard'
 import { getDashboardPath } from '../utils/navigation'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../utils/support'
 
@@ -108,39 +109,11 @@ class ErrorBoundary extends React.Component {
     )
   }
 
-  copyText = async (text) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-
-    // Clipboard API unavailable (older browsers, non-secure context): fall
-    // back to a temporary selection. Never throws to the caller.
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    try {
-      return typeof document.execCommand === 'function' && document.execCommand('copy')
-    } finally {
-      document.body.removeChild(area)
-    }
-  }
-
   handleReportError = async () => {
     const diagnostics = this.buildDiagnostics()
     console.log('Error Report:', diagnostics)
 
-    let copied = false
-    try {
-      copied = await this.copyText(diagnostics)
-    } catch {
-      copied = false
-    }
-
+    const copied = await copyTextToClipboard(diagnostics)
     this.setState({ reportStatus: copied ? 'copied' : 'failed' })
   }
 
@@ -177,7 +150,7 @@ class ErrorBoundary extends React.Component {
           >
             {/* Header */}
             <div className="flex items-start gap-4">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-pill bg-error/10 text-error">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-pill bg-error/10 text-error-ink">
                 <AlertTriangle className="h-6 w-6" aria-hidden="true" />
               </span>
               <div className="min-w-0">
@@ -280,7 +253,7 @@ class ErrorBoundary extends React.Component {
               </p>
 
               {/* Stack Trace (Development Only) */}
-              {process.env.NODE_ENV === 'development' && this.state.error?.stack && (
+              {import.meta.env.DEV && this.state.error?.stack && (
                 <details className="rounded-card border border-hairline bg-surface-sunken p-4">
                   <summary className="cursor-pointer font-semibold text-ink-muted hover:text-ink">
                     Show Technical Details
@@ -327,16 +300,3 @@ class ErrorBoundary extends React.Component {
 }
 
 export default ErrorBoundary
-
-/**
- * Higher-order component to wrap any component with error boundary
- */
-export function withErrorBoundary(Component, errorBoundaryProps = {}) {
-  return function WithErrorBoundaryComponent(props) {
-    return (
-      <ErrorBoundary {...errorBoundaryProps}>
-        <Component {...props} />
-      </ErrorBoundary>
-    )
-  }
-}

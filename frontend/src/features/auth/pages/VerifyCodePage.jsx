@@ -3,6 +3,8 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { CheckCircle, AlertTriangle, ArrowLeft, Mail, KeyRound } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
+import { establishSession } from '../../../shared/utils/session'
+import { consumePostLoginRedirect, getDashboardPath } from '../../../shared/utils/navigation'
 import Spinner from '../../../shared/components/Spinner'
 import FormField from '../../../shared/components/FormField'
 
@@ -31,10 +33,24 @@ export default function VerifyCodePage() {
     setMessage('')
     try {
       const resp = await api.post('/api/auth/verify-code', { email, code })
+      const { access_token: accessToken, user } = resp.data || {}
+      if (accessToken && user) {
+        establishSession(accessToken, user)
+        const destination =
+          consumePostLoginRedirect(user.role) || getDashboardPath(user.role, '/no-portal')
+        navigate(destination, { replace: true })
+        return
+      }
+
       setStatus('success')
       setMessage(resp.data?.message || 'Email verified successfully!')
       redirectTimerRef.current = setTimeout(() => {
-        navigate('/login', { state: { message: 'Email verified! Please login.' } })
+        navigate('/login', {
+          state: {
+            message: 'Email verified! Please login.',
+            email,
+          }
+        })
       }, 1500)
     } catch (err) {
       setStatus('error')

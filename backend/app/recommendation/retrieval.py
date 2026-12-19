@@ -8,9 +8,11 @@ with their TF-IDF scores, consumed by ranking.py.
 
 import logging
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db import Applicant, Job
+from ..core.time import utcnow
+from ..db import Applicant, Job, active_job_criteria
 from ..resume import profile_view
 from .scorers.tfidf_scorer import TfidfScorer
 
@@ -26,16 +28,60 @@ _tfidf_scorer_cache = None
 _tfidf_scorer_jobs_hash = None
 
 
-def get_tfidf_scorer(db: Session, active_jobs: list) -> TfidfScorer:
-    """Lazy-initialize and cache the TF-IDF scorer module."""
+def get_tfidf_scorer(
+    db: Session,
+    active_jobs: list | None = None,
+    *,
+    include_job: Job | None = None,
+) -> TfidfScorer:
+    """Lazy-initialize and cache the TF-IDF scorer module.
+
+    When ``active_jobs`` is omitted, cache freshness is checked with a
+    lightweight ``(Job.id, Job.updated_at)`` query and only the columns
+    needed by ``TfidfScorer.build_corpus`` are fetched on a cache miss.
+    """
     global _tfidf_scorer_cache, _tfidf_scorer_jobs_hash
 
-    jobs_hash = hash(tuple((j.id, getattr(j, "updated_at", None)) for j in active_jobs))
+    if active_jobs is not None:
+        jobs_hash = hash(tuple(sorted((j.id, getattr(j, "updated_at", None)) for j in active_jobs)))
+        if _tfidf_scorer_cache is None or _tfidf_scorer_jobs_hash != jobs_hash:
+            logger.info("Initializing/Rebuilding TF-IDF Scorer corpus cache...")
+            scorer = TfidfScorer()
+            scorer.build_corpus(active_jobs)
+            _tfidf_scorer_cache = scorer
+            _tfidf_scorer_jobs_hash = jobs_hash
+        return _tfidf_scorer_cache
+
+    now = utcnow()
+    freshness_rows = list(
+        db.execute(select(Job.id, Job.updated_at).where(*active_job_criteria(now))).all()
+    )
+    active_ids = {row[0] for row in freshness_rows}
+    extra_job = (
+        include_job if include_job is not None and include_job.id not in active_ids else None
+    )
+    if extra_job is not None:
+        freshness_rows.append((extra_job.id, getattr(extra_job, "updated_at", None)))
+
+    jobs_hash = hash(tuple(sorted((row[0], row[1]) for row in freshness_rows)))
 
     if _tfidf_scorer_cache is None or _tfidf_scorer_jobs_hash != jobs_hash:
         logger.info("Initializing/Rebuilding TF-IDF Scorer corpus cache...")
+        corpus_rows = list(
+            db.execute(
+                select(
+                    Job.id,
+                    Job.title,
+                    Job.description,
+                    Job.required_skills,
+                    Job.optional_skills,
+                ).where(*active_job_criteria(now))
+            ).all()
+        )
+        if extra_job is not None and extra_job.id not in {row.id for row in corpus_rows}:
+            corpus_rows.append(extra_job)
         scorer = TfidfScorer()
-        scorer.build_corpus(active_jobs)
+        scorer.build_corpus(corpus_rows)
         _tfidf_scorer_cache = scorer
         _tfidf_scorer_jobs_hash = jobs_hash
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -170,12 +170,12 @@ def env():
             from fastapi import HTTPException
 
             raise HTTPException(status_code=401, detail="Not authenticated")
-        return db.query(User).filter(User.id == auth_state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == auth_state["user_id"])).first()
 
     def override_user_optional():
         if auth_state["user_id"] is None:
             return None
-        return db.query(User).filter(User.id == auth_state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == auth_state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -226,15 +226,13 @@ def test_save_unsave_syncs_feedback_and_get_recommendations(env):
         f"/api/recommendations/{app_a.id}/jobs/{job_1.id}/save", json={"is_saved": True}
     )
     assert r2.status_code == 200
-    fb_rows = (
-        db.query(UserFeedback)
-        .filter(
+    fb_rows = db.scalars(
+        select(UserFeedback).where(
             UserFeedback.applicant_id == app_a.id,
             UserFeedback.job_id == job_1.id,
             UserFeedback.action_type == "save",
         )
-        .all()
-    )
+    ).all()
     assert len(fb_rows) == 1
 
     # GET returns is_saved, saved_count, and saved_only filters down to bookmarked roles
@@ -261,13 +259,15 @@ def test_save_unsave_syncs_feedback_and_get_recommendations(env):
     assert r3.json()["is_saved"] is False
     assert r3.json()["saved_count"] == 0
     assert (
-        db.query(UserFeedback)
-        .filter(
-            UserFeedback.applicant_id == app_a.id,
-            UserFeedback.job_id == job_1.id,
-            UserFeedback.action_type == "save",
+        db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(
+                UserFeedback.applicant_id == app_a.id,
+                UserFeedback.job_id == job_1.id,
+                UserFeedback.action_type == "save",
+            )
         )
-        .count()
         == 0
     )
 
@@ -286,13 +286,15 @@ def test_dismiss_and_undo_dismiss_syncs_feedback_and_excludes_from_get(env):
     assert r1.json()["status"] == "dismissed"
 
     assert (
-        db.query(UserFeedback)
-        .filter(
-            UserFeedback.applicant_id == app_a.id,
-            UserFeedback.job_id == job_2.id,
-            UserFeedback.action_type == "dismiss",
+        db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(
+                UserFeedback.applicant_id == app_a.id,
+                UserFeedback.job_id == job_2.id,
+                UserFeedback.action_type == "dismiss",
+            )
         )
-        .count()
         == 1
     )
 
@@ -310,13 +312,15 @@ def test_dismiss_and_undo_dismiss_syncs_feedback_and_excludes_from_get(env):
     assert r2.json()["is_dismissed"] is False
     assert r2.json()["status"] == "recommended"
     assert (
-        db.query(UserFeedback)
-        .filter(
-            UserFeedback.applicant_id == app_a.id,
-            UserFeedback.job_id == job_2.id,
-            UserFeedback.action_type == "dismiss",
+        db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(
+                UserFeedback.applicant_id == app_a.id,
+                UserFeedback.job_id == job_2.id,
+                UserFeedback.action_type == "dismiss",
+            )
         )
-        .count()
         == 0
     )
 
@@ -443,9 +447,9 @@ def test_persist_recommendations_preserves_saved_dismissed_and_offlist_saved_job
 
     rows = {
         row.job_id: row
-        for row in db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == app_a.id)
-        .all()
+        for row in db.scalars(
+            select(JobRecommendation).where(JobRecommendation.applicant_id == app_a.id)
+        ).all()
     }
     assert set(rows.keys()) == {job_1.id, job_2.id, job_3.id}
     assert rows[job_1.id].is_saved is True
@@ -493,9 +497,11 @@ def test_cross_toggle_save_and_dismiss_are_mutually_exclusive(env):
     def _feedback_actions() -> list[str]:
         return [
             row.action_type
-            for row in db.query(UserFeedback)
-            .filter(UserFeedback.applicant_id == app_a.id, UserFeedback.job_id == job_1.id)
-            .all()
+            for row in db.scalars(
+                select(UserFeedback).where(
+                    UserFeedback.applicant_id == app_a.id, UserFeedback.job_id == job_1.id
+                )
+            ).all()
         ]
 
     # Dismiss first, then save: saving must restore status to "recommended" and clear dismiss feedback
@@ -571,9 +577,11 @@ def test_noop_unsave_and_undo_dismiss_on_missing_row_do_not_insert(env):
     }
 
     assert (
-        db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(JobRecommendation)
+            .where(JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id)
+        )
         == 0
     )
 
@@ -648,22 +656,24 @@ def test_integrity_error_retries_once_and_recovers(
         "saved_count": 1 if expected_saved else 0,
     }
 
-    rows = (
-        db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id)
-        .all()
-    )
+    rows = db.scalars(
+        select(JobRecommendation).where(
+            JobRecommendation.applicant_id == app_a.id, JobRecommendation.job_id == job_3.id
+        )
+    ).all()
     assert len(rows) == 1
     assert rows[0].is_saved is expected_saved
     assert rows[0].status == expected_status
     assert (
-        db.query(UserFeedback)
-        .filter(
-            UserFeedback.applicant_id == app_a.id,
-            UserFeedback.job_id == job_3.id,
-            UserFeedback.action_type == endpoint,
+        db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(
+                UserFeedback.applicant_id == app_a.id,
+                UserFeedback.job_id == job_3.id,
+                UserFeedback.action_type == endpoint,
+            )
         )
-        .count()
         == 1
     )
 

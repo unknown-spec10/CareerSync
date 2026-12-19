@@ -79,7 +79,7 @@ async def wrap_named_sse(
                 pending = asyncio.ensure_future(iterator.__anext__())
             try:
                 item = await asyncio.wait_for(asyncio.shield(pending), timeout=heartbeat_seconds)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 elapsed += heartbeat_seconds
                 yield ": ping\n\n"
                 continue

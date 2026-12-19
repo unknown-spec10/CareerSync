@@ -5,6 +5,7 @@ import {
   Award, TrendingUp, AlertTriangle, CheckCircle
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { translateParseFlags } from '../utils/parseFlags'
 
@@ -56,7 +57,7 @@ export default function ResultsPage() {
         <div role="alert" className="surface-card p-6 max-w-md w-full">
           <div className="flex items-center space-x-3 text-error-ink mb-4">
             <AlertTriangle className="w-8 h-8 shrink-0" aria-hidden="true" />
-            <h2 className="font-display text-title font-semibold text-error-ink">Error Loading Results</h2>
+            <Heading level={1} className="font-display text-title font-semibold text-error-ink">Error Loading Results</Heading>
           </div>
           <p className="text-ink-muted mb-5">{error}</p>
           <div className="flex flex-wrap gap-3">
@@ -139,9 +140,9 @@ export default function ResultsPage() {
             className="rounded-card bg-warning/10 border border-warning/25 p-6 mb-8"
           >
             <div className="flex items-start space-x-3">
-              <AlertTriangle className="w-6 h-6 text-warning-ink flex-shrink-0 mt-1" aria-hidden="true" />
+              <AlertTriangle className="w-6 h-6 text-warning-ink shrink-0 mt-1" aria-hidden="true" />
               <div className="flex-1">
-                <h3 className="font-semibold text-warning-ink mb-2">Resume Parse Notices</h3>
+                <Heading level={2} className="font-semibold text-warning-ink mb-2">Resume Parse Notices</Heading>
                 {parseNotices.length > 0 && (
                   <ul className="space-y-1.5">
                     {parseNotices.map((notice, idx) => (
@@ -217,7 +218,7 @@ export default function ResultsPage() {
                       <p className="text-caption text-ink-muted">{edu.degree}</p>
                       {edu.cgpa && (
                         <div className="flex items-center space-x-2 mt-2">
-                          <Award className="w-4 h-4 text-primary-400" />
+                          <Award className="w-4 h-4 text-primary" />
                           <p className="text-caption text-ink">CGPA: {edu.cgpa}</p>
                         </div>
                       )}
@@ -241,7 +242,7 @@ export default function ResultsPage() {
                 <h2 className="app-section-title">Analysis Confidence</h2>
               </div>
               <div className="text-center">
-                <div className="font-display text-display-lg font-bold text-primary-400 mb-2">
+                <div className="font-display text-display-lg font-bold text-primary mb-2">
                   {confidence ?? '—'}
                 </div>
                 <p className="text-caption text-ink-muted">

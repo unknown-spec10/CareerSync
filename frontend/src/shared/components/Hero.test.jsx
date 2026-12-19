@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import Hero from './Hero'
 import secureStorage from '../utils/secureStorage'
+import { expectSequentialHeadings } from '../../test/headingOrder'
 
 const renderHero = () =>
   render(
@@ -141,5 +142,17 @@ describe('Hero', () => {
     expect(
       screen.queryByText(/5–15 credits by question count/)
     ).not.toBeInTheDocument()
+  })
+
+  it('maintains sequential heading levels across hero preview cards and landing sections', () => {
+    const { container } = render(
+      <MemoryRouter>
+        <Hero />
+      </MemoryRouter>
+    )
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Senior Product Designer')).toBe(true)
+    expect(outline.some((h) => h.level === 2 && h.text === 'AI Research Engineer')).toBe(true)
   })
 })

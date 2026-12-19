@@ -1,23 +1,45 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
+
+const mocks = vi.hoisted(() => ({
+  clearApiReadCache: vi.fn(),
+}))
 
 vi.mock('../../../shared/api/api', () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
+    defaults: { headers: { common: {} } },
   },
+  clearApiReadCache: mocks.clearApiReadCache,
 }))
 
 import api from '../../../shared/api/api'
+import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import RegisterPage from './RegisterPage'
+
+function LoginMarker() {
+  const location = useLocation()
+  return (
+    <div>
+      <div>LOGIN_MARKER</div>
+      <div data-testid="login-state-email">{location.state?.email || ''}</div>
+      <div data-testid="login-state-message">{location.state?.message || ''}</div>
+    </div>
+  )
+}
 
 function registerRoutes() {
   return (
     <Routes>
       <Route path="/register" element={<RegisterPage />} />
-      <Route path="/login" element={<div>LOGIN_MARKER</div>} />
+      <Route path="/login" element={<LoginMarker />} />
+      <Route path="/student/dashboard" element={<div>STUDENT_DASH</div>} />
+      <Route path="/student/applications" element={<div>STUDENT_APPS</div>} />
+      <Route path="/no-portal" element={<div>NO_PORTAL</div>} />
     </Routes>
   )
 }
@@ -57,7 +79,9 @@ async function fillRegistration(user, overrides = {}) {
 
 describe('RegisterPage — account creation contract', () => {
   beforeEach(() => {
+    __resetAuthTokenForTests()
     sessionStorage.clear()
+    api.defaults.headers.common = {}
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -197,10 +221,71 @@ describe('RegisterPage — account creation contract', () => {
     await user.click(verifyButton)
 
     await waitFor(() => expect(screen.getByText('LOGIN_MARKER')).toBeInTheDocument())
+    expect(screen.getByTestId('login-state-email')).toHaveTextContent(values.email)
+    expect(screen.getByTestId('login-state-message')).toHaveTextContent(/verified/i)
     expect(api.post).toHaveBeenLastCalledWith('/api/auth/verify-code', {
       email: values.email,
       code: '123456',
     })
+  })
+
+  it('opens a session and routes directly to the student dashboard when verify-code returns a token', async () => {
+    const user = userEvent.setup()
+    const verifiedUser = {
+      id: 7,
+      email: 'new@example.com',
+      name: 'New Student',
+      role: 'student',
+      is_verified: true,
+    }
+    api.post.mockResolvedValueOnce({ data: {} })
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        message: 'Email verified successfully',
+        access_token: 'verify-tok-123',
+        token_type: 'bearer',
+        user: verifiedUser,
+      },
+    })
+    renderRegister()
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+    await screen.findByRole('heading', { name: /check your email/i })
+
+    await user.type(screen.getByPlaceholderText('Enter 6-digit code'), '123456')
+    await user.click(screen.getByRole('button', { name: /verify email/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_DASH')).toBeInTheDocument())
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_token')))).toBe('verify-tok-123')
+    expect(JSON.parse(atob(sessionStorage.getItem('_secure_user')))).toEqual(verifiedUser)
+    expect(api.defaults.headers.common.Authorization).toBe('Bearer verify-tok-123')
+    expect(mocks.clearApiReadCache).toHaveBeenCalled()
+  })
+
+  it('honours a safe post_login_redirect after code verification', async () => {
+    const user = userEvent.setup()
+    sessionStorage.setItem('post_login_redirect', '/student/applications')
+    api.post.mockResolvedValueOnce({ data: {} })
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        access_token: 'verify-tok-redirect',
+        user: { id: 8, email: 'new@example.com', role: 'student', is_verified: true },
+      },
+    })
+    renderRegister()
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+    await screen.findByRole('heading', { name: /check your email/i })
+
+    await user.type(screen.getByPlaceholderText('Enter 6-digit code'), '123456')
+    await user.click(screen.getByRole('button', { name: /verify email/i }))
+
+    await waitFor(() => expect(screen.getByText('STUDENT_APPS')).toBeInTheDocument())
+    expect(sessionStorage.getItem('post_login_redirect')).toBeNull()
   })
 
   it('renders desktop and mobile CareerSync AI brand headers as links to /', () => {
@@ -272,5 +357,21 @@ describe('RegisterPage — account creation contract', () => {
     expect(emailField()).toHaveValue('typo@example.com')
     expect(passwordField()).toHaveValue(values.password)
     expect(phoneField()).toHaveValue(values.phone)
+  })
+
+  it('maintains sequential heading levels across registration and verification states', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ data: { verification_email_sent: true } })
+    const { container } = renderRegister()
+
+    const formOutline = expectSequentialHeadings(container)
+    expect(formOutline.some((h) => h.level === 2 && h.text === 'Offline resume parsing')).toBe(true)
+    expect(formOutline.some((h) => h.level === 2 && h.text === 'Create Account')).toBe(true)
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+    await screen.findByRole('heading', { level: 2, name: /check your email/i })
+
+    expectSequentialHeadings(container)
   })
 })

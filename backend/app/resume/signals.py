@@ -7,12 +7,12 @@ Nothing here parses a file: no LLM, no network, no pdfplumber import.
 """
 
 import re
-from enum import Enum
+from enum import StrEnum
 
 from ..config import ROUTER_THRESHOLDS
 
 
-class ResumeType(str, Enum):
+class ResumeType(StrEnum):
     TEXT = "text"  # Type A — clean ATS-friendly PDF
     VISUAL = "visual"  # Type B — designed/multi-column PDF
     SCANNED = "scanned"  # Type C — image-only / scanned PDF

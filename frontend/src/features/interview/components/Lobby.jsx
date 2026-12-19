@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
+  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Info, Mic, MessageSquare, PenLine,
   Play, Scale, Square, Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Heading from '../../../shared/components/Heading'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { LANGS } from '../utils/interviewConfig'
@@ -28,6 +29,7 @@ const SESSION_STATE = {
 const MODES = [
   { id: 'coding', label: 'Coding', icon: Code2 },
   { id: 'discussion', label: 'System design & discussion', icon: PenLine },
+  { id: 'behavioral', label: 'Behavioral (STAR)', icon: MessageSquare },
 ]
 
 const EXPECTATIONS = {
@@ -67,12 +69,34 @@ const EXPECTATIONS = {
     {
       icon: PenLine,
       title: 'Notes, not code',
-      body: 'The scratchpad is yours: requirements, components, data flow. It is saved to the interviewer’s notes and graded with you.',
+      body: 'You have both a scratchpad and an architecture whiteboard for requirements, components, and data flow. Both are saved to the interviewer’s notes and reviewed in your debrief.',
     },
     {
       icon: ClipboardCheck,
       title: 'A debrief worth acting on',
       body: 'Framing, architecture depth and trade-offs, plus a study path. Grading runs when you open the debrief.',
+    },
+  ],
+  behavioral: [
+    {
+      icon: Scale,
+      title: 'One story, on its own clock',
+      body: '30-minute spoken behavioral round, no code editor.',
+    },
+    {
+      icon: MessageSquare,
+      title: 'STAR follow-up probing',
+      body: 'Interviewer drills into your specific actions and measurable outcomes.',
+    },
+    {
+      icon: PenLine,
+      title: 'Structured scratchpad',
+      body: 'Jot Situation, Task, Action, and Result notes saved to your debrief.',
+    },
+    {
+      icon: ClipboardCheck,
+      title: 'A debrief worth acting on',
+      body: 'STAR structure, ownership, reflection, and communication rubric scores.',
     },
   ],
 }
@@ -237,20 +261,32 @@ export default function Lobby({
   const [error, setError] = useState('')
   const [isCreditError, setIsCreditError] = useState(false)
   const [resumable, setResumable] = useState(null)
+  const [resumableChecked, setResumableChecked] = useState(false)
+  const [resumableCheckError, setResumableCheckError] = useState('')
   const [loadingProblems, setLoadingProblems] = useState(true)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
   const [historyModeFilter, setHistoryModeFilter] = useState('all')
   const [historyStatusFilter, setHistoryStatusFilter] = useState('all')
   const [abandonModalOpen, setAbandonModalOpen] = useState(false)
   const [abandoning, setAbandoning] = useState(false)
+  const [abandonError, setAbandonError] = useState('')
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
+  const abandoningRef = useRef(false)
   const preferredSlugRef = useRef(initialProblemSlug)
 
   const refreshResumable = useCallback(async () => {
     try {
       const state = await iv.refreshActive()
       setResumable(state && state.status !== 'none' ? state : null)
-    } catch {
+      setResumableCheckError('')
+    } catch (err) {
       setResumable(null)
+      setResumableCheckError(
+        getApiError(err, 'Could not check for an in-progress interview. Please retry.')
+      )
+    } finally {
+      setResumableChecked(true)
     }
   }, [iv])
 
@@ -340,11 +376,34 @@ export default function Lobby({
 
   const selected = rankedForMode.find((row) => row.id === selectedSlug) || null
   const role = iv.role
-  const discussion = mode === 'discussion'
+  const isCoding = mode === 'coding'
+  const hasBlockingResumable =
+    resumable?.status === 'active' || resumable?.status === 'paused'
+  const hasUnstartedResumable = resumable?.status === 'created'
   // Problem and history reads can fail together; show the shared failure once.
   const loadError = iv.problemsError || iv.historyError
 
+  const openAbandonModal = () => {
+    if (!hasBlockingResumable) return
+    setAbandonError('')
+    setAbandonModalOpen(true)
+  }
+
+  const closeAbandonModal = () => {
+    if (abandoningRef.current || abandoning) return
+    setAbandonError('')
+    setAbandonModalOpen(false)
+  }
+
   const onJoinClick = async () => {
+    if (
+      startingRef.current ||
+      hasBlockingResumable ||
+      !resumableChecked ||
+      Boolean(resumableCheckError)
+    ) {
+      return
+    }
     setError('')
     setIsCreditError(false)
     if (iv.needsProfile) {
@@ -356,6 +415,8 @@ export default function Lobby({
       setError('Choose a problem before starting.')
       return
     }
+    startingRef.current = true
+    setStarting(true)
     try {
       const created = await iv.join({
         problemSlug: slug,
@@ -366,29 +427,54 @@ export default function Lobby({
         roleTitle: roleChoice?.jobId ? '' : (role?.title || ''),
         roleSkills: roleChoice?.jobId ? [] : (role?.skills || []),
       })
+      if (created?.status === 'active' || created?.status === 'paused') {
+        // The server silently reuses an existing active/paused session. Do not
+        // bypass the explicit Resume/Abandon choice: refresh the banner instead.
+        await refreshResumable()
+        return
+      }
       onJoin?.(created.session_id)
     } catch (err) {
       const status = err?.response?.status ?? err?.status ?? null
       setIsCreditError(status === 402)
       setError(getApiError(err, 'Could not start the interview. Please try again.'))
+    } finally {
+      startingRef.current = false
+      setStarting(false)
     }
   }
 
   const onConfirmAbandon = async () => {
-    if (!resumable?.session_id || abandoning) return
+    if (!hasBlockingResumable || !resumable?.session_id || abandoningRef.current) return
+    abandoningRef.current = true
     setAbandoning(true)
+    setAbandonError('')
     const sid = resumable.session_id
     try {
       await api.post(`/api/live-interview/${sid}/abandon`)
       clearLiveSessionDraft(sid)
-    } catch {
-      /* refresh below surfaces the true state either way */
-    } finally {
-      setAbandoning(false)
       setAbandonModalOpen(false)
+      await refreshResumable()
+      void iv.refreshHistory()
+    } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? null
+      if (status === 404 || status === 409) {
+        // The session already changed elsewhere (completed/abandoned). Close
+        // this stale confirmation and re-sync the banner instead of leaving a
+        // Retry button pointed at nothing.
+        setAbandonModalOpen(false)
+        setAbandonError('')
+        await refreshResumable()
+        void iv.refreshHistory()
+        return
+      }
+      setAbandonError(
+        getApiError(err, 'Could not abandon the interview session. Please try again.')
+      )
+    } finally {
+      abandoningRef.current = false
+      setAbandoning(false)
     }
-    await refreshResumable()
-    void iv.refreshHistory()
   }
 
   const rolePicker = roleEditorOpen ? (
@@ -446,8 +532,8 @@ export default function Lobby({
           Live interview
         </h1>
         <p className="app-page-subtitle">
-          Pick the role you are interviewing for, then rehearse it: a coding round against the
-          clock, or a spoken system-design discussion. Same interviewer, same debrief.
+          Pick the role you are interviewing for, then rehearse it: coding, system design, or
+          behavioral (STAR) rounds with real-time follow-ups. Same interviewer, same debrief.
         </p>
       </header>
 
@@ -464,44 +550,87 @@ export default function Lobby({
       )}
 
       {resumable && (
-        <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
-          <p className="text-body font-semibold text-ink">
-            You have an interview in progress
-            {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
-            {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
-            {resumable.mode === 'discussion' ? ' · System design' : ' · Coding'}
-            {resumable.status === 'created'
-              ? ' (not started yet)'
-              : resumable.status === 'paused'
-                ? ' (paused)'
-                : ''}
-            .
-          </p>
-          <p className="mt-1 text-caption text-ink-muted">
-            Abandoning applies to the session you already paid for: the 10 credits are not
-            refunded.
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Link
-              to={`/dashboard/interview/${resumable.session_id}`}
-              className="app-btn-primary app-btn-sm"
-            >
-              Resume interview
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </Link>
-            <button
-              type="button"
-              onClick={() => setAbandonModalOpen(true)}
-              className="app-btn-secondary app-btn-sm"
-            >
-              Abandon &amp; start new
-            </button>
+        hasUnstartedResumable ? (
+          <div
+            role="status"
+            className="mb-6 flex flex-col justify-between gap-4 rounded-card border border-primary-500/30 bg-primary-500/10 p-4 sm:flex-row sm:items-center"
+          >
+            <div className="space-y-1">
+              <p className="flex items-center gap-2 text-body font-semibold text-ink">
+                <Info
+                  className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+                  aria-hidden="true"
+                />
+                <span>
+                  Paid session ready
+                  {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+                  {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
+                  {resumable.mode === 'discussion'
+                    ? ' · System design'
+                    : resumable.mode === 'behavioral'
+                      ? ' · Behavioral (STAR)'
+                      : ' · Coding'}
+                  {' (not started yet)'}
+                </span>
+              </p>
+              <p className="pl-6 text-caption text-ink-muted">
+                Your 10-credit session has not started yet. Resume it now, or pick any role or
+                problem below to reuse it at no extra cost.
+              </p>
+            </div>
+            <div className="shrink-0 pl-6 sm:pl-0">
+              <Link
+                to={`/dashboard/interview/${resumable.session_id}`}
+                className="app-btn-primary app-btn-sm"
+              >
+                Resume interview
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
+            <p className="text-body font-semibold text-ink">
+              You have an interview in progress
+              {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+              {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
+              {resumable.mode === 'discussion'
+                ? ' · System design'
+                : resumable.mode === 'behavioral'
+                  ? ' · Behavioral (STAR)'
+                  : ' · Coding'}
+              {resumable.status === 'paused' ? ' (paused)' : ''}
+              .
+            </p>
+            <p className="mt-1 text-caption text-ink-muted">
+              Abandoning applies to the session you already paid for: the 10 credits are not
+              refunded.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Link
+                to={`/dashboard/interview/${resumable.session_id}`}
+                className="app-btn-primary app-btn-sm"
+              >
+                Resume interview
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                onClick={openAbandonModal}
+                className="app-btn-secondary app-btn-sm"
+              >
+                Abandon &amp; start new
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
         <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
+          <Heading level={2} id="setup-heading" className="sr-only">
+            Interview setup
+          </Heading>
           {/* 1. Role */}
           <div className="mb-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -555,7 +684,13 @@ export default function Lobby({
                   <Icon className="h-4 w-4" aria-hidden="true" />
                   {label}
                   {iv.recommendedMode === id ? (
-                    <span className="text-[10px] uppercase tracking-[0.1em] text-ink-subtle">suggested</span>
+                    <span
+                      className={`text-[10px] uppercase tracking-[0.1em] ${
+                        mode === id ? 'text-primary-700 dark:text-primary-300' : 'text-ink-muted'
+                      }`}
+                    >
+                      suggested
+                    </span>
                   ) : null}
                 </button>
               ))}
@@ -564,13 +699,13 @@ export default function Lobby({
 
           {/* 3. Recommendation */}
           <div className="mb-6">
-            <p className="app-label">{discussion ? 'Recommended scenario' : 'Recommended problem'}</p>
+            <p className="app-label">{!isCoding ? 'Recommended scenario' : 'Recommended problem'}</p>
             {iv.needsProfile ? (
               <div className="mt-2 rounded-card border border-hairline bg-surface-sunken p-4">
                 <p className="text-body font-semibold text-ink">Add your resume to start</p>
                 <p className="mt-1 text-caption text-ink-muted">
                   Your resume creates the profile the question bank is matched against. Upload it
-                  and the recommended {discussion ? 'scenarios' : 'problems'} appear here.
+                  and the recommended {!isCoding ? 'scenarios' : 'problems'} appear here.
                 </p>
                 <Link to="/student/profile" className="app-btn-secondary app-btn-sm mt-3">
                   Go to profile
@@ -580,7 +715,7 @@ export default function Lobby({
               <div className="mt-2 h-24 animate-pulse rounded-card border border-hairline bg-surface-sunken" />
             ) : iv.problemsError ? (
               <p className="mt-2 text-caption text-ink-muted">
-                The {discussion ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
+                The {!isCoding ? 'scenario' : 'problem'} list could not be loaded. Use Retry above.
               </p>
             ) : selected ? (
               <div className="mt-2 rounded-card border border-primary-500/30 bg-primary-500/5 p-4">
@@ -605,7 +740,7 @@ export default function Lobby({
             {rankedForMode.length > 0 && (
               <details className="mt-3">
                 <summary className="cursor-pointer text-caption font-semibold text-ink-muted">
-                  Other {discussion ? 'scenarios' : 'problems'} ({rankedForMode.length})
+                  Other {!isCoding ? 'scenarios' : 'problems'} ({rankedForMode.length})
                 </summary>
                 <ul className="mt-2 flex flex-col divide-y divide-hairline rounded-card border border-hairline">
                   {rankedForMode.map((row) => (
@@ -632,7 +767,7 @@ export default function Lobby({
 
           {/* 4. Setup */}
           <div className="mb-6">
-            {!discussion && (
+            {isCoding && (
               <label className="mb-4 flex flex-col gap-1.5">
                 <span className="app-label">Language</span>
                 <select
@@ -650,7 +785,7 @@ export default function Lobby({
             <MicMeter onTestVoice={iv.testVoice} />
           </div>
 
-          {!discussion && !iv.executionEnabled && iv.problems.length > 0 && (
+          {isCoding && !iv.executionEnabled && iv.problems.length > 0 && (
             <p className="mb-4 text-caption text-ink-subtle">
               Code execution is not available in this demo yet — the interview runs without a Run
               button.
@@ -665,21 +800,86 @@ export default function Lobby({
             />
           )}
 
-          <div className="flex flex-wrap items-center gap-4 border-t border-hairline pt-6">
-            <button
-              type="button"
-              onClick={() => void onJoinClick()}
-              className="app-btn-primary"
-              disabled={iv.needsProfile}
-            >
-              Start the interview
-              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </button>
-            <p className="text-caption text-ink-muted">
-              {iv.needsProfile
-                ? 'The interview bank unlocks once your profile exists.'
-                : '10 credits, charged once — turns and coach prompts are free.'}
-            </p>
+          <div className="border-t border-hairline pt-6">
+            {hasBlockingResumable ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-body text-ink-muted">
+                  Finish or abandon your {resumable.status === 'paused' ? 'paused' : 'active'}{' '}
+                  <span className="font-semibold text-ink">
+                    {resumable.problem?.title || 'in-progress'}
+                  </span>{' '}
+                  session before starting{' '}
+                  {selected?.title && selected.title !== resumable.problem?.title ? (
+                    <span className="font-semibold text-ink">{selected.title}</span>
+                  ) : (
+                    'a new interview'
+                  )}
+                  .
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Link
+                    to={`/dashboard/interview/${resumable.session_id}`}
+                    className="app-btn-primary"
+                  >
+                    {resumable.problem?.title
+                      ? `Resume ${resumable.problem.title}`
+                      : 'Resume interview'}
+                    <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={openAbandonModal}
+                    className="app-btn-secondary"
+                  >
+                    Abandon &amp; start new
+                  </button>
+                </div>
+                <p className="text-caption text-ink-muted">
+                  10 credits apply to a new session.
+                </p>
+              </div>
+            ) : resumableCheckError ? (
+              <div className="flex flex-col gap-3">
+                {resumableCheckError !== loadError && (
+                  <ErrorNotice message={resumableCheckError} />
+                )}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshResumable()}
+                    className="app-btn-secondary"
+                  >
+                    Retry status check
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => void onJoinClick()}
+                  className="app-btn-primary"
+                  disabled={iv.needsProfile || starting || !resumableChecked}
+                  aria-busy={starting || undefined}
+                >
+                  {starting ? (
+                    'Starting...'
+                  ) : (
+                    <>
+                      Start the interview
+                      <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+                <p className="text-caption text-ink-muted">
+                  {iv.needsProfile
+                    ? 'The interview bank unlocks once your profile exists.'
+                    : hasUnstartedResumable
+                      ? '0 extra credits — reuses your unstarted paid session (turns and coach prompts are free).'
+                      : '10 credits, charged once — turns and coach prompts are free.'}
+                </p>
+              </div>
+            )}
           </div>
         </section>
 
@@ -806,7 +1006,7 @@ export default function Lobby({
           <section aria-labelledby="expect-heading" className="surface-card p-6">
             <h2 id="expect-heading" className="app-section-title mb-4">What to expect</h2>
             <ul className="flex flex-col gap-4">
-              {EXPECTATIONS[mode].map(({ icon: Icon, title, body }) => (
+              {(EXPECTATIONS[mode] || EXPECTATIONS.coding).map(({ icon: Icon, title, body }) => (
                 <li key={title} className="flex items-start gap-3">
                   <Icon
                     className="mt-0.5 h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
@@ -840,6 +1040,7 @@ export default function Lobby({
               <option value="all">All modes</option>
               <option value="coding">Coding</option>
               <option value="discussion">System design &amp; discussion</option>
+              <option value="behavioral">Behavioral (STAR)</option>
             </select>
             <select
               aria-label="Filter by status"
@@ -867,7 +1068,12 @@ export default function Lobby({
             {filteredHistory.map((row) => {
               const state = SESSION_STATE[row.status] || { label: row.status, tone: 'neutral' }
               const dateLabel = formatSessionDate(row.completed_at || row.created_at)
-              const modeLabel = row.mode === 'discussion' ? 'Discussion' : 'Coding'
+              const modeLabel =
+                row.mode === 'discussion'
+                  ? 'Discussion'
+                  : row.mode === 'behavioral'
+                    ? 'Behavioral (STAR)'
+                    : 'Coding'
               const isResumable =
                 row.status === 'active' || row.status === 'created' || row.status === 'paused'
               const isAbandoned = row.status === 'abandoned'
@@ -946,10 +1152,8 @@ export default function Lobby({
       </Modal>
 
       <Modal
-        isOpen={abandonModalOpen}
-        onClose={() => {
-          if (!abandoning) setAbandonModalOpen(false)
-        }}
+        isOpen={abandonModalOpen && hasBlockingResumable}
+        onClose={closeAbandonModal}
         title="Abandon interview?"
         size="sm"
         closeOnOverlayClick={!abandoning}
@@ -959,7 +1163,7 @@ export default function Lobby({
             <button
               type="button"
               disabled={abandoning}
-              onClick={() => setAbandonModalOpen(false)}
+              onClick={closeAbandonModal}
               className="app-btn-secondary app-btn-sm"
             >
               Keep session
@@ -983,6 +1187,7 @@ export default function Lobby({
           is permanent and cannot be undone. The 10 credits charged when this session was created
           are non-refundable.
         </p>
+        {abandonError && <ErrorNotice className="mt-4" message={abandonError} />}
       </Modal>
     </div>
   )

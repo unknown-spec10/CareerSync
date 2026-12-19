@@ -30,7 +30,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.api_deps import get_db as live_get_db
@@ -164,6 +164,7 @@ def async_live_env(monkeypatch):
 
 
 def _isolate_router(monkeypatch, budget_session=None):
+    llm_router.close()
     monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", False)
     monkeypatch.setattr(settings, "OPENCODE_API_KEY", "oc_test_key")
     monkeypatch.setattr(settings, "MODEL_CHAT_PRIMARY_PROVIDER", "opencode")
@@ -345,7 +346,7 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         "method": "POST",
         "scheme": "http",
         "path": f"/api/live-interview/{sid}/turn",
-        "raw_path": f"/api/live-interview/{sid}/turn".encode("utf-8"),
+        "raw_path": f"/api/live-interview/{sid}/turn".encode(),
         "query_string": b"",
         "headers": [
             (b"content-type", b"application/json"),
@@ -374,11 +375,13 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         stored = db.get(LiveSession, sid)
         assert stored.notepad["code_state"]["current_code"] == ""
         assert stored.notepad["turns_in_phase"] == 0
-        interviewer_rows = db.query(LiveTurn).filter_by(session_id=sid, role="interviewer").all()
+        interviewer_rows = db.scalars(
+            select(LiveTurn).filter_by(session_id=sid, role="interviewer")
+        ).all()
         assert interviewer_rows == []
 
         # Backdate candidate turn for pacing, then follow-up turn succeeds.
-        for t in db.query(LiveTurn).filter_by(session_id=sid).all():
+        for t in db.scalars(select(LiveTurn).filter_by(session_id=sid)).all():
             t.ts = utcnow() - datetime.timedelta(seconds=10)
         db.commit()
 
@@ -463,11 +466,9 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
 
         def budget_used() -> int:
             with BudgetSession() as s:
-                row = (
-                    s.query(LlmCallBudget)
-                    .filter(LlmCallBudget.day == utcnow().date().isoformat())
-                    .first()
-                )
+                row = s.scalars(
+                    select(LlmCallBudget).where(LlmCallBudget.day == utcnow().date().isoformat())
+                ).first()
                 return int(row.calls) if row else 0
 
         acquire_calls = 0
@@ -531,6 +532,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         assert rate_limiter.opencode_limiter.state == rate_limiter.STATE_CLOSED
 
         # (b) 401 raises AdapterClientError and does NOT trip circuit breaker.
+        await llm_router.aclose()
         rate_limiter.opencode_limiter._last_call_time = 0.0
         monkeypatch.setattr(
             router_module.httpx,
@@ -549,6 +551,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
 
         # (c) Empty stream with finish_reason=length triggers _empty_content_guard
         #     and reports failure (trips breaker).
+        await llm_router.aclose()
         rate_limiter.opencode_limiter._last_call_time = 0.0
         monkeypatch.setattr(
             router_module.httpx,
@@ -586,6 +589,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         assert budget_used() == 3
 
         # (e) Reset breaker; 500 raises RuntimeError and trips breaker.
+        await llm_router.aclose()
         rate_limiter.opencode_limiter.report_success()
         rate_limiter.opencode_limiter._last_call_time = 0.0
         monkeypatch.setattr(
@@ -602,6 +606,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
             ]
         assert rate_limiter.opencode_limiter.state == rate_limiter.STATE_OPEN
     finally:
+        await llm_router.aclose()
         engine.dispose()
 
 
@@ -635,13 +640,13 @@ def test_sync_opencode_stream_closes_response_on_complete_abort_and_error(monkey
 
     # Normal completion
     resp_ok = _ContextManagedResponse(200, [_sse_line("a"), _sse_line("b"), "data: [DONE]"])
-    monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: resp_ok)
+    monkeypatch.setattr(router_module.requests.Session, "post", lambda self, *a, **kw: resp_ok)
     assert list(adapter.stream([{"role": "user", "content": "hi"}], "m", 0.2, 64, 30)) == ["a", "b"]
     assert resp_ok.entered and resp_ok.exited
 
     # Early generator close (abort)
     resp_abort = _ContextManagedResponse(200, [_sse_line("a"), _sse_line("b")])
-    monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: resp_abort)
+    monkeypatch.setattr(router_module.requests.Session, "post", lambda self, *a, **kw: resp_abort)
     gen = adapter.stream([{"role": "user", "content": "hi"}], "m", 0.2, 64, 30)
     assert next(gen) == "a"
     gen.close()
@@ -649,7 +654,8 @@ def test_sync_opencode_stream_closes_response_on_complete_abort_and_error(monkey
 
     # HTTP error status
     resp_err = _ContextManagedResponse(500, text="boom")
-    monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: resp_err)
+    monkeypatch.setattr(router_module.requests.Session, "post", lambda self, *a, **kw: resp_err)
     with pytest.raises(RuntimeError, match="OpenCode API status 500"):
         list(adapter.stream([{"role": "user", "content": "hi"}], "m", 0.2, 64, 30))
     assert resp_err.entered and resp_err.exited
+    adapter.close()

@@ -70,15 +70,13 @@ def _parse_datetime(value: Any) -> datetime.datetime | None:
             number = float(value)
             if number > 10_000_000_000:  # Unix milliseconds
                 number /= 1000.0
-            return datetime.datetime.fromtimestamp(number, tz=datetime.timezone.utc).replace(
-                tzinfo=None
-            )
+            return datetime.datetime.fromtimestamp(number, tz=datetime.UTC).replace(tzinfo=None)
         text = str(value).strip()
         if text.endswith("Z"):
             text = text[:-1] + "+00:00"
         parsed = datetime.datetime.fromisoformat(text)
         if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            parsed = parsed.astimezone(datetime.UTC).replace(tzinfo=None)
         return parsed
     except (TypeError, ValueError, OSError, OverflowError):
         return None

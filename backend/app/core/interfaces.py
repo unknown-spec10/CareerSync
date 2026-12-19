@@ -25,14 +25,6 @@ class NumericValidator(ABC):
     def validate_dates(self, start: str | None, end: str | None) -> dict: ...
 
 
-class VectorStore(ABC):
-    @abstractmethod
-    def upsert(self, id: str, vector: list[float], metadata: dict): ...
-
-    @abstractmethod
-    def query(self, vector: list[float], top_k: int = 10): ...
-
-
 class ParserService(ABC):
     @abstractmethod
     def run_parse(self, applicant_root: str, applicant_id: str) -> dict: ...

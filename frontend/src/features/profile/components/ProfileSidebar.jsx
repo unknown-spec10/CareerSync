@@ -1,5 +1,6 @@
 import { useLocation } from 'react-router-dom'
 import { Lock, BookOpen, Briefcase, Code, Upload, User } from 'lucide-react'
+import Heading from '../../../shared/components/Heading'
 
 /**
  * Static section index for the profile page. Purely navigational: the anchors
@@ -25,12 +26,13 @@ export default function ProfileSidebar() {
   return (
     <aside aria-label="Profile sections" className="lg:col-span-1">
       <div className="surface-card sticky top-24 p-4">
-        <h3
+        <Heading
+          level={2}
           id="profile-sections-heading"
           className="mb-3 border-b border-hairline pb-3 text-overline uppercase tracking-[0.14em] text-ink-subtle"
         >
           Sections
-        </h3>
+        </Heading>
         <nav aria-labelledby="profile-sections-heading" className="flex flex-col gap-1">
           {SECTIONS.map(({ id, label, Icon }) => {
             const isActive = activeId === id

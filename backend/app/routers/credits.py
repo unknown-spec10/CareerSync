@@ -3,6 +3,7 @@
 
 import datetime as dt
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, select
@@ -17,6 +18,7 @@ from ..core.time import utcnow
 from ..db import (
     CreditAccount,
     CreditTransaction,
+    User,
 )
 from ..db.helpers import latest_applicant_for_user
 from ..schemas import (
@@ -48,7 +50,10 @@ router = APIRouter()
 
 
 @router.get("/api/credits/balance", response_model=CreditAccountResponse)
-def get_credit_balance(current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+def get_credit_balance(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
     """
     Get current credit balance and usage statistics.
     """
@@ -70,10 +75,10 @@ def get_credit_balance(current_user=Depends(get_current_user), db: Session = Dep
 
 @router.get("/api/credits/transactions", response_model=list[CreditTransactionResponse])
 def get_credit_transactions(
-    skip: int = Query(0, ge=0),
-    limit: int = Query(50, ge=1, le=100),
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
     """
     Get credit transaction history, newest first.
@@ -124,8 +129,8 @@ def get_credit_transactions(
 @router.post("/api/credits/upgrade")
 def upgrade_to_premium(
     request: Request,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """
     Upgrade student to premium tier (demo-only self-service flow).
@@ -213,8 +218,8 @@ def upgrade_to_premium(
 @router.post("/api/credits/downgrade")
 def downgrade_to_free(
     request: Request,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """
     Downgrade student back to free tier (demo-only self-service flow).

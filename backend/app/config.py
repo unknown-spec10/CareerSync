@@ -256,9 +256,14 @@ class Settings(BaseSettings):
     # Email verification codes (blank = code defaults: 6 digits / 30 minutes).
     VERIFICATION_CODE_LENGTH: int = 6
     VERIFICATION_CODE_TTL_MINUTES: int = 30
+    # Primary email-change verification codes expire after 15 minutes.
+    EMAIL_CHANGE_CODE_TTL_MINUTES: int = 15
     # Password-reset codes are higher-risk (6 digits, account takeover): shorter
     # validity than email-verification codes.
     PASSWORD_RESET_CODE_TTL_MINUTES: int = 10
+    # Self-service account deletion is deactivated immediately and permanently
+    # purged after this grace window; the user can cancel via the emailed link.
+    ACCOUNT_DELETION_GRACE_DAYS: int = 7
 
     # ============================================================================
     # RECOMMENDATIONS
@@ -423,6 +428,7 @@ CREDIT_CONFIG = {
     "LIVE_INTERVIEW_COST": 10,  # 1 live (Cadence-engine) session = 10 credits, flat
     "LEARNING_PATH_GENERATION_COST": 10,  # 1 learning path generation = 10 credits
     "RECOMMENDATION_REFRESH_COST": 5,  # Refreshing recommendations within cooldown = 5 credits
+    "COVER_LETTER_GENERATION_COST": 2,  # 1 AI cover letter draft = 2 credits
     "RECOMMENDATION_REFRESH_COOLDOWN_HOURS": 24,  # Cooldown between free refreshes
     # Credit limits
     "DEFAULT_WEEKLY_CREDITS": 60,  # 60 credits per week
@@ -455,6 +461,19 @@ MAX_TEXT_RESUME_CHARS = 30_000
 # 300 DPI OCR is memory-hungry. Cap the pages a single parse renders; the
 # remainder keeps the upload and is visible in the parse flags.
 MAX_OCR_PAGES = 5
+# Cap PDF page count before storage and during ingestion so a small compressed
+# PDF with hundreds of pages cannot exhaust worker CPU or memory.
+MAX_PDF_PAGES = 20
+# Bound external pdftotext fallback execution time so a crafted PDF cannot hang
+# a worker thread indefinitely.
+PDFTOTEXT_TIMEOUT_SECONDS = 10
+# On-demand ZIP data export guardrails: per-object/archive byte budgets bound
+# single-instance memory, and EXPORT_STORAGE_READ_WORKERS caps how many stored
+# binary objects are fetched concurrently when building an archive.
+MAX_EXPORT_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB per stored binary file
+MAX_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MiB total binary budget
+EXPORT_SPOOL_THRESHOLD_BYTES = 5 * 1024 * 1024  # spill ZIP to disk above 5 MiB
+EXPORT_STORAGE_READ_WORKERS = 4  # cap concurrent storage reads to bound memory
 # Only formats the ingest layer actually handles: text/table PDFs, DOCX, and plain text.
 # `.doc` was advertised but had no ingest branch (it fell through to a binary text read), and
 # the OCR-capable image formats are deliberately not offered until the OCR stack ships with

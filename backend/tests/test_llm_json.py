@@ -1,12 +1,8 @@
 """Unit tests for the shared stateless LLM JSON parser in ``app.core.llm_json``."""
 
-from unittest.mock import MagicMock, patch
-
 import pytest
 
 from app.core.llm_json import clean_json_text, parse_json_object, parse_json_payload
-from app.db import Applicant, LLMParsedRecord
-from app.recommendation.explainer import generate_employer_match_analysis
 
 # ---------------------------------------------------------------------------
 # clean_json_text
@@ -98,50 +94,3 @@ def test_parse_json_object_plain_fenced_and_prose_wrapped():
 def test_parse_json_object_rejects_non_dict_empty_and_truncated(raw):
     with pytest.raises(ValueError, match="^LLM returned invalid JSON:"):
         parse_json_object(raw)
-
-
-# ---------------------------------------------------------------------------
-# Integration check: explainer.generate_employer_match_analysis
-# ---------------------------------------------------------------------------
-
-
-def _mock_applicant_and_job():
-    applicant = MagicMock(spec=Applicant)
-    applicant.display_name = "Alex"
-    parsed_record = MagicMock(spec=LLMParsedRecord)
-    parsed_record.normalized = {"skills": [{"name": "Python"}]}
-    applicant.parsed_record = parsed_record
-
-    job = MagicMock()
-    job.title = "Backend Engineer"
-    job.required_skills = [{"name": "Python"}, {"name": "Docker"}]
-    job.min_experience_years = 2
-    return applicant, job
-
-
-def test_employer_match_analysis_parses_prose_wrapped_fenced_json():
-    applicant, job = _mock_applicant_and_job()
-    reply = 'Sure! Here is the analysis:\n```json\n{"reasons": "Strong Python.", "gaps": "Needs Docker."}\n```'
-    with patch("app.recommendation.explainer._try_opencode_once", return_value=reply):
-        result = generate_employer_match_analysis(applicant, job, {"skills_score": 0.7})
-    assert result == {
-        "reasons": "Strong Python.",
-        "gaps": "Needs Docker.",
-        "source": "opencode",
-    }
-
-
-@pytest.mark.parametrize(
-    "bad_reply",
-    [
-        '{"reasons": "Only reasons, no gaps"}',
-        '["not", "a", "dict"]',
-        '{"reasons": "truncated',
-    ],
-)
-def test_employer_match_analysis_falls_back_on_missing_keys_or_invalid_json(bad_reply):
-    applicant, job = _mock_applicant_and_job()
-    with patch("app.recommendation.explainer._try_opencode_once", return_value=bad_reply):
-        result = generate_employer_match_analysis(applicant, job, {"skills_score": 0.7})
-    assert result["source"] == "offline_fallback"
-    assert "Docker" in result["gaps"]

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -92,7 +92,7 @@ def test_static_rejects_unauthenticated(db_session, teardown_overrides):
 
 
 def test_static_blocks_traversal_and_absolute(db_session, teardown_overrides, monkeypatch):
-    user = db_session["db"].query(User).filter_by(id=1).first()
+    user = db_session["db"].scalars(select(User).filter_by(id=1)).first()
     client = _client(db_session, user=user)
     storage = db_session["storage"]
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
@@ -107,7 +107,7 @@ def test_static_blocks_traversal_and_absolute(db_session, teardown_overrides, mo
 
 
 def test_static_serves_file_inside_root(db_session, teardown_overrides, monkeypatch):
-    user = db_session["db"].query(User).filter_by(id=1).first()
+    user = db_session["db"].scalars(select(User).filter_by(id=1)).first()
     client = _client(db_session, user=user)
     storage = db_session["storage"]
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
@@ -127,7 +127,7 @@ def test_static_serves_public_prefix_only(db_session, teardown_overrides, monkey
     student and asking for another applicant's files must be a 404, not a 403:
     a 403 would confirm the object exists.
     """
-    user = db_session["db"].query(User).filter_by(id=1).first()
+    user = db_session["db"].scalars(select(User).filter_by(id=1)).first()
     client = _client(db_session, user=user)
     storage = db_session["storage"]
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
@@ -165,7 +165,7 @@ def test_static_gcs_denies_private_prefix_before_redirect(
     """The allowlist runs before the GCS signed-URL branch, so no URL is minted."""
     from unittest.mock import patch
 
-    user = db_session["db"].query(User).filter_by(id=1).first()
+    user = db_session["db"].scalars(select(User).filter_by(id=1)).first()
     client = _client(db_session, user=user)
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "gcs")
     with patch("app.core.storage.get_storage_client") as get_storage_client:
@@ -183,7 +183,7 @@ def test_avatar_rejects_mislabeled_executable(db_session, teardown_overrides):
 
     from app.api_deps import get_db as deps_get_db
 
-    user = db_session["db"].query(User).filter_by(id=1).first()
+    user = db_session["db"].scalars(select(User).filter_by(id=1)).first()
 
     def override_db():
         try:

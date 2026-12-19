@@ -11,7 +11,8 @@ from __future__ import annotations
 import threading
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
 from app.core import llm_budget
@@ -39,9 +40,9 @@ def budget_db(tmp_path, monkeypatch):
 def _calls(Session) -> int:
     db = Session()
     try:
-        row = (
-            db.query(LlmCallBudget).filter(LlmCallBudget.day == utcnow().date().isoformat()).first()
-        )
+        row = db.scalars(
+            select(LlmCallBudget).where(LlmCallBudget.day == utcnow().date().isoformat())
+        ).first()
         return int(row.calls) if row else 0
     finally:
         db.close()
@@ -94,7 +95,7 @@ def test_zero_means_unlimited_and_touches_no_row(budget_db):
 
     db = budget_db()
     try:
-        assert db.query(LlmCallBudget).count() == 0
+        assert db.scalar(select(func.count()).select_from(LlmCallBudget)) == 0
     finally:
         db.close()
 
@@ -107,6 +108,77 @@ def test_database_failure_fails_closed(monkeypatch):
 
     with pytest.raises(LLMCallBudgetExceeded, match="budget unavailable"):
         consume_llm_call(10)
+
+
+def test_allowed_consume_executes_single_sql_statement(budget_db):
+    engine = budget_db.kw["bind"]
+    statements: list[str] = []
+
+    def _before_cursor_execute(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        for expected in range(1, 101):
+            before = len(statements)
+            assert consume_llm_call(1000) == expected
+            assert len(statements) - before == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+    assert len(statements) == 100
+    assert _calls(budget_db) == 100
+
+
+def test_limit_one_allows_first_call_and_refuses_second(budget_db):
+    assert consume_llm_call(1) == 1
+    assert _calls(budget_db) == 1
+
+    with pytest.raises(
+        LLMCallBudgetExceeded,
+        match=r"LLM_MAX_CALLS_PER_DAY=1 reached \(1/1\)",
+    ):
+        consume_llm_call(1)
+
+    assert _calls(budget_db) == 1
+
+
+def test_lowered_midday_limit_refuses_and_reports_exact_usage(budget_db):
+    for expected in range(1, 6):
+        assert consume_llm_call(10) == expected
+
+    with pytest.raises(
+        LLMCallBudgetExceeded,
+        match=r"LLM_MAX_CALLS_PER_DAY=3 reached \(5/3\)",
+    ):
+        consume_llm_call(3)
+
+    assert _calls(budget_db) == 5
+
+
+def test_database_error_during_upsert_fails_closed(budget_db):
+    LlmCallBudget.__table__.drop(budget_db.kw["bind"])
+
+    with pytest.raises(LLMCallBudgetExceeded, match="budget unavailable"):
+        consume_llm_call(10)
+
+
+def test_postgresql_upsert_compiles_with_where_and_returning():
+    now = utcnow()
+    statement = (
+        llm_budget.pg_insert(LlmCallBudget)
+        .values(day="2026-01-01", calls=1, updated_at=now)
+        .on_conflict_do_update(
+            index_elements=[LlmCallBudget.day],
+            set_={"calls": LlmCallBudget.calls + 1, "updated_at": now},
+            where=LlmCallBudget.calls < 50,
+        )
+        .returning(LlmCallBudget.calls)
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (day) DO UPDATE SET" in compiled
+    assert "WHERE llm_call_budget.calls <" in compiled
+    assert "RETURNING llm_call_budget.calls" in compiled
 
 
 def test_prune_removes_old_days_only(budget_db):
@@ -125,7 +197,9 @@ def test_prune_removes_old_days_only(budget_db):
     assert llm_budget.prune_llm_budget(days=7) == 1
     db = budget_db()
     try:
-        assert [row.day for row in db.query(LlmCallBudget).all()] == [utcnow().date().isoformat()]
+        assert [row.day for row in db.scalars(select(LlmCallBudget)).all()] == [
+            utcnow().date().isoformat()
+        ]
     finally:
         db.close()
 
@@ -266,10 +340,11 @@ def test_empty_sse_stream_with_stop_reason_raises(budget_db, monkeypatch):
                 ]
             )
 
-    monkeypatch.setattr(router_module.requests, "post", lambda *a, **kw: _Response())
+    monkeypatch.setattr(router_module.requests.Session, "post", lambda self, *a, **kw: _Response())
     with pytest.raises(RuntimeError, match="Empty response candidates"):
         list(
             router_module.llm_router.generate_chat_completion_stream(
                 [{"role": "user", "content": "hi"}], provider="opencode"
             )
         )
+    router_module.llm_router.close()

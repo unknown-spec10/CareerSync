@@ -5,13 +5,14 @@ import inspect
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Annotated, Any
 
 import bcrypt
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
-from jose import JWTError, jwt
+from jwt import PyJWTError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -107,8 +108,8 @@ async def _resolve_optional_user(
 
 async def get_current_user_optional(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
-    db: Session = Depends(get_db),
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)],
+    db: Annotated[Session, Depends(get_db)],
     allow_purpose: str | None = None,
 ):
     """Optional user: ``None`` for anonymous or unusable Bearer credentials."""
@@ -130,8 +131,8 @@ get_current_user_optional.__signature__ = inspect.Signature(  # type: ignore[att
 
 async def get_current_user_allow_preview(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
-    db: Session = Depends(get_db),
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_optional_bearer)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Optional user for the preview route, which also accepts preview tokens."""
     return await _resolve_optional_user(request, creds, db, "resume_preview")
@@ -228,7 +229,7 @@ def get_password_hash(password: str) -> str:
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     """Create a JWT access token (embeds issued-at for revocation checks)."""
     to_encode = data.copy()
-    now = utcnow()
+    now = utcnow().replace(tzinfo=UTC)
     to_encode.setdefault("iat", now)
     if expires_delta:
         expire = now + expires_delta
@@ -258,7 +259,7 @@ def _token_is_revoked(payload: dict, user) -> bool:
         # Truncating changed_at to whole seconds + `<=` closes the sub-second
         # window (a token issued in the same wall-second as the change is
         # revoked; the client simply logs in again).
-        issued = datetime.fromtimestamp(int(iat), tz=timezone.utc).replace(tzinfo=None)
+        issued = datetime.fromtimestamp(int(iat), tz=UTC).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return True  # malformed iat on a password-changed account → fail closed
     return issued <= changed_at.replace(microsecond=0)
@@ -269,7 +270,7 @@ def decode_access_token(token: str) -> dict:
     try:
         payload = jwt.decode(token, _active_secret_key(), algorithms=[ALGORITHM])
         return payload
-    except JWTError:
+    except PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
@@ -324,8 +325,8 @@ def _active_user(db: Session, token: str, allow_purpose: str | None = None) -> "
 
 async def get_current_user(
     request: Request,
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
+    token: Annotated[str, Depends(oauth2_scheme)],
+    db: Annotated[Session, Depends(get_db)],
 ):
     """Get the current authenticated user.
 
@@ -359,7 +360,7 @@ async def get_current_user(
 def require_role(*allowed_roles: str):
     """Decorator to require specific roles"""
 
-    async def role_checker(current_user=Depends(get_current_user)):
+    async def role_checker(current_user: Annotated[Any, Depends(get_current_user)]):
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

@@ -20,19 +20,27 @@ Public API:
     result = ingest_resume(file_path)  # -> IngestResult
 """
 
+import io
 import logging
 import re
 import subprocess
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pdfplumber  # type: ignore
 from pdfminer.high_level import extract_text
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdfpage import PDFPage
+from pdfminer.pdfparser import PDFSyntaxError
 
 from ..config import (
     MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_PDF_PAGES,
     MAX_TEXT_RESUME_CHARS,
+    PDFTOTEXT_TIMEOUT_SECONDS,
     ROUTER_THRESHOLDS,
 )
 from ..core.interfaces import TextExtractor
@@ -80,32 +88,126 @@ def read_text_resume_capped(path: Path) -> str:
     return decoded.replace("\r\n", "\n").replace("\r", "\n")
 
 
+class PdfTooLargeError(ValueError):
+    """A PDF resume exceeds the page count or extracted character budget."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        pages: int | None = None,
+        chars: int | None = None,
+    ) -> None:
+        self.pages = pages
+        self.chars = chars
+        super().__init__(message)
+
+
+def validate_pdf_page_count_bounded(
+    source: bytes | Path | str,
+    *,
+    max_pages: int | None = None,
+) -> int | None:
+    """Count PDF pages up to ``max_pages + 1`` and raise ``PdfTooLargeError`` if exceeded.
+
+    Uses ``pdfminer.pdfpage.PDFPage.get_pages`` with ``maxpages=limit + 1`` so a
+    small compressed PDF declaring hundreds or thousands of pages is rejected
+    after inspecting at most ``limit + 1`` pages instead of materializing every
+    page object. Returns ``None`` when the PDF is encrypted or cannot be parsed
+    by ``pdfminer`` so encrypted and open-error handling remains in ``_ingest_pdf``.
+    """
+    limit = MAX_PDF_PAGES if max_pages is None else max_pages
+
+    def _count_stream(stream) -> int:
+        count = 0
+        for _ in PDFPage.get_pages(stream, maxpages=limit + 1, caching=False):
+            count += 1
+            if count > limit:
+                raise PdfTooLargeError(
+                    f"PDF exceeds the limit of {limit} pages",
+                    pages=count,
+                )
+        return count
+
+    try:
+        if isinstance(source, (bytes, bytearray)):
+            return _count_stream(io.BytesIO(source))
+        with Path(source).open("rb") as handle:
+            return _count_stream(handle)
+    except PdfTooLargeError:
+        raise
+    except (OSError, PDFSyntaxError, PDFPasswordIncorrect):
+        # Encrypted or syntactically unreadable PDFs fall through to the
+        # caller's existing encrypted/open-error handling. Unexpected errors
+        # (bugs, programmer mistakes) are not swallowed.
+        return None
+
+
 class PdfTextExtractor(TextExtractor):
-    def extract_text(self, path: str) -> str:
-        # 1) Try pdfplumber for accurate layout-preserving extraction
-        try:
-            with pdfplumber.open(path) as pdf:
-                pages_text = []
-                for page in pdf.pages:
-                    pages_text.append(page.extract_text(x_tolerance=2, y_tolerance=2) or "")
-                text = "\n\n".join(pages_text)
-                if text and len(text.strip()) > 0:
-                    return text
-        except Exception:
-            pass
+    def _extract_text(
+        self,
+        path: str,
+        *,
+        include_pdfplumber: bool,
+        validate_pages: bool,
+    ) -> tuple[str, bool]:
+        if validate_pages:
+            validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
+
+        if include_pdfplumber:
+            # 1) Try pdfplumber for accurate layout-preserving extraction
+            try:
+                with pdfplumber.open(path) as pdf:
+                    pages_text: list[str] = []
+                    total_chars = 0
+                    truncated = False
+                    for page in pdf.pages[:MAX_PDF_PAGES]:
+                        page_text = page.extract_text(x_tolerance=2, y_tolerance=2) or ""
+                        remaining = MAX_TEXT_RESUME_CHARS - total_chars
+                        if remaining <= 0:
+                            truncated = True
+                            break
+                        if len(page_text) > remaining:
+                            pages_text.append(page_text[:remaining])
+                            total_chars = MAX_TEXT_RESUME_CHARS
+                            truncated = True
+                            break
+                        pages_text.append(page_text)
+                        total_chars += len(page_text)
+                    text = "\n\n".join(pages_text)
+                    if text and len(text.strip()) > 0:
+                        return text[:MAX_TEXT_RESUME_CHARS], truncated
+            except PdfTooLargeError:
+                raise
+            except Exception:
+                pass
+
         # 2) Fallback to pdfminer.six
         try:
-            text = extract_text(path)
-            if text and len(text.strip()) > 0:
-                return text
+            raw_text = extract_text(path, maxpages=MAX_PDF_PAGES) or ""
+            if raw_text.strip():
+                return raw_text[:MAX_TEXT_RESUME_CHARS], len(raw_text) > MAX_TEXT_RESUME_CHARS
         except Exception:
             pass
+
         # 3) Fallback to system pdftotext if available
         try:
-            out = subprocess.check_output(["pdftotext", path, "-"])
-            return out.decode("utf-8", errors="ignore")
+            out = subprocess.check_output(
+                ["pdftotext", path, "-"],
+                timeout=PDFTOTEXT_TIMEOUT_SECONDS,
+            )
+            decoded = out.decode("utf-8", errors="ignore")
+            return decoded[:MAX_TEXT_RESUME_CHARS], len(decoded) > MAX_TEXT_RESUME_CHARS
         except Exception:
-            return ""
+            return "", False
+
+    def extract_text(self, path: str) -> str:
+        text, _ = self._extract_text(path, include_pdfplumber=True, validate_pages=True)
+        return text
+
+    def extract_text_fallback(self, path: str) -> tuple[str, bool]:
+        """Try pdfminer then pdftotext (already validated; skip pdfplumber re-extraction)."""
+        return self._extract_text(path, include_pdfplumber=False, validate_pages=False)
 
 
 def clean_text(text: str) -> str:
@@ -191,19 +293,24 @@ def _column_aware_text(page) -> str:
     return "\n".join(line for col in _split_columns(words, width) for line in _column_to_lines(col))
 
 
-def _tables_text(page) -> tuple[str, int]:
-    """Extract tables for tabular resumes; returns (joined_text, table_count)."""
-    try:
-        tables = page.extract_tables() or []
-    except Exception:
-        return "", 0
+def _format_tables_text(tables: list[list[list[str | None]]]) -> str:
+    """Format extracted pdfplumber tables into pipe-delimited text."""
     chunks = []
     for table in tables:
         for row in table:
             cells = [(c or "").strip() for c in row if (c or "").strip()]
             if cells:
                 chunks.append(" | ".join(cells))
-    return "\n".join(chunks), len(tables)
+    return "\n".join(chunks)
+
+
+def _tables_text(page) -> tuple[str, int]:
+    """Extract tables for tabular resumes; returns (joined_text, table_count)."""
+    try:
+        tables = page.extract_tables() or []
+    except Exception:
+        return "", 0
+    return _format_tables_text(tables), len(tables)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -217,6 +324,117 @@ def _is_encrypted_error(exc: Exception) -> bool:
 
 
 _UNSAFE_XML_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_DOCX_READ_CHUNK_BYTES = 64 * 1024
+
+
+class DocxTooLargeError(ValueError):
+    """A DOCX archive exceeds the uncompressed byte budget."""
+
+    def __init__(self, actual_bytes: int, limit_bytes: int, member: str | None = None) -> None:
+        self.actual_bytes = actual_bytes
+        self.limit_bytes = limit_bytes
+        self.member = member
+        if member:
+            message = f"DOCX {member} expands to {actual_bytes} bytes (limit {limit_bytes})"
+        else:
+            message = f"DOCX parts expand to {actual_bytes} bytes (limit {limit_bytes})"
+        super().__init__(message)
+
+
+def _stream_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    remaining_bytes: int,
+    *,
+    chunk_size: int,
+    retain: bool,
+    limit_bytes: int,
+    member_label: str | None = None,
+    total_before: int = 0,
+) -> tuple[bytes, int]:
+    """Stream one ZIP member in fixed chunks, stopping as soon as the budget is exceeded."""
+    chunks: list[bytes] = []
+    bytes_read = 0
+    with zf.open(info) as stream:
+        while True:
+            budget_left = remaining_bytes - bytes_read
+            to_read = min(chunk_size, budget_left + 1)
+            chunk = stream.read(to_read)
+            if not chunk:
+                break
+            bytes_read += len(chunk)
+            if bytes_read > remaining_bytes:
+                raise DocxTooLargeError(total_before + bytes_read, limit_bytes, member_label)
+            if retain:
+                chunks.append(chunk)
+    return (b"".join(chunks) if retain else b""), bytes_read
+
+
+def read_docx_document_xml_bounded(
+    zf: zipfile.ZipFile,
+    *,
+    max_bytes: int | None = None,
+    chunk_size: int = _DOCX_READ_CHUNK_BYTES,
+    retain_document_xml: bool = True,
+) -> bytes:
+    """Validate and read ``word/document.xml`` using bounded chunked streaming.
+
+    Checks central-directory ``ZipInfo.file_size`` values as a fast pre-check,
+    then streams ``word/document.xml`` and all other archive members in small
+    chunks against a shared uncompressed byte budget. This prevents crafted ZIP
+    headers with forged ``file_size`` values from triggering an unbounded
+    ``zlib`` decompression in ``ZipExtFile.read()``.
+    """
+    limit = MAX_DOCX_UNCOMPRESSED_BYTES if max_bytes is None else max_bytes
+    document = zf.getinfo("word/document.xml")
+    if document.file_size > limit:
+        raise DocxTooLargeError(document.file_size, limit, "document.xml")
+
+    infos = zf.infolist()
+    declared_total = sum(info.file_size for info in infos)
+    if declared_total > limit:
+        raise DocxTooLargeError(declared_total, limit)
+
+    xml_bytes, total_read = _stream_zip_member_bounded(
+        zf,
+        document,
+        limit,
+        chunk_size=chunk_size,
+        retain=retain_document_xml,
+        limit_bytes=limit,
+        member_label="document.xml",
+    )
+
+    for info in infos:
+        if info is document:
+            continue
+        _, member_bytes = _stream_zip_member_bounded(
+            zf,
+            info,
+            limit - total_read,
+            chunk_size=chunk_size,
+            retain=False,
+            limit_bytes=limit,
+            total_before=total_read,
+        )
+        total_read += member_bytes
+
+    return xml_bytes
+
+
+def validate_docx_archive_bounded(
+    zf: zipfile.ZipFile,
+    *,
+    max_bytes: int | None = None,
+    chunk_size: int = _DOCX_READ_CHUNK_BYTES,
+) -> None:
+    """Stream-validate a DOCX archive without retaining decompressed XML in memory."""
+    read_docx_document_xml_bounded(
+        zf,
+        max_bytes=max_bytes,
+        chunk_size=chunk_size,
+        retain_document_xml=False,
+    )
 
 
 def reject_unsafe_docx_xml(xml_bytes: bytes) -> None:
@@ -235,6 +453,8 @@ def _ingest_pdf(path: Path) -> IngestResult:
     pages: list[PageIngest] = []
     all_tables: list[list[list[str | None]]] = []
     flags: list[str] = []
+
+    validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
 
     try:
         pdf = pdfplumber.open(str(path))
@@ -255,22 +475,39 @@ def _ingest_pdf(path: Path) -> IngestResult:
         )
 
     with pdf:
-        for i, page in enumerate(pdf.pages, start=1):
+        if len(pdf.pages) > MAX_PDF_PAGES:
+            raise PdfTooLargeError(
+                f"PDF has {len(pdf.pages)} pages (limit {MAX_PDF_PAGES})",
+                pages=len(pdf.pages),
+            )
+        cumulative_chars = 0
+        for i, page in enumerate(pdf.pages[:MAX_PDF_PAGES], start=1):
             page_flags = {"scanned": False, "has_images": False, "encrypted": False}
             try:
                 col_text = _column_aware_text(page)
-                tbl_text, tbl_count = _tables_text(page)
                 try:
                     page_tables = page.extract_tables() or []
-                    all_tables.extend(page_tables)
                 except Exception:
-                    pass
+                    page_tables = []
+                all_tables.extend(page_tables)
+                tbl_text = _format_tables_text(page_tables)
+                tbl_count = len(page_tables)
                 text = col_text + ("\n" + tbl_text if tbl_text else "")
                 has_images = bool(page.images)
             except Exception as e:
                 logger.warning(f"ingest: page {i} of {path.name} failed: {e}")
                 text, tbl_count, has_images = "", 0, False
+
+            truncated = False
+            remaining = MAX_TEXT_RESUME_CHARS - cumulative_chars
+            if len(text) > remaining:
+                text = text[: max(remaining, 0)]
+                truncated = True
+                if "pdf_text_truncated" not in flags:
+                    flags.append("pdf_text_truncated")
+
             chars = len(text)
+            cumulative_chars += chars
             scanned = chars < ROUTER_THRESHOLDS.get("min_chars_per_page", 200)
             page_flags.update(scanned=scanned, has_images=has_images)
             pages.append(
@@ -283,6 +520,8 @@ def _ingest_pdf(path: Path) -> IngestResult:
                     table_count=tbl_count,
                 )
             )
+            if truncated or cumulative_chars >= MAX_TEXT_RESUME_CHARS:
+                break
 
     if not pages:
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=["no_pages"])
@@ -294,19 +533,23 @@ def _ingest_pdf(path: Path) -> IngestResult:
     has_images = any(p.has_images for p in pages)
     resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)
 
-    raw_text = "\n\n".join(p.text for p in pages if p.text).strip()
+    raw_text = "\n\n".join(p.text for p in pages if p.text).strip()[:MAX_TEXT_RESUME_CHARS]
 
     # Fallback leg: reuse PdfTextExtractor's pdfplumber → pdfminer → pdftotext
     # chain when the layout-aware pass yields thin text.
     if len(raw_text) < 100:
         flags.append("thin_text_fallback")
         try:
-            fallback = _FALLBACK_EXTRACTOR.extract_text(str(path)) or ""
+            fallback, fallback_truncated = _FALLBACK_EXTRACTOR.extract_text_fallback(str(path))
+        except PdfTooLargeError:
+            raise
         except Exception as e:
             logger.warning(f"ingest: fallback chain failed for {path.name}: {e}")
-            fallback = ""
+            fallback, fallback_truncated = "", False
         if len(fallback.strip()) > len(raw_text):
-            raw_text = fallback.strip()
+            raw_text = fallback.strip()[:MAX_TEXT_RESUME_CHARS]
+            if fallback_truncated and "pdf_text_truncated" not in flags:
+                flags.append("pdf_text_truncated")
             # Re-check: recovered text changes the scanned verdict, not images.
             avg_chars = len(raw_text) / len(pages)
             resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)
@@ -336,36 +579,27 @@ def _ingest_pdf(path: Path) -> IngestResult:
 def _ingest_docx(path: Path) -> IngestResult:
     """Minimal stdlib .docx reader (same visible-text approach as the router)."""
     import xml.etree.ElementTree as ET
-    import zipfile
 
     try:
         with zipfile.ZipFile(path) as zf:
-            # The central directory carries the declared uncompressed sizes, so a
-            # bomb is rejected before ``read`` expands it. The route checks the
-            # same limit; this keeps direct/offline callers safe too.
-            document = zf.getinfo("word/document.xml")
-            declared = sum(info.file_size for info in zf.infolist())
-            if (
-                document.file_size > MAX_DOCX_UNCOMPRESSED_BYTES
-                or declared > MAX_DOCX_UNCOMPRESSED_BYTES
-            ):
-                logger.warning(
-                    "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
-                    path.name,
-                    max(document.file_size, declared),
-                    MAX_DOCX_UNCOMPRESSED_BYTES,
-                )
-                return IngestResult(
-                    raw_text="",
-                    resume_type=ResumeType.TEXT,
-                    flags=["docx_too_large"],
-                )
-            xml_bytes = zf.read("word/document.xml")
+            xml_bytes = read_docx_document_xml_bounded(zf, max_bytes=MAX_DOCX_UNCOMPRESSED_BYTES)
             reject_unsafe_docx_xml(xml_bytes)
         root = ET.fromstring(xml_bytes)
         texts = [n.text for n in root.iter() if n.tag.endswith("}t") and n.text]
         raw = "\n".join(texts)
-    except Exception as e:
+    except DocxTooLargeError as exc:
+        logger.warning(
+            "ingest: DOCX %s exceeds the uncompressed cap (%s > %s bytes)",
+            path.name,
+            exc.actual_bytes,
+            exc.limit_bytes,
+        )
+        return IngestResult(
+            raw_text="",
+            resume_type=ResumeType.TEXT,
+            flags=["docx_too_large"],
+        )
+    except (zipfile.BadZipFile, zlib.error, Exception) as e:
         logger.warning(f"ingest: DOCX read failed for {path.name}: {e}")
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=[f"docx_error:{e!s}"])
     return IngestResult(

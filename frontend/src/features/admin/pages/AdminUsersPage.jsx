@@ -15,13 +15,13 @@ import AdminPagination from '../components/AdminPagination'
 import AdminStatusBadge from '../components/AdminStatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Drawer from '../../../shared/components/Drawer'
 import FormField from '../../../shared/components/FormField'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import { SkeletonTable } from '../../../shared/components/SkeletonLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { ToastContainer } from '../../../shared/components/Toast'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
-import { useDialog } from '../../../shared/hooks/useDialog'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 import { useToast } from '../../../shared/hooks/useToast'
 import { DEBOUNCE_DELAYS, PAGINATION } from '../../../shared/constants/constants'
@@ -171,10 +171,6 @@ export default function AdminUsersPage() {
     setAdjustAmount('')
     setAdjustReason('')
   }, [])
-
-  // Native modal drawer: the browser handles the inert background, focus
-  // containment, Esc/back-gesture dismissal and scroll containment.
-  const drawerRef = useDialog({ open: Boolean(drawerUser), onClose: closeDrawer })
 
   const openDrawer = async (user) => {
     const requestId = ++drawerRequestRef.current
@@ -419,12 +415,15 @@ export default function AdminUsersPage() {
           </div>
         )}
 
-        {!loading && users.length > 0 && (
+        {users.length > 0 && (
           <AdminPagination
             page={page}
             pageSize={PAGE_SIZE}
             total={total}
-            onPageChange={(next) => setPage(Math.max(0, next))}
+            onPageChange={(next) => {
+              setLoading(true)
+              setPage(Math.max(0, next))
+            }}
             loading={loading}
           />
         )}
@@ -449,13 +448,12 @@ export default function AdminUsersPage() {
         }}
       />
 
-      {drawerUser && (
-        <dialog
-          ref={drawerRef}
-          className="app-drawer"
-          aria-label={`Manage ${drawerUser.email}`}
-          closedby="any"
-        >
+      <Drawer
+        isOpen={Boolean(drawerUser)}
+        onClose={closeDrawer}
+        title={drawerUser ? `Manage ${drawerUser.email}` : undefined}
+      >
+        {drawerUser && (
           <ScrollableRegion
             label="User account details"
             className="flex h-full min-h-0 flex-col overflow-y-auto"
@@ -644,8 +642,8 @@ export default function AdminUsersPage() {
                 </section>
               </div>
           </ScrollableRegion>
-        </dialog>
-      )}
+        )}
+      </Drawer>
 
       <ToastContainer toasts={toasts} removeToast={removeToast} />
     </div>

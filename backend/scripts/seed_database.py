@@ -9,6 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from sqlalchemy import delete, func, select
+
 from app.auth import get_password_hash
 from app.core.time import utcnow
 from app.db import (  # noqa: E402
@@ -1703,37 +1705,37 @@ def clear_database(db):
     logger.info("Purging existing database tables...")
 
     # 1. Purge dependency relations
-    db.query(JobRecommendation).delete()
-    db.query(JobApplication).delete()
-    db.query(UserFeedback).delete()
+    db.execute(delete(JobRecommendation))
+    db.execute(delete(JobApplication))
+    db.execute(delete(UserFeedback))
 
     # 2. Purge embeddings indexes
-    db.query(JobEmbedding).delete()
-    db.query(JobEmbeddingsCache).delete()
-    db.query(JobMetadata).delete()
-    db.query(ApplicantEmbedding).delete()
+    db.execute(delete(JobEmbedding))
+    db.execute(delete(JobEmbeddingsCache))
+    db.execute(delete(JobMetadata))
+    db.execute(delete(ApplicantEmbedding))
 
     # 3. Purge ancillary tables
-    db.query(LearningPath).delete()
-    db.query(HumanReview).delete()
-    db.query(Upload).delete()
-    db.query(LLMParsedRecord).delete()
+    db.execute(delete(LearningPath))
+    db.execute(delete(HumanReview))
+    db.execute(delete(Upload))
+    db.execute(delete(LLMParsedRecord))
 
     # 4. Purge mock interview tables
-    db.query(InterviewAnswer).delete()
-    db.query(InterviewQuestion).delete()
-    db.query(InterviewSession).delete()
+    db.execute(delete(InterviewAnswer))
+    db.execute(delete(InterviewQuestion))
+    db.execute(delete(InterviewSession))
 
     # 5. Purge credit system tables
-    db.query(CreditTransaction).delete()
-    db.query(CreditUsageStats).delete()
-    db.query(CreditAccount).delete()
+    db.execute(delete(CreditTransaction))
+    db.execute(delete(CreditUsageStats))
+    db.execute(delete(CreditAccount))
 
     # 6. Purge primary entities
-    db.query(Job).delete()
-    db.query(Applicant).delete()
-    db.query(Employer).delete()
-    db.query(User).delete()
+    db.execute(delete(Job))
+    db.execute(delete(Applicant))
+    db.execute(delete(Employer))
+    db.execute(delete(User))
 
     db.commit()
     logger.info("✓ Database purge completed successfully.")
@@ -1941,27 +1943,10 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
                 "seed_mock",
             )
 
-        def mock_generate_employer_match_analysis(applicant, job, breakdown, db=None):
-            req_skill_names = [s["name"] for s in job.required_skills or []]
-            cand_skills = []
-            if applicant.parsed_record and applicant.parsed_record.normalized:
-                skills = applicant.parsed_record.normalized.get("skills", [])
-                cand_skills = [s.get("name", "") if isinstance(s, dict) else str(s) for s in skills]
-            missing_skills = [s for s in req_skill_names if s not in cand_skills]
-            missing_str = ", ".join(missing_skills[:3]) if missing_skills else "None critical"
-            return {
-                "reasons": f"Strong technical alignment on core required technologies like {', '.join(req_skill_names[:3])}.",
-                "gaps": f"Missing direct mention of: {missing_str} in resume."
-                if missing_skills
-                else "No major skill gaps identified.",
-            }
-
         # Dynamic mock injection for the namespaces that look up the explainer
         # names at import time (explainer, ranking, reranking).
         explainer.generate_explanation = mock_generate_explanation
-        explainer.generate_employer_match_analysis = mock_generate_employer_match_analysis
         ranking.generate_explanation = mock_generate_explanation
-        ranking.generate_employer_match_analysis = mock_generate_employer_match_analysis
         reranking.generate_explanation = mock_generate_explanation
 
         from app.recommendation.service import get_recommendations as facade_get_recommendations
@@ -2010,11 +1995,19 @@ def main():
         seed_applications_and_run_recommender(db, applicants, jobs)
 
         logger.info("\n================ SEED COMPLETE ================")
-        logger.info(f"Students (Applicants): {db.query(Applicant).count()}")
-        logger.info(f"Employers (Recruiters): {db.query(Employer).count()}")
-        logger.info(f"Jobs (Approved): {db.query(Job).count()}")
-        logger.info(f"Job Recommendations: {db.query(JobRecommendation).count()}")
-        logger.info(f"Job Applications: {db.query(JobApplication).count()}")
+        logger.info(
+            f"Students (Applicants): {db.scalar(select(func.count()).select_from(Applicant))}"
+        )
+        logger.info(
+            f"Employers (Recruiters): {db.scalar(select(func.count()).select_from(Employer))}"
+        )
+        logger.info(f"Jobs (Approved): {db.scalar(select(func.count()).select_from(Job))}")
+        logger.info(
+            f"Job Recommendations: {db.scalar(select(func.count()).select_from(JobRecommendation))}"
+        )
+        logger.info(
+            f"Job Applications: {db.scalar(select(func.count()).select_from(JobApplication))}"
+        )
         logger.info("===============================================")
     finally:
         db.close()

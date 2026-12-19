@@ -23,17 +23,26 @@ silently drift.
 | `POST` | `/api/learning-paths/generate` | `trigger_standalone_learning_path` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
+| `GET` | `/api/learning-paths/{path_id}/calendar.ics` | `export_learning_path_calendar` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
 | `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
 | `PATCH` | `/api/learning-paths/{path_id}/progress` | `update_learning_path_progress` | user |
 | `POST` | `/api/learning-paths/{path_id}/restore` | `restore_learning_path` | user |
+| `PATCH` | `/api/learning-paths/{path_id}/schedule` | `update_learning_path_schedule` | user |
 
 ## Authentication
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
+| `DELETE` | `/api/auth/account` | `delete_own_account` | user |
+| `POST` | `/api/auth/account/deletion/cancel` | `cancel_account_deletion` | - |
 | `PATCH` | `/api/auth/change-password` | `change_password` | user |
 | `PATCH` | `/api/auth/deactivate` | `deactivate_account` | user |
+| `DELETE` | `/api/auth/email-change` | `cancel_email_change` | user |
+| `POST` | `/api/auth/email-change/confirm` | `confirm_email_change` | user |
+| `POST` | `/api/auth/email-change/request` | `request_email_change` | user |
+| `POST` | `/api/auth/email-change/resend` | `resend_email_change_code` | user |
+| `GET` | `/api/auth/export` | `export_account_data` | user |
 | `POST` | `/api/auth/forgot-password` | `forgot_password` | - |
 | `GET` | `/api/auth/google/callback` | `google_callback` | - |
 | `POST` | `/api/auth/google/exchange` | `google_exchange` | - |
@@ -66,6 +75,7 @@ silently drift.
 | `POST` | `/api/admin/jobs/{job_id}/reject` | `admin_reject_job` | admin |
 | `GET` | `/api/admin/overview` | `admin_overview` | admin |
 | `GET` | `/api/admin/users` | `admin_list_users` | admin |
+| `POST` | `/api/admin/users/purge-deleted` | `admin_purge_scheduled_deleted_users` | admin |
 | `DELETE` | `/api/admin/users/{user_id}` | `admin_delete_user` | admin |
 | `PATCH` | `/api/admin/users/{user_id}` | `admin_update_user` | admin |
 
@@ -74,6 +84,8 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `POST` | `/api/jobs/{job_id}/apply` | `apply_to_job` | user |
+| `POST` | `/api/student/applications/external` | `create_external_job_application` | user |
+| `POST` | `/api/student/cover-letter/generate` | `generate_cover_letter` | user |
 
 ## Credits
 
@@ -92,6 +104,13 @@ silently drift.
 | `GET` | `/api/jobs` | `get_jobs` | - |
 | `GET` | `/api/jobs/{job_id}` | `get_unified_job_details` | - |
 | `POST` | `/api/jobs/{job_id}/click` | `track_external_job_click` | user |
+| `GET` | `/api/student/notifications` | `list_student_notifications` | user |
+| `POST` | `/api/student/notifications/read-all` | `mark_all_student_notifications_read` | user |
+| `POST` | `/api/student/notifications/{notification_id}/read` | `mark_student_notification_read` | user |
+| `GET` | `/api/student/saved-searches` | `list_saved_searches` | user |
+| `POST` | `/api/student/saved-searches` | `create_saved_search` | user |
+| `DELETE` | `/api/student/saved-searches/{search_id}` | `delete_saved_search` | user |
+| `PATCH` | `/api/student/saved-searches/{search_id}` | `update_saved_search` | user |
 
 ## Media
 
@@ -113,6 +132,8 @@ silently drift.
 | `GET` | `/api/me/applications` | `get_my_applications` | user |
 | `GET` | `/api/student/applicant` | `get_current_student_applicant` | user |
 | `GET` | `/api/student/applications/jobs` | `get_student_job_applications` | user |
+| `DELETE` | `/api/student/applications/{application_id}` | `delete_external_job_application` | user |
+| `PATCH` | `/api/student/applications/{application_id}` | `update_student_job_application` | user |
 | `PATCH` | `/api/student/applications/{application_id}/status` | `update_student_job_application_status` | user |
 | `GET` | `/api/student/profile` | `get_student_profile` | user |
 | `PATCH` | `/api/student/profile` | `update_student_profile` | user |
@@ -120,6 +141,8 @@ silently drift.
 | `POST` | `/api/student/resume/preview-token` | `mint_resume_preview_token` | user |
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
 | `GET` | `/api/student/resumes` | `list_student_resumes` | user |
+| `POST` | `/api/student/resumes/generate` | `generate_student_resume` | user |
+| `POST` | `/api/student/resumes/preview` | `preview_student_resume_pdf` | user |
 | `DELETE` | `/api/student/resumes/{upload_id}` | `delete_student_resume` | user |
 | `PATCH` | `/api/student/resumes/{upload_id}` | `update_student_resume` | user |
 
@@ -137,6 +160,7 @@ silently drift.
 | Method | Path | Handler | Auth |
 |---|---|---|---|
 | `GET` | `/api/applicant/{applicant_id}` | `get_applicant_details` | user |
+| `POST` | `/api/student/resumes/import-linkedin` | `import_linkedin_pdf` | user |
 | `POST` | `/api/upload/resume` | `upload_resume` | user |
 | `POST` | `/parse/{applicant_id}` | `parse_applicant` | user |
 | `POST` | `/upload` | `upload_resume` | user |
@@ -166,6 +190,7 @@ silently drift.
 | `GET` | `/api/live-interview/history` | `get_live_history` | user |
 | `GET` | `/api/live-interview/problems` | `list_problems` | user |
 | `POST` | `/api/live-interview/sessions` | `create_session` | user |
+| `GET` | `/api/live-interview/{session_id}` | `get_session` | user |
 | `POST` | `/api/live-interview/{session_id}/abandon` | `abandon_session` | user |
 | `POST` | `/api/live-interview/{session_id}/copilot` | `copilot` | user |
 | `GET` | `/api/live-interview/{session_id}/debrief` | `get_debrief` | user |
@@ -180,4 +205,4 @@ silently drift.
 
 ---
 
-**100 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**125 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

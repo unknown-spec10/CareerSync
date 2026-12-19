@@ -9,6 +9,7 @@ import api from '../../../shared/api/api'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -32,12 +33,57 @@ function resolvePracticeLink(practiceLinks, weakness, index) {
   return practiceLinks.find((item) => item?.weakness === weakness) || practiceLinks[index] || null
 }
 
-function resolveSessionLink(sessionLinks, historyLength, index) {
-  if (!Array.isArray(sessionLinks) || sessionLinks.length === 0) return null
-  if (sessionLinks.length >= historyLength) {
-    return sessionLinks[sessionLinks.length - historyLength + index] || null
+const MODE_LABELS = {
+  coding: 'Coding',
+  discussion: 'System Design',
+  behavioral: 'Behavioral',
+}
+
+function formatModeLabel(mode) {
+  if (!mode) return null
+  return MODE_LABELS[mode] || mode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function formatShortDate(iso) {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+function resolveSkillEntries(data) {
+  if (Array.isArray(data?.entries) && data.entries.length > 0) {
+    return data.entries.filter((entry) => typeof entry?.score === 'number')
   }
-  return sessionLinks[index] || null
+  if (Array.isArray(data?.score_history)) {
+    return data.score_history
+      .filter((score) => typeof score === 'number')
+      .map((score) => ({ score }))
+  }
+  return []
+}
+
+function resolveSkillModeBadge(data, entries) {
+  const modes = []
+  const sources = Array.isArray(data?.modes) && data.modes.length > 0
+    ? data.modes
+    : entries.map((entry) => entry?.mode).filter(Boolean)
+  for (const mode of sources) {
+    if (mode && !modes.includes(mode)) modes.push(mode)
+  }
+  if (modes.length === 0) return null
+  if (modes.length > 1) return 'All modes'
+  return formatModeLabel(modes[0])
+}
+
+function buildPillMeta(entry) {
+  const parts = []
+  if (entry?.problem_title) parts.push(entry.problem_title)
+  const modeLabel = formatModeLabel(entry?.mode)
+  if (modeLabel) parts.push(modeLabel)
+  const shortDate = formatShortDate(entry?.completed_at)
+  if (shortDate) parts.push(shortDate)
+  return parts
 }
 
 export default function AiGuruPage() {
@@ -55,6 +101,7 @@ export default function AiGuruPage() {
   const [coachInput, setCoachInput] = useState('')
   const [coachMessages, setCoachMessages] = useState([])
   const [coachBusy, setCoachBusy] = useState(false)
+  const [coachAnnouncement, setCoachAnnouncement] = useState('')
   const coachBusyRef = useRef(false)
 
   useEffect(() => {
@@ -111,6 +158,7 @@ export default function AiGuruPage() {
     setCoachMessages((prev) => [...prev, userMsg])
     setCoachInput('')
     setCoachBusy(true)
+    setCoachAnnouncement('AI Guru is thinking…')
     try {
       const res = await api.post('/api/interview/ai-guru/coach', {
         question,
@@ -122,10 +170,14 @@ export default function AiGuruPage() {
           ...prev,
           { id: `a-${Date.now()}`, role: 'assistant', text: answer },
         ])
+        setCoachAnnouncement(answer)
+      } else {
+        setCoachAnnouncement('')
       }
     } catch (err) {
       setCoachMessages((prev) => prev.filter((m) => m.id !== userMsg.id))
       setCoachInput(question)
+      setCoachAnnouncement('')
       toast.error(getApiError(err, 'AI Guru could not answer right now.'))
     } finally {
       coachBusyRef.current = false
@@ -151,7 +203,6 @@ export default function AiGuruPage() {
   }
 
   const practiceLinks = Array.isArray(profile?.practice_links) ? profile.practice_links : []
-  const sessionLinks = Array.isArray(profile?.session_links) ? profile.session_links : []
 
   return (
     <div className="relative pb-8">
@@ -262,9 +313,16 @@ export default function AiGuruPage() {
                 </button>
               </div>
 
+              <LiveRegion message={coachAnnouncement} />
+
               {coachOpen && (
                 <div id="ai-guru-coach-panel" className="mt-4 space-y-4">
-                  <div className="rounded-card border border-hairline bg-surface-sunken p-4 space-y-3">
+                  <div
+                    role="log"
+                    aria-label="AI Guru conversation"
+                    aria-live="off"
+                    className="rounded-card border border-hairline bg-surface-sunken p-4 space-y-3"
+                  >
                     {coachMessages.length === 0 ? (
                       <div className="space-y-3">
                         <p className="text-caption leading-relaxed text-ink-muted">
@@ -324,11 +382,14 @@ export default function AiGuruPage() {
                     <input
                       type="text"
                       value={coachInput}
-                      onChange={(e) => setCoachInput(e.target.value)}
-                      disabled={coachBusy}
+                      onChange={(e) => {
+                        if (!coachBusy) setCoachInput(e.target.value)
+                      }}
+                      readOnly={coachBusy}
+                      aria-busy={coachBusy}
                       aria-label="Ask AI Guru a follow-up question"
                       placeholder="Ask a follow-up about your interview habits..."
-                      className="app-input flex-1"
+                      className={`app-input flex-1 ${coachBusy ? 'opacity-60' : ''}`}
                     />
                     <button
                       type="submit"
@@ -473,10 +534,19 @@ export default function AiGuruPage() {
 
             {/* Skill trajectories */}
             <section className="surface-card p-6 md:p-8">
-              <h2 className="app-section-title mb-5 flex items-center gap-2">
-                <BookOpen className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-                Skill trajectories
-              </h2>
+              <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                <h2 className="app-section-title flex items-center gap-2">
+                  <BookOpen className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                  Skill trajectories
+                </h2>
+                {Object.values(profile.technical_skills || {}).some((data) =>
+                  resolveSkillEntries(data).some((entry) => Boolean(entry?.url))
+                ) && (
+                  <p className="text-caption text-ink-subtle">
+                    Click any score to open its exact session debrief
+                  </p>
+                )}
+              </div>
               {Object.keys(profile.technical_skills || {}).length > 0 ? (
                 <div className="grid gap-5 md:grid-cols-2">
                   {Object.entries(profile.technical_skills).map(([skill, data]) => {
@@ -488,39 +558,75 @@ export default function AiGuruPage() {
                         : label === 'Needs Work' || label === 'Weak'
                           ? 'border-error/25 bg-error/10 text-error-ink'
                           : 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
-                    const history = Array.isArray(data.score_history) ? data.score_history : []
+                    const entries = resolveSkillEntries(data)
+                    const modeBadge = resolveSkillModeBadge(data, entries)
 
                     return (
-                      <div
+                      <article
                         key={skill}
                         className="rounded-card border border-hairline bg-surface-sunken/60 p-4 space-y-2.5"
                       >
                         <div className="flex items-start justify-between gap-3">
-                          <h3 className="text-caption font-semibold text-ink">{skill}</h3>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-caption font-semibold text-ink">{skill}</h3>
+                            {modeBadge && (
+                              <span className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-overline font-medium text-ink-muted">
+                                {modeBadge}
+                              </span>
+                            )}
+                          </div>
                           <span className={`shrink-0 rounded-pill border px-2.5 py-0.5 text-overline font-semibold ${tone}`}>
                             {label}
                           </span>
                         </div>
-                        {history.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {history.map((score, index) => {
-                              const sessionLink = resolveSessionLink(sessionLinks, history.length, index)
-                              const pct = `${Math.round(score * 100)}%`
+                        {entries.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {entries.map((entry, index) => {
+                              const pct = `${Math.round(entry.score * 100)}%`
+                              const metaParts = buildPillMeta(entry)
+                              const titleText = metaParts.length > 0
+                                ? `${metaParts.join(' · ')} · Open debrief`
+                                : 'Open session debrief'
+                              const popoverAlign = index === 0
+                                ? 'left-0'
+                                : 'left-1/2 -translate-x-1/2'
+                              const caretAlign = index === 0
+                                ? 'left-5'
+                                : 'left-1/2 -translate-x-1/2'
+
                               return (
-                                <span key={index} className="flex items-center gap-1.5">
+                                <span
+                                  key={entry.session_id ? `${entry.session_id}-${index}` : index}
+                                  className="flex items-center gap-1.5"
+                                >
                                   {index > 0 && (
                                     <span className="text-caption text-ink-subtle" aria-hidden="true">→</span>
                                   )}
-                                  {sessionLink?.url ? (
-                                    <Link
-                                      to={sessionLink.url}
-                                      title={`Open session ${index + 1} debrief`}
-                                      className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink hover:border-primary-600 hover:text-primary-600 hover:underline dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors"
-                                    >
-                                      {pct}
-                                    </Link>
+                                  {entry.url ? (
+                                    <span className="group/pill relative inline-flex">
+                                      <Link
+                                        to={entry.url}
+                                        title={titleText}
+                                        className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink hover:border-primary-600 hover:text-primary-600 focus-visible:border-primary-600 focus-visible:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors"
+                                      >
+                                        {pct}
+                                      </Link>
+                                      <span
+                                        role="tooltip"
+                                        className={`pointer-events-none invisible absolute bottom-full ${popoverAlign} z-20 mb-2 w-max max-w-xs rounded-card border border-hairline bg-surface-raised px-3 py-1.5 text-caption text-ink opacity-0 shadow-md transition-opacity duration-150 group-hover/pill:visible group-hover/pill:opacity-100 group-focus-within/pill:visible group-focus-within/pill:opacity-100`}
+                                      >
+                                        <span className="whitespace-nowrap">
+                                          {metaParts.length > 0 ? `${metaParts.join(' · ')} · ` : ''}
+                                          <span className="font-medium text-primary-600 dark:text-primary-400">Open debrief</span>
+                                        </span>
+                                        <span
+                                          aria-hidden="true"
+                                          className={`absolute top-full ${caretAlign} -mt-1 h-2 w-2 rotate-45 border-b border-r border-hairline bg-surface-raised`}
+                                        />
+                                      </span>
+                                    </span>
                                   ) : (
-                                    <span className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink">
+                                    <span className="rounded-pill border border-hairline bg-surface-raised/70 px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink-muted">
                                       {pct}
                                     </span>
                                   )}
@@ -532,7 +638,7 @@ export default function AiGuruPage() {
                         {data.trend_summary && (
                           <p className="text-caption leading-relaxed text-ink-muted">{data.trend_summary}</p>
                         )}
-                      </div>
+                      </article>
                     )
                   })}
                 </div>

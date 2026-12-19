@@ -26,7 +26,9 @@ from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from ..core.time import utcnow
-from ..db import LearningPath
+from ..db import LearningPath, LiveSession
+from ..live_interview.problems import rank_problems
+from ..schemas import LearningPathResponse, MatchedInterviewSkill
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +230,7 @@ def _parse_deleted_at(raw) -> datetime.datetime | None:
     if deleted_at.tzinfo is not None:
         # The database stores naive UTC (see core.time); normalise an aware value so
         # a comparison cannot raise.
-        deleted_at = deleted_at.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        deleted_at = deleted_at.astimezone(datetime.UTC).replace(tzinfo=None)
     return deleted_at
 
 
@@ -335,3 +337,374 @@ def purge_expired(db: DBSession, now: datetime.datetime | None = None) -> int:
             SOFT_DELETE_RETENTION_DAYS,
         )
     return len(expired)
+
+
+# ---------------------------------------------------------------------------
+# Target-date pacing, live interview matching, and RFC 5545 .ics export
+# ---------------------------------------------------------------------------
+
+_WEEKDAY_TO_INDEX: dict[str, int] = {
+    "mon": 0,
+    "tue": 1,
+    "wed": 2,
+    "thu": 3,
+    "fri": 4,
+    "sat": 5,
+    "sun": 6,
+}
+_DEFAULT_STUDY_DAYS = ("tue", "thu", "sat")
+_DEFAULT_WEEKLY_HOURS = 4
+_DEFAULT_ICS_WEEKS = 4
+_MAX_ICS_DAYS = 180
+_PACING_TOLERANCE = 0.10
+
+
+def compute_schedule_pacing(
+    path: LearningPath,
+    *,
+    today: datetime.date | None = None,
+) -> tuple[dict[str, str], str | None]:
+    """Compute per-item ISO due dates and pacing status (``on_track``, ``behind``, ``ahead``).
+
+    Returns ``({}, None)`` when the learning path has no ``target_completion_date``.
+    """
+    target = path.target_completion_date
+    if target is None:
+        return {}, None
+
+    ref_today = today or utcnow().date()
+    start = path.created_at.date() if path.created_at else ref_today
+    if start > target:
+        start = target
+
+    valid_keys = collect_item_keys(path)
+    total_items = len(valid_keys)
+    total_days = max(0, (target - start).days)
+
+    due_dates: dict[str, str] = {}
+    if total_items > 0:
+        for idx, key in enumerate(valid_keys):
+            offset_days = round(total_days * (idx + 1) / total_items)
+            due_dates[key] = (start + datetime.timedelta(days=offset_days)).isoformat()
+
+    normalized, _, _ = compute_progress(path.completed_items, valid_keys)
+    if total_items > 0:
+        actual = len(normalized) / total_items
+    else:
+        actual = 1.0 if path.status == "completed" else 0.0
+
+    if ref_today >= target:
+        expected = 1.0
+    elif total_days == 0 or ref_today <= start:
+        expected = 0.0
+    else:
+        expected = (ref_today - start).days / total_days
+
+    if ref_today > target and actual < 1.0:
+        pacing_status = "behind"
+    elif actual >= expected + _PACING_TOLERANCE:
+        pacing_status = "ahead"
+    elif actual + _PACING_TOLERANCE < expected:
+        pacing_status = "behind"
+    else:
+        pacing_status = "on_track"
+
+    return due_dates, pacing_status
+
+
+def match_skill_interviews(
+    path: LearningPath,
+    db: DBSession,
+) -> list[MatchedInterviewSkill]:
+    """Match a path's ``skill_gaps`` and ``priority_skills`` against the live interview bank.
+
+    Uses deterministic tag matching via ``rank_problems`` and omits any skill that
+    does not match a bank problem's skill tags. Marks ``verified=True`` when the
+    applicant has a ``LiveSession`` for that problem with ``status == "ready"``.
+    """
+    ordered_skills: list[tuple[str, str | None]] = []
+    seen_lower: set[str] = set()
+
+    if isinstance(path.skill_gaps, dict):
+        for raw_skill, raw_level in path.skill_gaps.items():
+            if not isinstance(raw_skill, str) or raw_skill in _LEGACY_BOOKKEEPING_SET:
+                continue
+            cleaned = raw_skill.strip()
+            if not cleaned:
+                continue
+            key = cleaned.casefold()
+            if key in seen_lower:
+                continue
+            seen_lower.add(key)
+            level = str(raw_level).strip() if raw_level is not None else None
+            ordered_skills.append((cleaned, level))
+
+    if isinstance(path.priority_skills, list):
+        for raw_skill in path.priority_skills:
+            if not isinstance(raw_skill, str):
+                continue
+            cleaned = raw_skill.strip()
+            if not cleaned:
+                continue
+            key = cleaned.casefold()
+            if key in seen_lower:
+                continue
+            seen_lower.add(key)
+            ordered_skills.append((cleaned, None))
+
+    if not ordered_skills:
+        return []
+
+    verified_slugs = set(
+        db.scalars(
+            select(LiveSession.problem_id).where(
+                LiveSession.applicant_id == path.applicant_id,
+                LiveSession.status == "ready",
+            )
+        ).all()
+    )
+
+    matches: list[MatchedInterviewSkill] = []
+    for skill, level in ordered_skills:
+        query_skill = " ".join(skill.replace("_", " ").split()).strip()
+        if not query_skill:
+            continue
+        ranked = rank_problems({"skills": [query_skill]})
+        top = ranked[0] if ranked else None
+        if not top or not top.get("matched_skills"):
+            continue
+        slug = str(top["id"])
+        matches.append(
+            MatchedInterviewSkill(
+                skill=skill,
+                level=level,
+                problem_slug=slug,
+                problem_title=str(top["title"]),
+                mode=str(top["mode"]),
+                difficulty=str(top["difficulty"]),
+                duration_sec=int(top["duration_sec"]),
+                matched_skills=list(top["matched_skills"]),
+                verified=slug in verified_slugs,
+            )
+        )
+    return matches
+
+
+def serialize_learning_path(
+    path: LearningPath,
+    db: DBSession,
+    *,
+    today: datetime.date | None = None,
+) -> LearningPathResponse:
+    """Build an enriched ``LearningPathResponse`` with pacing and matched live interviews."""
+    due_dates, pacing_status = compute_schedule_pacing(path, today=today)
+    matched = match_skill_interviews(path, db)
+    base = LearningPathResponse.model_validate(path)
+    return base.model_copy(
+        update={
+            "pacing_status": pacing_status,
+            "milestone_due_dates": due_dates,
+            "matched_interviews": matched,
+        }
+    )
+
+
+def _ics_escape(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+        .replace("\r", "\\n")
+    )
+
+
+def _ics_fold(line: str) -> str:
+    """Fold a single iCalendar content line to <= 75 UTF-8 octets per RFC 5545 §3.1."""
+    raw = line.encode("utf-8")
+    if len(raw) <= 75:
+        return line
+    parts: list[str] = []
+    current = bytearray()
+    limit = 75
+    for ch in line:
+        encoded = ch.encode("utf-8")
+        if len(current) + len(encoded) > limit:
+            parts.append(current.decode("utf-8"))
+            current = bytearray(b" ")
+            current.extend(encoded)
+            limit = 75
+        else:
+            current.extend(encoded)
+    if current:
+        parts.append(current.decode("utf-8"))
+    return "\r\n".join(parts)
+
+
+def _collect_item_summaries(path: LearningPath) -> list[tuple[str, str, str]]:
+    """Return ``(item_key, title, description)`` aligned with ``collect_item_keys``."""
+    items: list[tuple[str, str, str]] = []
+    milestone_idx = 0
+    topic_idx = 0
+
+    outline = path.topics_outline if isinstance(path.topics_outline, list) else []
+    for index, entry in enumerate(outline):
+        if not entry or not isinstance(entry, dict):
+            continue
+        if _is_roadmap_stage(entry):
+            title = str(
+                entry.get("title")
+                or entry.get("skill_focus")
+                or entry.get("action")
+                or f"Week {index + 1}"
+            ).strip()
+            desc = str(entry.get("action") or entry.get("why_recommended") or "").strip()
+            items.append((f"milestone:{milestone_idx}", title, desc))
+            milestone_idx += 1
+        else:
+            if entry.get("topic"):
+                items.append(
+                    (
+                        f"topic:{topic_idx}",
+                        str(entry["topic"]).strip(),
+                        str(entry.get("why_it_matters") or "").strip(),
+                    )
+                )
+                topic_idx += 1
+            subtopics = entry.get("subtopics")
+            if isinstance(subtopics, list):
+                for subtopic in subtopics:
+                    if isinstance(subtopic, dict) and subtopic.get("title"):
+                        items.append(
+                            (
+                                f"topic:{topic_idx}",
+                                str(subtopic["title"]).strip(),
+                                str(subtopic.get("details") or "").strip(),
+                            )
+                        )
+                        topic_idx += 1
+
+    courses = path.recommended_courses if isinstance(path.recommended_courses, list) else []
+    for idx, course in enumerate(courses):
+        title = str((course or {}).get("title") or f"Course {idx + 1}").strip()
+        items.append((f"course:{idx}", title, "Recommended course"))
+
+    projects = path.recommended_projects if isinstance(path.recommended_projects, list) else []
+    for idx, project in enumerate(projects):
+        title = str((project or {}).get("title") or f"Project {idx + 1}").strip()
+        desc = str((project or {}).get("description") or "").strip()
+        items.append((f"project:{idx}", title, desc))
+
+    problems = path.practice_problems if isinstance(path.practice_problems, list) else []
+    for idx, problem in enumerate(problems):
+        title = str((problem or {}).get("title") or f"Practice {idx + 1}").strip()
+        desc = str((problem or {}).get("practice_focus") or "Practice problem").strip()
+        items.append((f"practice:{idx}", title, desc))
+
+    if not items and isinstance(path.skill_gaps, dict):
+        gap_keys = [
+            key
+            for key in path.skill_gaps
+            if isinstance(key, str) and key not in _LEGACY_BOOKKEEPING_SET
+        ]
+        for idx, skill in enumerate(gap_keys[:6]):
+            items.append((f"topic:{idx}", skill, "Focus skill"))
+
+    return items
+
+
+def build_ics_calendar(
+    path: LearningPath,
+    *,
+    now: datetime.datetime | None = None,
+) -> str:
+    """Generate an RFC 5545 ``.ics`` calendar with weekly study blocks and milestone deadlines."""
+    ref_now = now or utcnow()
+    ref_today = ref_now.date()
+    dtstamp = ref_now.strftime("%Y%m%dT%H%M%SZ")
+    path_title = (path.title or "").strip() or build_default_title(
+        path.priority_skills,
+        path.skill_gaps,
+        path_id=path.id,
+    )
+
+    lines: list[str] = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//CareerSync//Learning Path Schedule//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:{_ics_escape(path_title)}",
+    ]
+
+    # 1. Milestone deadline all-day events
+    due_dates, _ = compute_schedule_pacing(path, today=ref_today)
+    items = _collect_item_summaries(path)
+    for idx, (key, title, desc) in enumerate(items):
+        raw_due = due_dates.get(key)
+        if raw_due:
+            due_date = datetime.date.fromisoformat(raw_due)
+        else:
+            due_date = ref_today + datetime.timedelta(days=7 * (idx + 1))
+        next_day = due_date + datetime.timedelta(days=1)
+        summary = f"Due: {title}"
+        description = f"{path_title} — {desc}" if desc else path_title
+        lines.extend(
+            [
+                "BEGIN:VEVENT",
+                f"UID:careersync-lp-{path.id}-milestone-{idx}@careersync.app",
+                f"DTSTAMP:{dtstamp}",
+                f"DTSTART;VALUE=DATE:{due_date.strftime('%Y%m%d')}",
+                f"DTEND;VALUE=DATE:{next_day.strftime('%Y%m%d')}",
+                f"SUMMARY:{_ics_escape(summary)}",
+                f"DESCRIPTION:{_ics_escape(description)}",
+                "END:VEVENT",
+            ]
+        )
+
+    # 2. Weekly study session blocks
+    raw_days = path.preferred_study_days if isinstance(path.preferred_study_days, list) else []
+    study_day_indices = sorted(
+        {_WEEKDAY_TO_INDEX[d] for d in raw_days if isinstance(d, str) and d in _WEEKDAY_TO_INDEX}
+    )
+    if not study_day_indices:
+        study_day_indices = [_WEEKDAY_TO_INDEX[d] for d in _DEFAULT_STUDY_DAYS]
+
+    weekly_hours = (
+        path.weekly_study_hours
+        if isinstance(path.weekly_study_hours, int) and path.weekly_study_hours > 0
+        else _DEFAULT_WEEKLY_HOURS
+    )
+    session_minutes = max(30, round((weekly_hours * 60) / len(study_day_indices)))
+
+    start_date = ref_today
+    if path.target_completion_date and path.target_completion_date >= start_date:
+        end_date = min(
+            path.target_completion_date,
+            start_date + datetime.timedelta(days=_MAX_ICS_DAYS),
+        )
+    else:
+        end_date = start_date + datetime.timedelta(days=_DEFAULT_ICS_WEEKS * 7)
+
+    cursor = start_date
+    while cursor <= end_date:
+        if cursor.weekday() in study_day_indices:
+            start_dt = datetime.datetime.combine(cursor, datetime.time(19, 0))
+            end_dt = start_dt + datetime.timedelta(minutes=session_minutes)
+            lines.extend(
+                [
+                    "BEGIN:VEVENT",
+                    f"UID:careersync-lp-{path.id}-study-{cursor.strftime('%Y%m%d')}@careersync.app",
+                    f"DTSTAMP:{dtstamp}",
+                    f"DTSTART:{start_dt.strftime('%Y%m%dT%H%M%S')}",
+                    f"DTEND:{end_dt.strftime('%Y%m%dT%H%M%S')}",
+                    f"SUMMARY:{_ics_escape(f'Study: {path_title}')}",
+                    f"DESCRIPTION:{_ics_escape(f'Scheduled {session_minutes}-minute CareerSync study session ({weekly_hours} hrs/wk pace).')}",
+                    "END:VEVENT",
+                ]
+            )
+        cursor += datetime.timedelta(days=1)
+
+    lines.append("END:VCALENDAR")
+    return "\r\n".join(_ics_fold(line) for line in lines) + "\r\n"

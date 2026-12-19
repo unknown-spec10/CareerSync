@@ -58,11 +58,13 @@ from .interview import (
 from .jobs import (
     HumanReview,
     Job,
+    JobAlertNotification,
     JobApplication,
     JobEmbedding,
     JobEmbeddingsCache,
     JobMetadata,
     JobRecommendation,
+    SavedSearch,
     UserFeedback,
 )
 from .live_interview import (
@@ -107,6 +109,8 @@ __all__ = [
     "JobEmbeddingsCache",
     "UserFeedback",
     "HumanReview",
+    "SavedSearch",
+    "JobAlertNotification",
     # external jobs
     "TrackedCompany",
     "ExternalJobSource",

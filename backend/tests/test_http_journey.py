@@ -29,7 +29,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -55,6 +55,7 @@ from app.db import (  # noqa: E402
     LLMParsedRecord,
     Upload,
     User,
+    UserFeedback,
 )
 from app.main import app, get_current_user_optional, get_db  # noqa: E402
 
@@ -207,7 +208,7 @@ def env():
     )
     db.commit()
 
-    account = db.query(CreditAccount).filter_by(applicant_id=applicant.id).one()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=applicant.id)).one()
     db.add(
         CreditTransaction(
             account_id=account.id,
@@ -251,7 +252,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -728,12 +729,8 @@ def test_apply_handler_is_synchronous():
     assert inspect.iscoroutinefunction(apply_to_job) is False
 
 
-def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch):
-    """H3, behaviourally: ``/health`` must answer while the pre-compute is running.
-
-    The patched pre-compute parks an offloaded worker until the test releases it, so
-    this asserts ordering rather than a timing threshold.
-    """
+def test_apply_does_not_block_the_event_loop(env, monkeypatch):
+    """Apply returns immediately without invoking recommendation precompute or blocking."""
     import app.recommendation.ranking as ranking_module
 
     entered = threading.Event()
@@ -750,29 +747,95 @@ def test_apply_does_not_block_the_event_loop_while_precomputing(env, monkeypatch
     async def scenario():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            apply_task = asyncio.create_task(
-                client.post(f"/api/jobs/{job_id}/apply", json={"job_id": job_id})
-            )
             try:
-                deadline = asyncio.get_running_loop().time() + 5.0
-                while not entered.is_set():
-                    assert asyncio.get_running_loop().time() < deadline, (
-                        "the apply route never called the recommendation pre-compute"
-                    )
-                    await asyncio.sleep(0.01)
-                health = await asyncio.wait_for(client.get("/health"), timeout=5.0)
-                assert health.status_code == 200
-                assert not apply_task.done(), (
-                    "the apply handler blocked the event loop while its recommendation "
-                    "pre-compute ran"
+                response = await asyncio.wait_for(
+                    client.post(f"/api/jobs/{job_id}/apply", json={"job_id": job_id}),
+                    timeout=5.0,
                 )
+                health = await asyncio.wait_for(client.get("/health"), timeout=5.0)
             finally:
                 release.set()
-            response = await apply_task
+            assert health.status_code == 200
             assert response.status_code == 200, response.text
             assert response.json()["status"] == "applied"
+            assert not entered.is_set(), (
+                "the apply route must not invoke synchronous recommendation precompute"
+            )
 
     asyncio.run(scenario())
+
+
+def test_apply_skips_recommendation_precompute_and_full_jobs_scan(env, monkeypatch):
+    """POST /api/jobs/{job_id}/apply commits application + feedback with zero full jobs scans."""
+    import app.recommendation.ranking as ranking_module
+    import app.recommendation.retrieval as retrieval_module
+
+    ensure_calls: list[tuple] = []
+    explain_calls: list[tuple] = []
+    tfidf_calls: list[tuple] = []
+
+    monkeypatch.setattr(
+        ranking_module,
+        "ensure_applicant_job_recommendation",
+        lambda *a, **k: ensure_calls.append((a, k)),
+    )
+    monkeypatch.setattr(
+        ranking_module,
+        "generate_combined_match_explanations",
+        lambda *a, **k: explain_calls.append((a, k)),
+    )
+    monkeypatch.setattr(
+        retrieval_module,
+        "get_tfidf_scorer",
+        lambda *a, **k: tfidf_calls.append((a, k)),
+    )
+
+    job_id = env["no_expiry"].id
+    statements: list[str] = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        response = env["client"].post(
+            f"/api/jobs/{job_id}/apply",
+            json={"job_id": job_id, "cover_letter": "fast apply path"},
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["job_id"] == job_id
+    assert payload["status"] == "applied"
+    assert payload["cover_letter"] == "fast apply path"
+
+    assert ensure_calls == []
+    assert explain_calls == []
+    assert tfidf_calls == []
+
+    jobs_selects = [
+        s for s in statements if s.lstrip().upper().startswith("SELECT") and "FROM jobs" in s
+    ]
+    assert len(jobs_selects) == 1, f"expected single target-job SELECT, got: {jobs_selects}"
+    assert "jobs.id = ?" in jobs_selects[0]
+
+    env["db"].rollback()
+    fresh = TestingSessionLocal()
+    try:
+        app_row = fresh.scalars(
+            select(JobApplication).filter_by(applicant_id=env["applicant"].id, job_id=job_id)
+        ).one()
+        assert app_row.status == "applied"
+        feedback_row = fresh.scalars(
+            select(UserFeedback).filter_by(
+                applicant_id=env["applicant"].id, job_id=job_id, action_type="apply"
+            )
+        ).one()
+        assert feedback_row is not None
+    finally:
+        fresh.close()
 
 
 def test_apply_write_is_committed_before_the_response(env, monkeypatch):
@@ -795,11 +858,9 @@ def test_apply_write_is_committed_before_the_response(env, monkeypatch):
     env["db"].rollback()  # simulate the production request session closing
     fresh = TestingSessionLocal()
     try:
-        row = (
-            fresh.query(JobApplication)
-            .filter_by(applicant_id=env["applicant"].id, job_id=job_id)
-            .one()
-        )
+        row = fresh.scalars(
+            select(JobApplication).filter_by(applicant_id=env["applicant"].id, job_id=job_id)
+        ).one()
         assert row.status == "applied"
         assert row.cover_letter == "committed before response"
     finally:

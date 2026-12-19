@@ -23,6 +23,7 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
 import NoPortalPage from './NoPortalPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import { __resetAuthTokenForTests, setAuthToken } from '../../../shared/utils/authToken'
 import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
@@ -151,12 +152,13 @@ describe('LoginPage — credential login contract', () => {
     await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    // No employer portal exists, so the user is told that explicitly rather
-    // than being routed into a student dashboard their role cannot open.
+    // No employer portal exists, so the user is told that in plain language
+    // rather than being routed into a student dashboard their role cannot open.
     expect(
-      await screen.findByRole('heading', { name: /no portal for this role/i })
+      await screen.findByRole('heading', { name: /employer portal is not available yet/i })
     ).toBeInTheDocument()
-    expect(screen.getByText(/no employer portal/i)).toBeInTheDocument()
+    expect(screen.getByText(/employer tools/i)).toBeInTheDocument()
+    expect(screen.queryByText(/\bdemo\b|\bapi\b/i)).not.toBeInTheDocument()
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
   })
 
@@ -681,5 +683,56 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
       screen.getByText(/parse your resume, match against approved job listings, and practise interviews with structured feedback\./i)
     ).toBeInTheDocument()
     expect(screen.queryByText(/candidates and employers/i)).not.toBeInTheDocument()
+  })
+
+  it('prefills email from sanitized location.state.email before remembered_email', () => {
+    localStorage.setItem('remembered_email', 'old@example.com')
+    renderLogin({
+      pathname: '/login',
+      state: {
+        email: '  Verified@Example.COM  ',
+        message: 'Email verified! Please login.',
+      },
+    })
+
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('verified@example.com')
+    expect(screen.getByText('Email verified! Please login.')).toBeInTheDocument()
+  })
+
+  it('falls back to remembered_email when location.state.email is invalid', () => {
+    localStorage.setItem('remembered_email', 'saved@example.com')
+    renderLogin({
+      pathname: '/login',
+      state: { email: 'not-an-email' },
+    })
+
+    expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('saved@example.com')
+  })
+
+  it('maintains sequential heading levels across the split auth layout', () => {
+    const { container } = renderLogin()
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Smart Resume Parser')).toBe(true)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Sign In')).toBe(true)
+  })
+
+  it('renders a warning banner with scheduled deletion date and prefilled support link when cancellation email failed', () => {
+    renderLogin({
+      pathname: '/login',
+      state: {
+        warning:
+          'Your account is scheduled for deletion, but we could not send the cancellation email.',
+        deletionScheduledFor: '2026-12-26T08:00:00+00:00',
+        supportSubject: 'Cancel scheduled account deletion',
+      },
+    })
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/could not send the cancellation email/i)
+    expect(alert).toHaveTextContent(/December 26, 2026/i)
+    const supportLink = screen.getByRole('link', { name: /support@careersync\.com/i })
+    expect(supportLink.getAttribute('href')).toContain(
+      'mailto:support@careersync.com?subject=Cancel%20scheduled%20account%20deletion&body='
+    )
   })
 })

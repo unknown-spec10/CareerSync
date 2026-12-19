@@ -6,6 +6,7 @@ import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import FormField from '../../../shared/components/FormField'
+import Heading from '../../../shared/components/Heading'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getApiError } from '../../../shared/utils/apiError'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
@@ -123,11 +124,11 @@ export default function ForgotPasswordPage() {
             ) : (
               <div role="status" className="text-center py-8">
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle className="w-8 h-8 text-success" aria-hidden="true" />
+                  <CheckCircle className="w-8 h-8 text-success-ink" aria-hidden="true" />
                 </div>
-                <h3 className="font-display text-title font-bold text-ink mb-2">
+                <Heading level={2} className="font-display text-title font-bold text-ink mb-2">
                   Check Your Email!
-                </h3>
+                </Heading>
                 <p className="text-body text-ink-muted mb-6">
                   We've sent a 6-digit reset code to<br />
                   <span className="text-primary-600 dark:text-primary-400 font-semibold">{email}</span>

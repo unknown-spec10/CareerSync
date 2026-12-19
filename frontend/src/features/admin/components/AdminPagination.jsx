@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import LiveRegion from '../../../shared/components/LiveRegion'
 
 /**
  * Shared pagination footer for admin tables.
@@ -8,12 +9,14 @@ export default function AdminPagination({ page, pageSize, total, onPageChange, l
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const from = total === 0 ? 0 : page * pageSize + 1
   const to = Math.min(total, (page + 1) * pageSize)
+  const statusMessage = loading
+    ? ''
+    : `Showing ${from}–${to} of ${total}, page ${page + 1} of ${totalPages}`
 
   return (
     <div className="flex flex-col gap-3 border-t border-hairline px-4 py-3 text-caption text-ink-muted sm:flex-row sm:items-center sm:justify-between">
-      <span>
-        Showing {from}–{to} of {total}
-      </span>
+      <LiveRegion message={statusMessage} />
+      <span>{loading ? 'Loading…' : `Showing ${from}–${to} of ${total}`}</span>
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -25,7 +28,7 @@ export default function AdminPagination({ page, pageSize, total, onPageChange, l
           Previous
         </button>
         <span className="px-1 font-semibold text-ink">
-          Page {page + 1} of {totalPages}
+          {loading ? 'Loading…' : `Page ${page + 1} of ${totalPages}`}
         </span>
         <button
           type="button"

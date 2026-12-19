@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (69 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (71 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -122,7 +122,9 @@ in-memory SQLite stub). Test-only.
 | `GMAIL_APP_PASSWORD` | unset | `[degrades]` Gmail **App Password**, not the account password. Delivery is hard-coded to `smtp.gmail.com:587` with STARTTLS and a 20 s timeout (`backend/app/email_verification.py`); there is no port knob. |
 | `VERIFICATION_CODE_LENGTH` | `6` | Digits per verification code. Read as `settings.VERIFICATION_CODE_LENGTH or 6`, so `0` means 6. |
 | `VERIFICATION_CODE_TTL_MINUTES` | `30` | Validity of a verification code (`or 30`). Used by both the resend and verify paths. |
+| `EMAIL_CHANGE_CODE_TTL_MINUTES` | `15` | Validity of a 6-digit primary email-change verification code (`or 15`). Used by `POST /api/auth/email-change/request`, `/resend`, and `/confirm`. |
 | `PASSWORD_RESET_CODE_TTL_MINUTES` | `10` | Validity of a reset code (`or 10`). Deliberately shorter than the verification TTL. |
+| `ACCOUNT_DELETION_GRACE_DAYS` | `7` | Days between self-service deletion scheduling (the account is deactivated immediately and a cancellation link is emailed) and permanent purge. Sweeps run inside login requests, the admin purge endpoint and `backend/scripts/purge_deleted_accounts.py` — never a background task. |
 
 ---
 
@@ -133,7 +135,7 @@ in-memory SQLite stub). Test-only.
 | `GOOGLE_CLIENT_ID` | `(empty)` | `[degrades]` Google OAuth client id. If it or the secret is empty, both `/api/auth/google/login` and the callback redirect to `$FRONTEND_URL/login?error=Google OAuth is not configured on this server.` |
 | `GOOGLE_CLIENT_SECRET` | `(empty)` | `[degrades]` Google OAuth client secret. Trimmed at import. |
 | `BACKEND_URL` | `http://localhost:8000` | Base for the OAuth `redirect_uri` (`{BACKEND_URL}/api/auth/google/callback`, built verbatim with no trailing-slash strip) and for avatar URLs in `backend/app/routers/media.py`. Must match the authorised redirect URI exactly, scheme and host included. |
-| `FRONTEND_URL` | `http://localhost:5173` | Where OAuth success/failure redirects land (`/login?exchange=…`, `/login?error=…`). Verification is code-based (`/verify-code`), so no email link points here. Worthless if it is not the URL users actually browse. |
+| `FRONTEND_URL` | `http://localhost:5173` | Where OAuth success/failure redirects land (`/login?exchange=.`, `/login?error=.`) and the base of the emailed account-deletion cancellation link (`/cancel-account-deletion?token=.`). Verification is code-based (`/verify-code`). Worthless if it is not the URL users actually browse. |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Comma-separated browser origins, split and stripped in `backend/app/main.py`; credentials are allowed, so wildcards are not an option. An origin must match exactly (scheme + host + port, no trailing slash). Missing web origin → browser blocks the API while `curl` keeps working. Compose sets `:8090`; `deploy/cloudrun/deploy.sh` sets the web service URL. |
 
 ---
@@ -247,6 +249,7 @@ Cloud Run edit cannot alter pricing.
 | `LIVE_INTERVIEW_COST` | 10 | Flat credits charged once at live-session create (`backend/app/live_interview/sessions.py`); CREATED/ACTIVE reuse never re-charges, and turns/copilot are unmetered |
 | `LEARNING_PATH_GENERATION_COST` | 10 | Credits per learning path |
 | `RECOMMENDATION_REFRESH_COST` | 5 | Credits to refresh inside the cooldown |
+| `COVER_LETTER_GENERATION_COST` | 2 | Credits per AI cover letter draft |
 | `RECOMMENDATION_REFRESH_COOLDOWN_HOURS` | 24 | Free-refresh window |
 | `DEFAULT_WEEKLY_CREDITS` | 60 | Opening balance (also the literal `60` used when the account is created on first upload) |
 | `MAX_DAILY_CREDITS_USAGE` | 20 | Daily spend cap for every account; `<= 0` disables it |
@@ -277,9 +280,13 @@ does not have.
 | Variable | Default | Effect / why you'd change it |
 |---|---|---|
 | `MAX_RECOMMENDATIONS` | `10` | Top-slice size returned by the recommendation service (`settings.MAX_RECOMMENDATIONS or 10`). Scoring weights are code literals in `backend/app/recommendation/`, not settings. |
-| `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `MAX_TEXT_RESUME_CHARS` | `30,000` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum decoded characters in a `.txt` resume and the cumulative character cap for PDF extraction. The upload gate refuses longer text with **400** before any storage write or parse task; an explicit re-parse of an oversized file already on disk answers **413**; the offline engine (`read_text_resume_capped()` in `backend/app/resume/ingest.py`) refuses direct callers with `ResumeTextTooLarge` before extraction. PDF/fallback extraction stops at the cap and records the `pdf_text_truncated` flag instead of failing. Counts characters, not UTF-8 bytes; a file exactly at the cap is accepted. |
+| `MAX_PDF_PAGES` | `20` | Module constant in `backend/app/config.py`, **not** a `Settings` field: PDF page ceiling enforced off the event loop at upload (resume and marksheets), LinkedIn import and explicit re-parse, and again during ingestion (engine raises `PdfTooLargeError`). A PDF over 20 pages answers **413** before storage or extraction. Exactly 20 pages is accepted. |
+| `PDFTOTEXT_TIMEOUT_SECONDS` | `10` | Module constant in `backend/app/config.py`, **not** a `Settings` field: timeout passed to the external `pdftotext` fallback subprocess. A timeout is caught and treated as an empty fallback instead of hanging the worker. |
 | `MAX_RESUMES_PER_APPLICANT` | `10` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum active resumes in the multi-resume library; additional library-only uploads answer **400** until an older resume is deleted. |
 | `MAX_MARKSHEETS_PER_UPLOAD` | `5` | Module constant in `backend/app/config.py`, **not** a `Settings` field: maximum number of marksheet files accepted in a single upload request. Requests exceeding the cap are rejected with **400** before any file is read or stored. |
+| `MAX_EXPORT_FILE_BYTES` / `MAX_EXPORT_ARCHIVE_BYTES` | `15 MiB` / `50 MiB` | Module constants in `backend/app/config.py`, **not** `Settings` fields: per-file and total binary budgets for the on-demand account ZIP export. Oversized files are skipped with a manifest entry instead of exhausting the single instance. |
+| `EXPORT_SPOOL_THRESHOLD_BYTES` / `EXPORT_STORAGE_READ_WORKERS` | `5 MiB` / `4` | Module constants in `backend/app/config.py`, **not** `Settings` fields: archives above 5 MiB spill the ZIP to a temporary spool file, and at most four stored objects are fetched concurrently to bound memory. Unexpected storage read failures surface as `read_error`, not `not_found`. |
 | `YOUTUBE_DATA_API_KEY` | `(empty)` | `[degrades]` Video lookup for learning paths. Missing or quota-exhausted → discovery is skipped; the roadmap still generates from the chat provider but carries no video links. |
 | `LEETCODE_GRAPHQL_URL` | `https://leetcode.com/graphql` | Public GraphQL endpoint used **only** by the offline `python -m scripts.refresh_leetcode_catalog` job. No key or sign-in; `searchKeyword` is deliberately not used because it requires a session. |
 | `LEETCODE_REQUEST_TIMEOUT` | `30.0` seconds | Per-request timeout for the catalog refresh. Only affects the offline script, never a request path. |
@@ -372,14 +379,15 @@ Notes:
 | `SECRET_KEY` under 32 chars, production | Startup aborts with `Critical environment variables missing or invalid`; revision never becomes ready | `backend/app/routers/deps.py`, `backend/app/auth.py` |
 | `SECRET_KEY` under 32 chars, development | Boots with a per-boot key; every restart invalidates all sessions; one warning line | `backend/app/auth.py` |
 | `OPENCODE_API_KEY` | Chat/explanation raise; live interviewer/copilot/debrief calls fail cleanly (SSE error frame / retryable debrief); explanations become `offline_fallback`; endpoints without a fallback return 5xx | `backend/app/core/llm_router.py`, `backend/app/live_interview/turns.py`, `backend/app/live_interview/debrief.py`, `backend/app/recommendation/explainer.py` |
-| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No verification or reset mail; codes are generated and stored but never delivered; API still answers success | `backend/app/email_verification.py` |
+| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | No verification, reset or account-deletion cancellation mail; codes/tokens are generated and stored but never delivered; API still answers success | `backend/app/email_verification.py` |
 | Web origin missing from `CORS_ORIGINS` | Browser blocks every `/api` call (preflight rejected); `curl` and server-side calls still work | `backend/app/main.py` |
 | `BACKEND_URL` wrong or with a trailing slash | Google returns `redirect_uri_mismatch` (`//api/auth/google/callback`) | `backend/app/routers/auth/oauth.py` |
-| `FRONTEND_URL` wrong | Verification links and OAuth redirects land on the wrong host | `backend/app/email_verification.py`, `backend/app/routers/auth/oauth.py` |
+| `FRONTEND_URL` wrong | OAuth redirects and emailed account-deletion cancellation links land on the wrong host | `backend/app/email_verification.py`, `backend/app/routers/auth/oauth.py` |
 | `STORAGE_BACKEND=gcs` with a bad bucket or missing IAM | `/health/deep` → 503 `storage`; uploads 5xx | `backend/app/core/storage.py`, `backend/app/main.py` |
 | `SQLITE_PATH` in a directory that does not exist | Boot crash from SQLAlchemy: `unable to open database file` | `backend/app/db/helpers.py` |
 | `ASYNC_PARSE_ENABLED=true` on Cloud Run | Parse row stays `processing`; no recommendations appear | `backend/app/tasks/dispatch.py`, `backend/app/embedding_tasks.py` |
 | A `.txt` resume over `MAX_TEXT_RESUME_CHARS` (30,000) | `POST /api/upload/resume` answers **400** and stores nothing; `POST /parse/{applicant_id}` answers **413** for an oversized file already on disk; no parse task is queued | `backend/app/routers/resume.py`, `backend/app/tasks/dispatch.py` |
+| A PDF resume or marksheet over `MAX_PDF_PAGES` (20) | Upload, LinkedIn import and re-parse answer **413** before storage or extraction; the fallback `pdftotext` leg is bounded by `PDFTOTEXT_TIMEOUT_SECONDS` (10 s) | `backend/app/routers/resume.py`, `backend/app/resume/ingest.py` |
 | `GCP_PROJECT` set on this image | Container exits with `GCP_PROJECT is set but google-cloud-secret-manager is not installed` | `backend/docker-entrypoint.py` |
 | Even with everything else correct | Writes still vanish when the instance recycles: the SQLite file is per-instance under `/tmp` | `backend/docker-entrypoint.py`, `deploy/cloudrun/deploy.sh` |
 

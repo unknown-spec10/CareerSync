@@ -424,12 +424,12 @@
      every top-layer element is its own stacking context. */
   .toast-region {
     position: fixed;
-    inset: 5rem 1rem auto auto;
+    inset: auto 1.5rem 1.5rem auto;
     margin: 0;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    width: min(28rem, calc(100vw - 2rem));
+    width: min(34rem, calc(100vw - 2rem));
     border: 0;
     padding: 0;
     background: transparent;

@@ -4,6 +4,7 @@ import {
   Compass, Target, Check
 } from 'lucide-react'
 import secureStorage from '../utils/secureStorage'
+import Heading from './Heading'
 
 // Entrance motion is CSS (`.app-reveal` in app/index.css) so this entry-chunk
 // component does not pay for a JS animation runtime. The delay is staggered
@@ -103,7 +104,7 @@ export default function Hero() {
             <div className="mt-4 space-y-3">
               {/* Row 1 */}
               <div className="rounded-card border border-hairline bg-surface-sunken p-3">
-                <h4 className="font-display text-xs font-bold text-ink">Senior Product Designer</h4>
+                <Heading level={2} className="font-display text-xs font-bold text-ink">Senior Product Designer</Heading>
                 <div className="mt-1.5 flex gap-1">
                   <span className="rounded-md border border-hairline bg-surface-raised px-1.5 py-0.5 text-overline font-bold tracking-wide text-ink-subtle">UX RESEARCH</span>
                   <span className="rounded-md border border-hairline bg-surface-raised px-1.5 py-0.5 text-overline font-bold tracking-wide text-ink-subtle">FIGMA</span>
@@ -112,7 +113,7 @@ export default function Hero() {
 
               {/* Row 2 */}
               <div className="rounded-card border border-hairline bg-surface-sunken p-3">
-                <h4 className="font-display text-xs font-bold text-ink">AI Research Engineer</h4>
+                <Heading level={2} className="font-display text-xs font-bold text-ink">AI Research Engineer</Heading>
                 <div className="mt-1.5 flex gap-1">
                   <span className="rounded-md border border-hairline bg-surface-raised px-1.5 py-0.5 text-overline font-bold tracking-wide text-ink-subtle">PYTHON</span>
                   <span className="rounded-md border border-hairline bg-surface-raised px-1.5 py-0.5 text-overline font-bold tracking-wide text-ink-subtle">PYTORCH</span>
@@ -235,7 +236,7 @@ export default function Hero() {
               </div>
 
               {/* Circular gauge — decorative only, no measured score */}
-              <div className="relative flex h-28 w-28 flex-shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-sunken">
+              <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-sunken">
                 <svg viewBox="0 0 100 100" className="h-24 w-24 -rotate-90" aria-hidden="true">
                   <circle cx="50" cy="50" r="38" className="stroke-hairline-strong" strokeWidth="7" fill="transparent" />
                   <circle cx="50" cy="50" r="38" className="stroke-primary-500 dark:stroke-primary-400" strokeWidth="7" fill="transparent" strokeDasharray="238.7" strokeDashoffset="35.8" strokeLinecap="round" />

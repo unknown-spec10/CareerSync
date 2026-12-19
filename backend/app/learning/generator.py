@@ -35,6 +35,7 @@ import re
 import threading
 import time
 import weakref
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
@@ -307,35 +308,17 @@ def _charge_for_path(
             db.rollback()
         raise PathPurgedError(_PURGED_PATH_MESSAGE)
 
-    try:
-        # One owner for the spend leg of "persist, then charge, then compensate on failure".
-        CreditService(db).charge_for_success(
-            owner_id,
-            "learning_path_generation",
-            cost,
-            reference_id=path_row.id,
-            description=f"Learning path from session {session_id[:8]}",
-            # The source-session unique index is the primary idempotency guard; this
-            # key is the ledger-level backstop. It is only safe after the two checks
-            # above have established that the paid row still exists.
-            idempotency_key=f"learning_path:{session_id}",
-        )
-    except Exception as e:
-        logger.error(
-            "Credit deduction failed for learning path %s; removing it: %s",
-            path_row.id,
-            e,
-            exc_info=True,
-        )
-        try:
-            db.delete(path_row)
-            db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
-        raise CreditChargeFailed(
-            "Could not charge credits for this learning path. Please try again."
-        ) from e
+    # The source-session unique index is the primary idempotency guard; this
+    # key is the ledger-level backstop. It is only safe after the two checks
+    # above have established that the paid row still exists.
+    _charge_and_compensate_path(
+        db,
+        owner_id,
+        path_row,
+        cost,
+        idempotency_key=f"learning_path:{session_id}",
+        description=f"Learning path from session {session_id[:8]}",
+    )
 
 
 def _path_payload(
@@ -352,14 +335,13 @@ def _path_payload(
     from the builder for new paths and from the row for cached ones, so the POST can
     expose the same provenance the GET serves.
     """
-    payload: dict[str, Any] = {
+    title = path_row.title or build_default_title(
+        path_row.priority_skills, path_row.skill_gaps, path_id=path_row.id
+    )
+    completed_items = path_row.completed_items or []
+    shared_fields: dict[str, Any] = {
         "id": path_row.id,
-        "path_id": path_row.id,
-        "title": path_row.title
-        or build_default_title(path_row.priority_skills, path_row.skill_gaps, path_id=path_row.id),
-        "already_exists": already_exists,
-        "generation_source": generation_source
-        or getattr(path_row, "generation_source", "llm_generated"),
+        "title": title,
         "skill_gaps": path_row.skill_gaps,
         "recommended_courses": path_row.recommended_courses,
         "recommended_projects": path_row.recommended_projects,
@@ -368,32 +350,100 @@ def _path_payload(
         "priority_skills": path_row.priority_skills,
         "status": path_row.status,
         "progress_percentage": path_row.progress_percentage,
-        "completed_items": list(path_row.completed_items or []),
+        "completed_items": list(completed_items),
         "is_deleted": bool(path_row.is_deleted),
         "deleted_at": path_row.deleted_at,
+    }
+    payload: dict[str, Any] = {
+        **shared_fields,
+        "path_id": path_row.id,
+        "already_exists": already_exists,
+        "generation_source": generation_source
+        or getattr(path_row, "generation_source", "llm_generated"),
         "path": {
-            "id": path_row.id,
+            **shared_fields,
             "applicant_id": path_row.applicant_id,
-            "title": path_row.title
-            or build_default_title(
-                path_row.priority_skills, path_row.skill_gaps, path_id=path_row.id
-            ),
-            "skill_gaps": path_row.skill_gaps,
-            "recommended_courses": path_row.recommended_courses,
-            "recommended_projects": path_row.recommended_projects,
-            "practice_problems": path_row.practice_problems,
-            "topics_outline": path_row.topics_outline,
-            "priority_skills": path_row.priority_skills,
-            "status": path_row.status,
-            "progress_percentage": path_row.progress_percentage,
-            "completed_items": list(path_row.completed_items or []),
-            "is_deleted": bool(path_row.is_deleted),
-            "deleted_at": path_row.deleted_at,
+            "completed_items": list(completed_items),
         },
     }
     if source is not None:
         payload["source"] = source
     return payload
+
+
+def _restore_and_return_existing_path(
+    db,
+    path_row: LearningPath,
+    *,
+    restore_log: str | None = None,
+    cached_log: str | None = None,
+) -> dict[str, Any]:
+    """Restore a soft-deleted learning path in place and return its cached payload."""
+    if is_deleted(path_row):
+        restore(path_row)
+        db.commit()
+        db.refresh(path_row)
+        if restore_log:
+            logger.info(restore_log)
+    if cached_log:
+        logger.info(cached_log)
+    return _path_payload(path_row, already_exists=True)
+
+
+def _verify_prior_spend_path(
+    db,
+    prior_spend: CreditTransaction | None,
+    *,
+    matches: Callable[[LearningPath], bool],
+    purged_message: str,
+) -> LearningPath | None:
+    """Verify the path referenced by a prior spend still exists and matches ownership."""
+    if prior_spend is None:
+        return None
+    prior_path = (
+        db.get(LearningPath, prior_spend.reference_id)
+        if prior_spend.reference_id is not None
+        else None
+    )
+    if prior_path is None or not matches(prior_path):
+        raise PathPurgedError(purged_message)
+    return prior_path
+
+
+def _build_learning_path_row(
+    *,
+    applicant_id: int,
+    generated_from: str,
+    title: str,
+    learning_path_payload: dict[str, Any],
+    generation_source: str,
+    source_session_id: str | None = None,
+    job_id: int | None = None,
+    target_completion_date=None,
+    weekly_study_hours: int | None = None,
+    preferred_study_days: list[str] | None = None,
+) -> LearningPath:
+    """Construct a new ``LearningPath`` ORM row from a validated curriculum payload."""
+    return LearningPath(
+        applicant_id=applicant_id,
+        job_id=job_id,
+        generated_from=generated_from,
+        source_session_id=source_session_id,
+        generation_source=generation_source,
+        title=title,
+        skill_gaps=learning_path_payload.get("skill_gaps"),
+        recommended_courses=learning_path_payload["recommended_courses"],
+        recommended_projects=learning_path_payload.get("recommended_projects"),
+        practice_problems=learning_path_payload.get("practice_problems"),
+        topics_outline=learning_path_payload.get("roadmap_stages"),
+        priority_skills=learning_path_payload.get("priority_skills"),
+        status="active",
+        progress_percentage=0.0,
+        completed_items=[],
+        target_completion_date=target_completion_date,
+        weekly_study_hours=weekly_study_hours,
+        preferred_study_days=preferred_study_days,
+    )
 
 
 def _existing_path_for_session(db, applicant_id: int, session_id: str) -> LearningPath | None:
@@ -447,48 +497,13 @@ def _existing_path_for_job(db, applicant_id: int, job_id: int) -> LearningPath |
     ).first()
 
 
-def _skill_matches(candidate_skills: list[str], required_skill: str) -> bool:
-    """Case-insensitive skill matcher mirroring frontend ``checkSkillMatch``."""
-    req_name = required_skill.lower().strip()
-    if not req_name:
-        return False
-    req_pattern = re.compile(rf"\b{re.escape(req_name)}\b", re.IGNORECASE)
-    for cand in candidate_skills:
-        cand_name = str(cand or "").lower().strip()
-        if not cand_name:
-            continue
-        if cand_name == req_name:
-            return True
-        if len(req_name) >= 3 or len(cand_name) >= 3:
-            cand_pattern = re.compile(rf"\b{re.escape(cand_name)}\b", re.IGNORECASE)
-            if req_pattern.search(cand_name) or cand_pattern.search(req_name):
-                return True
-    return False
-
-
 def _compute_missing_job_skills(job: Job, applicant: Applicant) -> list[str]:
     """Compute up to 5 missing required skills for ``job`` against ``applicant``'s profile."""
+    from ..recommendation.presentation import compute_missing_job_skills
     from ..resume.profile_view import skills as _profile_skills
 
     candidate_skills = _profile_skills(applicant.parsed_record)
-    missing: list[str] = []
-    seen: set[str] = set()
-    for raw in job.required_skills or []:
-        if isinstance(raw, dict):
-            name = str(raw.get("name") or "").strip()
-        else:
-            name = str(raw or "").strip()
-        if not name:
-            continue
-        key = name.casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        if not _skill_matches(candidate_skills, name):
-            missing.append(name)
-        if len(missing) >= 5:
-            break
-    return missing
+    return compute_missing_job_skills(job.required_skills, candidate_skills)
 
 
 def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
@@ -538,7 +553,7 @@ def _learning_path_cost(db) -> int:
     )
 
 
-def _charge_for_standalone_path(
+def _charge_and_compensate_path(
     db,
     applicant_id: int,
     path_row: LearningPath,
@@ -547,8 +562,9 @@ def _charge_for_standalone_path(
     idempotency_key: str,
     description: str,
 ) -> None:
-    """Charge credits for a persisted standalone path, removing the row on failure."""
+    """Charge credits for a persisted learning path, removing the row on failure."""
     try:
+        # One owner for the spend leg of "persist, then charge, then compensate on failure".
         CreditService(db).charge_for_success(
             applicant_id,
             "learning_path_generation",
@@ -1152,78 +1168,40 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     # request that loses the insert race is answered by the IntegrityError branch below.
     existing_path = _existing_path_for_session(db, applicant_id, session_id)
     if existing_path is not None:
-        if is_deleted(existing_path):
-            # The detail GET 404s a soft-deleted row, so returning it here answered 200
-            # with an id the client immediately failed to open. Filtering it out and
-            # inserting a replacement cannot work (the unique index on source_session_id
-            # rejects the insert), so the trashed row is restored in place, free, as the
-            # same already_exists hit.
-            path_id = existing_path.id
-            restore(existing_path)
-            db.commit()
-            db.refresh(existing_path)
-            logger.info(
-                "Restored trashed learning path %d for session %s instead of returning "
-                "a row the detail route 404s.",
-                path_id,
-                session_id,
-            )
-        logger.info(
-            "Found cached learning path matching session_id %s, returning directly.", session_id
+        # The detail GET 404s a soft-deleted row, so returning it here answered 200
+        # with an id the client immediately failed to open. Filtering it out and
+        # inserting a replacement cannot work (the unique index on source_session_id
+        # rejects the insert), so the trashed row is restored in place, free, as the
+        # same already_exists hit.
+        return _restore_and_return_existing_path(
+            db,
+            existing_path,
+            restore_log=(
+                f"Restored trashed learning path {existing_path.id} for session {session_id} "
+                "instead of returning a row the detail route 404s."
+            ),
+            cached_log=(
+                f"Found cached learning path matching session_id {session_id}, returning directly."
+            ),
         )
-        return _path_payload(existing_path, already_exists=True)
 
     # The session's idempotency key also guards the spend. A hard purge deletes the
     # path but leaves that spend behind, so the key alone must never prove this request
     # was already paid for: a fresh path would otherwise be delivered for free.
+    # Fail fast, before any LLM/YouTube work: a spend keyed to this session whose
+    # artefact is gone (hard purge) — or is not this session's path at all (row-id
+    # reuse after a replacement) — can never be charged again, which _charge_for_path
+    # would otherwise only discover after a full generation.
     prior_spend = _existing_spend_for_session(db, applicant_id, session_id)
-    if prior_spend is not None:
-        prior_path = (
-            db.get(LearningPath, prior_spend.reference_id)
-            if prior_spend.reference_id is not None
-            else None
-        )
-        # Fail fast, before any LLM/YouTube work: a spend keyed to this session
-        # whose artefact is gone (hard purge) — or is not this session's path
-        # at all (row-id reuse after a replacement) — can never be charged
-        # again, which _charge_for_path would otherwise only discover after a
-        # full generation.
-        if prior_path is None or prior_path.source_session_id != str(session_id):
-            raise PathPurgedError(_PURGED_PATH_MESSAGE)
-
-    # 3. Check credit eligibility for a new generation
-    credit_service = CreditService(db)
-    eligible, msg, ctx = credit_service.check_eligibility(applicant_id, "learning_path_generation")
-    # Eligibility may have staged writes (account/stats creation, a due refill,
-    # counter resets). The service only flushes; the caller commits here, before the
-    # ineligible return, preserving the old service-side commit.
-    commit_credits(db, context=f"learning path eligibility for applicant {applicant_id}")
-    if not eligible:
-        raise ValueError(msg)
-
-    # 4. Enforce 2-generations-per-day daily limit
-    limit_cutoff = utcnow() - datetime.timedelta(hours=24)
-    daily_gen_count = (
-        db.scalar(
-            select(func.count())
-            .select_from(LearningPath)
-            .where(
-                LearningPath.applicant_id == applicant_id,
-                LearningPath.created_at >= limit_cutoff,
-            )
-        )
-        or 0
+    _verify_prior_spend_path(
+        db,
+        prior_spend,
+        matches=lambda path: path.source_session_id == str(session_id),
+        purged_message=_PURGED_PATH_MESSAGE,
     )
 
-    config_limit = db.scalars(
-        select(SystemConfiguration).where(SystemConfiguration.key == "learning_path_daily_limit")
-    ).first()
-    daily_limit = int(config_limit.value) if config_limit else 2
-
-    if daily_gen_count >= daily_limit:
-        raise ValueError(
-            f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
-        )
+    # 3+4. Check credit eligibility and enforce 24-hour generation daily limit
+    _check_eligibility_and_daily_limit(db, applicant_id)
 
     # Inputs: the full debrief digest (not rubric labels collapsed in Python),
     # the deterministic skill-gap map, and the problem actually attempted.
@@ -1277,108 +1255,19 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
         from .prompts import deterministic_objectives
 
         objectives = deterministic_objectives(digest, experience_level)
-    # Retrieval/hydration key everything by objective id; guarantee unique ids
-    # even if a diagnose result arrives without them or with duplicates.
-    seen_objective_ids = set()
-    for position, objective in enumerate(objectives, start=1):
-        objective_id = str(objective.get("id") or "").strip()
-        if not objective_id or objective_id in seen_objective_ids:
-            objective_id = f"O{position}"
-            suffix = 1
-            while objective_id in seen_objective_ids:
-                suffix += 1
-                objective_id = f"O{position}_{suffix}"
-        objective["id"] = objective_id
-        seen_objective_ids.add(objective_id)
-
-    # 2. Retrieve scored candidate pools (pure code; searches concurrent).
-    youtube_keys = get_youtube_keys()
-    video_cards: list[dict[str, Any]] = []
-    video_by_ref: dict[str, dict[str, Any]] = {}
-    if youtube_keys:
-        try:
-            video_cards, video_by_ref = _retrieve_video_candidates(
-                objectives,
-                db,
-                youtube_keys,
-            )
-        except Exception as api_err:
-            # Discovery is best-effort: a failed search round ships a video-less
-            # (but still grounded-in-problems) path, never a failed generation.
-            logger.error(
-                "Error executing YouTube discovery pipeline: %s. Continuing without videos.",
-                api_err,
-            )
-            video_cards, video_by_ref = [], {}
-    else:
-        logger.warning(
-            "YOUTUBE_DATA_API_KEY is not configured. Skipping YouTube statistics fetching."
-        )
-
-    # A read may have survived the discovery phase (cache hits, quota saves), so
-    # end any transaction before the next (pure-code) retrieval step as well.
-    db.commit()
-    problem_candidates = fetch_leetcode_candidates(
-        objectives,
-        experience_level,
-        exclude_problems=[problem_attempted] if problem_attempted else [],
+    # 2–4. Retrieve scored candidate pools, assemble grounded curriculum, and validate.
+    learning_path_payload = _run_curriculum_pipeline(
+        db,
+        objectives=objectives,
+        target_role=target_role,
+        experience_level=experience_level,
+        skill_gaps=skill_gaps,
+        exclude_problems=[problem_attempted] if problem_attempted else None,
     )
-    problem_by_ref = {
-        f"P{index + 1}": candidate for index, candidate in enumerate(problem_candidates)
-    }
-    problem_cards = [
-        {
-            "ref": ref,
-            "objective_id": candidate.get("objective_id"),
-            "title": candidate.get("title"),
-            "difficulty": candidate.get("difficulty"),
-            "tags": candidate.get("tags") or [],
-        }
-        for ref, candidate in problem_by_ref.items()
-    ]
-
-    # 3+4. Grounded assembly (LLM Call #2), hydration and quality validation,
-    # with exactly one bounded repair retry fed the exact validation error.
-    # An unparseable reply raises ProviderOutputUnavailable from the assembly
-    # call itself and aborts here — before any write and before any debit.
-    # There is no template fallback: paying 10 credits for boilerplate is the
-    # bug this gate prevents.
-    def _assemble_and_hydrate(repair_feedback=None):
-        raw_payload = assemble_curriculum(
-            objectives=objectives,
-            video_candidates=video_cards,
-            problem_candidates=problem_cards,
-            target_role=target_role,
-            experience_level=experience_level,
-            repair_feedback=repair_feedback,
-        )
-        return _hydrate_and_validate(
-            raw_payload,
-            objectives=objectives,
-            video_by_ref=video_by_ref,
-            problem_by_ref=problem_by_ref,
-            skill_gaps=skill_gaps,
-        )
-
-    try:
-        learning_path_payload = _assemble_and_hydrate()
-    except _AssemblyValidationError as first_error:
-        logger.warning(
-            "Learning path assembly failed validation (%s); attempting one repair.",
-            first_error,
-        )
-        try:
-            learning_path_payload = _assemble_and_hydrate(repair_feedback=str(first_error))
-        except _AssemblyValidationError as second_error:
-            logger.warning(
-                "Learning path repair also failed validation (%s); aborting.", second_error
-            )
-            raise InvalidGeneratedPath(_INVALID_PATH_MESSAGE) from second_error
 
     # Provenance: a successful assembly came from the model; the display-level
     # source label additionally records whether any retrieved video was used.
     generation_source = "llm_generated"
-    courses = learning_path_payload["recommended_courses"]
 
     # 6. Persist learning path. Every course/problem above was hydrated from
     # the retrieval maps — the model only ever supplied V*/P* refs.
@@ -1386,21 +1275,13 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
         learning_path_payload.get("priority_skills"),
         learning_path_payload.get("skill_gaps"),
     )
-    new_lp = LearningPath(
+    new_lp = _build_learning_path_row(
         applicant_id=applicant_id,
         generated_from="interview",
         source_session_id=str(session_id),
-        generation_source=generation_source,
         title=default_title,
-        skill_gaps=learning_path_payload.get("skill_gaps"),
-        recommended_courses=courses,
-        recommended_projects=learning_path_payload.get("recommended_projects"),
-        practice_problems=learning_path_payload.get("practice_problems"),
-        topics_outline=learning_path_payload.get("roadmap_stages"),
-        priority_skills=learning_path_payload.get("priority_skills"),
-        status="active",
-        progress_percentage=0.0,
-        completed_items=[],
+        learning_path_payload=learning_path_payload,
+        generation_source=generation_source,
     )
 
     db.add(new_lp)
@@ -1424,16 +1305,7 @@ def _generate_learning_path_locked(session_id: str, db) -> dict[str, Any]:
     db.refresh(new_lp)
 
     # 7. Deduct credits
-    config_cost = db.scalars(
-        select(SystemConfiguration).where(
-            SystemConfiguration.key == "learning_path_generation_cost"
-        )
-    ).first()
-    cost = (
-        int(config_cost.value)
-        if config_cost
-        else CREDIT_CONFIG.get("LEARNING_PATH_GENERATION_COST", 10)
-    )
+    cost = _learning_path_cost(db)
 
     # The commit expired `applicant`; pass the captured integer FK so the charge does
     # not trigger a fresh SELECT before it does its own work.
@@ -1458,6 +1330,9 @@ def generate_standalone_learning_path(
     focus_skills: list[str] | None = None,
     job_id: int | None = None,
     request_key: str | None = None,
+    target_completion_date=None,
+    weekly_study_hours: int | None = None,
+    preferred_study_days: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate a standalone (manual or job-linked) learning path, serialised per applicant."""
     with _generation_lock(applicant_id):
@@ -1470,6 +1345,9 @@ def generate_standalone_learning_path(
             focus_skills=focus_skills,
             job_id=job_id,
             request_key=request_key,
+            target_completion_date=target_completion_date,
+            weekly_study_hours=weekly_study_hours,
+            preferred_study_days=preferred_study_days,
         )
 
 
@@ -1483,6 +1361,9 @@ def _generate_standalone_learning_path_locked(
     focus_skills: list[str] | None = None,
     job_id: int | None = None,
     request_key: str | None = None,
+    target_completion_date=None,
+    weekly_study_hours: int | None = None,
+    preferred_study_days: list[str] | None = None,
 ) -> dict[str, Any]:
     """Standalone learning path controller, called only while holding this applicant's lock."""
     applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id).limit(1)).first()
@@ -1513,33 +1394,25 @@ def _generate_standalone_learning_path_locked(
         # Per-job idempotency comes first: return or restore an existing path for free.
         existing_path = _existing_path_for_job(db, applicant_id, job.id)
         if existing_path is not None:
-            if is_deleted(existing_path):
-                restore(existing_path)
-                db.commit()
-                db.refresh(existing_path)
-                logger.info(
-                    "Restored trashed learning path %d for job %d instead of charging twice.",
-                    existing_path.id,
-                    job.id,
-                )
-            return _path_payload(existing_path, already_exists=True)
+            return _restore_and_return_existing_path(
+                db,
+                existing_path,
+                restore_log=(
+                    f"Restored trashed learning path {existing_path.id} for job {job.id} "
+                    "instead of charging twice."
+                ),
+            )
 
         path_idempotency_key = f"learning_path:job:{applicant_id}:{job.id}"
         prior_spend = _existing_spend_for_key(db, applicant_id, path_idempotency_key)
-        if prior_spend is not None:
-            prior_path = (
-                db.get(LearningPath, prior_spend.reference_id)
-                if prior_spend.reference_id is not None
-                else None
-            )
-            if (
-                prior_path is None
-                or prior_path.generated_from != "job"
-                or prior_path.job_id != job.id
-            ):
-                raise PathPurgedError(
-                    "This job's learning path was removed. Please create a custom learning path instead."
-                )
+        _verify_prior_spend_path(
+            db,
+            prior_spend,
+            matches=lambda path: path.generated_from == "job" and path.job_id == job.id,
+            purged_message=(
+                "This job's learning path was removed. Please create a custom learning path instead."
+            ),
+        )
 
         resolved_skills = _compute_missing_job_skills(job, applicant)
         if not resolved_skills:
@@ -1576,25 +1449,16 @@ def _generate_standalone_learning_path_locked(
             token = "auto-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
         path_idempotency_key = f"learning_path:manual:{applicant_id}:{token}"
         prior_spend = _existing_spend_for_key(db, applicant_id, path_idempotency_key)
-        if prior_spend is not None:
-            prior_path = (
-                db.get(LearningPath, prior_spend.reference_id)
-                if prior_spend.reference_id is not None
-                else None
-            )
-            if (
-                prior_path is None
-                or prior_path.generated_from != "manual"
-                or prior_path.applicant_id != applicant_id
-            ):
-                raise PathPurgedError(
-                    "This learning path was removed. Please start a new generation."
-                )
-            if is_deleted(prior_path):
-                restore(prior_path)
-                db.commit()
-                db.refresh(prior_path)
-            return _path_payload(prior_path, already_exists=True)
+        prior_path = _verify_prior_spend_path(
+            db,
+            prior_spend,
+            matches=lambda path: (
+                path.generated_from == "manual" and path.applicant_id == applicant_id
+            ),
+            purged_message="This learning path was removed. Please start a new generation.",
+        )
+        if prior_path is not None:
+            return _restore_and_return_existing_path(db, prior_path)
     else:
         raise ValueError("Unsupported learning path generation mode.")
 
@@ -1632,7 +1496,6 @@ def _generate_standalone_learning_path_locked(
     )
 
     generation_source = "llm_generated"
-    courses = learning_path_payload["recommended_courses"]
     default_title = (
         f"{job_title_value[:110]} Skill Gap Path"
         if mode == "job" and job_title_value
@@ -1642,22 +1505,16 @@ def _generate_standalone_learning_path_locked(
         )
     )
 
-    new_lp = LearningPath(
+    new_lp = _build_learning_path_row(
         applicant_id=applicant_id,
         job_id=job_id_value,
         generated_from=mode,
-        source_session_id=None,
-        generation_source=generation_source,
         title=default_title,
-        skill_gaps=learning_path_payload.get("skill_gaps"),
-        recommended_courses=courses,
-        recommended_projects=learning_path_payload.get("recommended_projects"),
-        practice_problems=learning_path_payload.get("practice_problems"),
-        topics_outline=learning_path_payload.get("roadmap_stages"),
-        priority_skills=learning_path_payload.get("priority_skills"),
-        status="active",
-        progress_percentage=0.0,
-        completed_items=[],
+        learning_path_payload=learning_path_payload,
+        generation_source=generation_source,
+        target_completion_date=target_completion_date,
+        weekly_study_hours=weekly_study_hours,
+        preferred_study_days=preferred_study_days,
     )
 
     db.add(new_lp)
@@ -1670,7 +1527,7 @@ def _generate_standalone_learning_path_locked(
         if mode == "job"
         else f"Custom learning path ({resolved_role})"
     )
-    _charge_for_standalone_path(
+    _charge_and_compensate_path(
         db,
         applicant_id,
         new_lp,

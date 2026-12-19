@@ -55,6 +55,7 @@ from .extractors import (
 )
 from .ingest import (
     IngestResult,
+    PdfTooLargeError,
     ResumeTextTooLarge,
     ingest_resume,
     read_text_resume_capped,
@@ -155,6 +156,11 @@ class RuleBasedParserService:
             ingested = ingest_resume(resume_path)
         except ResumeTextTooLarge as exc:
             return self._fail_oversized(result, exc.chars)
+        except PdfTooLargeError as exc:
+            result["flags"].append(f"pdf_too_large:{exc}")
+            result["parse_status"] = PARSE_STATUS_FAILED
+            logger.warning("rule_parser: refusing oversized PDF resume: %s", exc)
+            return result
         result["resume_type"] = ingested.resume_type.value
         result["flags"].extend(ingested.flags)
 
@@ -316,21 +322,6 @@ class RuleBasedParserService:
         if ocr_text.strip():
             merged = (merged + "\n\n" + ocr_text).strip()
         return merged, ocr.mean_confidence
-
-    def run_parse_file(self, file_path: str, applicant_id: str = "golden") -> dict:
-        """Parse a single file directly (golden-set / debugging helper)."""
-        self._last_path = file_path
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            dest = Path(tmpdir) / Path(file_path).name
-            import shutil
-
-            shutil.copy(file_path, dest)
-            self._last_path = str(dest)
-            res = self.run_parse(tmpdir, applicant_id)
-            self._last_path = file_path
-            return res
 
     def _state_machine(self, overall: float, result: dict) -> tuple:
         if overall >= RULE_AUTO_ACCEPT_THRESHOLD:

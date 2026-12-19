@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -186,11 +186,10 @@ def test_login_ip_rate_limit_blocks_password_spraying(client, env):
     assert "Rate limit exceeded" in throttled.json()["detail"]
 
     # The 11th request was rejected before any DB lookup or attempt recording.
-    recorded = (
-        env["db"]
-        .query(SecurityAttempt)
-        .filter(SecurityAttempt.attempt_key == "login:spray-11@example.com")
-        .count()
+    recorded = env["db"].scalar(
+        select(func.count())
+        .select_from(SecurityAttempt)
+        .where(SecurityAttempt.attempt_key == "login:spray-11@example.com")
     )
     assert recorded == 0
 
@@ -382,17 +381,46 @@ def test_verify_code_on_a_verified_account_is_a_generic_400(client, env):
 # ---------------------------------------------------------------------------
 
 
-def test_forgot_password_fourth_send_within_the_hour_is_throttled(client):
+def test_forgot_password_fourth_send_within_the_hour_is_throttled(client, env, monkeypatch):
+    import app.email_verification as email_verification
+
+    sent = []
+    monkeypatch.setattr(
+        email_verification,
+        "send_password_reset_code_email",
+        lambda **kwargs: sent.append(kwargs) or True,
+    )
+
     for _ in range(3):
         response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
+    env["db"].refresh(env["user"])
+    third_token = env["user"].password_reset_token
+    assert len(sent) == 3
+
     response = client.post("/api/auth/forgot-password", json={"email": MIXED_CASE_EMAIL})
-    assert response.status_code == 429
+    assert response.status_code == 200
+    assert response.json() == {
+        "message": "If the email exists, a password reset code has been sent"
+    }
+    assert len(sent) == 3
+    env["db"].refresh(env["user"])
+    assert env["user"].password_reset_token == third_token
 
 
-def test_forgot_password_cap_uses_a_one_hour_window(client, env):
+def test_forgot_password_cap_uses_a_one_hour_window(client, env, monkeypatch):
     """Three sends 20 minutes ago still count: the cap is hourly."""
+    import app.email_verification as email_verification
+
+    sent = []
+    monkeypatch.setattr(
+        email_verification,
+        "send_password_reset_code_email",
+        lambda **kwargs: sent.append(kwargs) or True,
+    )
+    original_token = env["user"].password_reset_token
+
     for _ in range(3):
         env["db"].add(
             SecurityAttempt(
@@ -403,10 +431,22 @@ def test_forgot_password_cap_uses_a_one_hour_window(client, env):
     env["db"].commit()
 
     response = client.post("/api/auth/forgot-password", json={"email": EMAIL})
-    assert response.status_code == 429
+    assert response.status_code == 200
+    assert len(sent) == 0
+    env["db"].refresh(env["user"])
+    assert env["user"].password_reset_token == original_token
 
 
-def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, env):
+def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, env, monkeypatch):
+    import app.email_verification as email_verification
+
+    sent = []
+    monkeypatch.setattr(
+        email_verification,
+        "send_verification_code_email",
+        lambda **kwargs: sent.append(kwargs) or True,
+    )
+
     user = env["user"]
     user.is_verified = False
     env["db"].commit()
@@ -415,8 +455,95 @@ def test_resend_verification_fourth_send_within_the_hour_is_throttled(client, en
         response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
         assert response.status_code == 200
 
+    env["db"].refresh(user)
+    third_token = user.verification_token
+    assert len(sent) == 3
+
     response = client.post("/api/auth/resend-verification", json={"email": MIXED_CASE_EMAIL})
-    assert response.status_code == 429
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "success",
+        "message": "If the email exists and is unverified, a new code has been sent",
+    }
+    assert len(sent) == 3
+    env["db"].refresh(user)
+    assert user.verification_token == third_token
+
+
+def test_forgot_password_per_email_throttle_is_uniform_across_known_and_unknown(env, monkeypatch):
+    import app.email_verification as email_verification
+
+    sent = []
+    monkeypatch.setattr(
+        email_verification,
+        "send_password_reset_code_email",
+        lambda **kwargs: sent.append(kwargs) or True,
+    )
+
+    def override_get_db():
+        yield env["db"]
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client1 = TestClient(app, client=("10.0.0.1", 50000))
+        client2 = TestClient(app, client=("10.0.0.2", 50000))
+
+        registered_resps = [
+            client1.post("/api/auth/forgot-password", json={"email": EMAIL}) for _ in range(4)
+        ]
+        unknown_resps = [
+            client2.post("/api/auth/forgot-password", json={"email": "unknown@example.com"})
+            for _ in range(4)
+        ]
+
+        assert [r.status_code for r in registered_resps] == [200, 200, 200, 200]
+        assert [r.status_code for r in unknown_resps] == [200, 200, 200, 200]
+        assert [r.json() for r in registered_resps] == [r.json() for r in unknown_resps]
+        assert len(sent) == 3
+        assert all(call["to_email"] == EMAIL for call in sent)
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_resend_verification_per_email_throttle_is_uniform_across_known_and_unknown(
+    env, monkeypatch
+):
+    import app.email_verification as email_verification
+
+    sent = []
+    monkeypatch.setattr(
+        email_verification,
+        "send_verification_code_email",
+        lambda **kwargs: sent.append(kwargs) or True,
+    )
+
+    user = env["user"]
+    user.is_verified = False
+    env["db"].commit()
+
+    def override_get_db():
+        yield env["db"]
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        client1 = TestClient(app, client=("10.0.0.11", 50000))
+        client2 = TestClient(app, client=("10.0.0.12", 50000))
+
+        unverified_resps = [
+            client1.post("/api/auth/resend-verification", json={"email": EMAIL}) for _ in range(4)
+        ]
+        unknown_resps = [
+            client2.post("/api/auth/resend-verification", json={"email": "unknown@example.com"})
+            for _ in range(4)
+        ]
+
+        assert [r.status_code for r in unverified_resps] == [200, 200, 200, 200]
+        assert [r.status_code for r in unknown_resps] == [200, 200, 200, 200]
+        assert [r.json() for r in unverified_resps] == [r.json() for r in unknown_resps]
+        assert len(sent) == 3
+        assert all(call["to_email"] == EMAIL for call in sent)
+    finally:
+        app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +586,10 @@ def test_register_reports_verification_email_sent_false_on_smtp_failure(client, 
     body = response.json()
     assert body["email"] == "failed-smtp@example.com"
     assert body["verification_email_sent"] is False
-    assert env["db"].query(User).filter(User.email == "failed-smtp@example.com").first() is not None
+    assert (
+        env["db"].scalars(select(User).where(User.email == "failed-smtp@example.com")).first()
+        is not None
+    )
 
 
 def test_register_reports_verification_email_sent_false_on_smtp_exception(client, env, monkeypatch):
@@ -484,5 +614,6 @@ def test_register_reports_verification_email_sent_false_on_smtp_exception(client
     assert body["email"] == "exception-smtp@example.com"
     assert body["verification_email_sent"] is False
     assert (
-        env["db"].query(User).filter(User.email == "exception-smtp@example.com").first() is not None
+        env["db"].scalars(select(User).where(User.email == "exception-smtp@example.com")).first()
+        is not None
     )

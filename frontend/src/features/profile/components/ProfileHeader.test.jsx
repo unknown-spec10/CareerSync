@@ -1,6 +1,7 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import api from '../../../shared/api/api'
 import ProfileHeader from './ProfileHeader'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -15,7 +16,7 @@ const baseProps = {
   onSaveProfile: vi.fn(),
   uploadingResume: false,
   parsingResume: false,
-  onResumeUpload: vi.fn(),
+  onOpenUploadModal: vi.fn(),
   statusMessage: '',
   statusType: 'info',
   completion: 0,
@@ -113,5 +114,101 @@ describe('ProfileHeader completeness guidance', () => {
     const icon = removeButton.querySelector('svg')
     expect(icon).not.toBeNull()
     expect(icon).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('invokes onOpenUploadModal when Upload Resume is clicked instead of rendering a raw resume file input', async () => {
+    const user = userEvent.setup()
+    const onOpenUploadModal = vi.fn()
+
+    render(<ProfileHeader {...baseProps} onOpenUploadModal={onOpenUploadModal} />)
+
+    expect(document.querySelector('input[type=file][accept=".pdf,.docx,.txt"]')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /upload resume/i }))
+    expect(onOpenUploadModal).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ProfileHeader avatar removal dialog errors', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const avatarProfile = {
+    full_name: 'Ada Lovelace',
+    profile_picture_url: 'https://example.com/avatar.png',
+  }
+
+  it('shows avatar removal errors inline inside the dialog without calling toast.error and clears on retry', async () => {
+    const user = userEvent.setup()
+    const onProfilePictureChange = vi.fn()
+    const toast = { success: vi.fn(), error: vi.fn() }
+    let resolveRetry
+    const retryPromise = new Promise((resolve) => {
+      resolveRetry = resolve
+    })
+
+    api.delete
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { detail: 'Could not delete photo' } },
+      })
+      .mockImplementationOnce(() => retryPromise)
+
+    render(
+      <ProfileHeader
+        {...baseProps}
+        profile={avatarProfile}
+        onProfilePictureChange={onProfilePictureChange}
+        toast={toast}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Remove Photo' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /^remove$/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Could not delete photo')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(onProfilePictureChange).not.toHaveBeenCalled()
+
+    // Retrying clears the inline alert while in flight.
+    await user.click(within(dialog).getByRole('button', { name: /^remove$/i }))
+    await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+
+    resolveRetry({ data: { status: 'ok' } })
+    await waitFor(() => expect(onProfilePictureChange).toHaveBeenCalledWith(''))
+    expect(toast.success).toHaveBeenCalledWith('Profile picture removed')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('clears the avatar removal error alert when the dialog is closed and reopened', async () => {
+    const user = userEvent.setup()
+    const toast = { success: vi.fn(), error: vi.fn() }
+
+    api.delete.mockRejectedValueOnce({
+      response: { status: 400, data: { detail: 'Photo already removed' } },
+    })
+
+    render(<ProfileHeader {...baseProps} profile={avatarProfile} toast={toast} />)
+
+    await user.click(screen.getByRole('button', { name: 'Remove Photo' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /^remove$/i }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Photo already removed')
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'Remove Photo' }))
+    const reopenedDialog = await screen.findByRole('dialog')
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
   })
 })

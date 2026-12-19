@@ -5,7 +5,7 @@ import asyncio
 import datetime
 import logging
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
@@ -165,6 +165,7 @@ def _serialize_recommendation(
         "academic_met": details.get("academic_met"),
         "matched_skills": details.get("matched_skills", []),
         "partial_skills": details.get("partial_skills", []),
+        "missing_skills": details.get("missing_skills", []),
         "explanation": rec.explanation,
         "explain": rec.explain,
         "status": rec.status,
@@ -315,13 +316,13 @@ def _apply_triage_update(
 @router.get("/api/recommendations/{applicant_id}")
 def get_applicant_recommendations(
     applicant_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     purpose: str = "jobs",
     more_offset: int = 0,
     more_limit: int = MORE_MATCHES_DEFAULT_LIMIT,
     include_recommended: bool = True,
     saved_only: bool = False,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
 ):
     """Get job recommendations for an applicant.
 
@@ -452,11 +453,7 @@ def get_applicant_recommendations(
     parsed_record = db.scalars(
         select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == resolved_id)
     ).first()
-    candidate_skills = (
-        profile_view.skill_names(profile_view.skill_entries(parsed_record))
-        if parsed_record is not None
-        else None
-    )
+    candidate_skills = profile_view.skills(parsed_record) if parsed_record is not None else None
 
     recommended = [
         _serialize_recommendation(
@@ -505,8 +502,8 @@ def toggle_saved_recommendation(
     applicant_id: str,
     job_id: int,
     payload: RecommendationSaveRequest,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Save or unsave an active job for an applicant and sync PersonalizationScorer feedback."""
     return _apply_triage_update(
@@ -527,8 +524,8 @@ def toggle_dismissed_recommendation(
     applicant_id: str,
     job_id: int,
     payload: RecommendationDismissRequest,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Dismiss or restore an active job recommendation and sync PersonalizationScorer feedback."""
     return _apply_triage_update(
@@ -545,8 +542,9 @@ def toggle_dismissed_recommendation(
 async def generate_recommendations_for_applicant(
     applicant_id: int,
     bypass_cooldown: bool = False,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    *,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Generate or refresh job recommendations for an applicant with a 24-hour hybrid cooldown.
 

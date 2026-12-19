@@ -8,7 +8,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.db import Applicant, LLMParsedRecord
 from app.recommendation.explainer import (
     build_explanation_prompt,
-    generate_employer_match_analysis,
     generate_explanation,
 )
 from app.recommendation.ranking import ensure_applicant_job_recommendation
@@ -71,48 +70,6 @@ def test_explanation_prompt_reads_aggregator_breakdown_keys():
     assert "0.73" in prompt and "0.64" in prompt
     assert "skills_score" not in prompt
     assert "experience_score" not in prompt
-
-
-def test_employer_prompt_reads_aggregator_breakdown_keys():
-    """The recruiter prompt uses the same breakdown keys (with old-key fallback)."""
-    job = MockJob(1, "Django Developer", [{"name": "Python"}])
-    seen = {}
-
-    def _capture(prompt):
-        seen["prompt"] = prompt
-        return None
-
-    with patch("app.recommendation.explainer._try_opencode_once", side_effect=_capture):
-        generate_employer_match_analysis(
-            _prompt_applicant(),
-            job,
-            {"combined_skill_score": 0.73, "experience_fit": 0.64},
-        )
-    assert "0.73" in seen["prompt"] and "0.64" in seen["prompt"]
-    assert "skills_score" not in seen["prompt"]
-    assert "experience_score" not in seen["prompt"]
-
-
-def test_offline_employer_match_analysis_fallback_on_llm_failure():
-    """Verify generate_employer_match_analysis successfully falls back to rule-based logic when LLMs fail."""
-    applicant = MagicMock(spec=Applicant)
-    parsed_record = MagicMock(spec=LLMParsedRecord)
-    parsed_record.normalized = {"skills": [{"name": "Python"}]}
-    applicant.parsed_record = parsed_record
-
-    job = MockJob(
-        id=1, title="Django Developer", required_skills=[{"name": "Python"}, {"name": "React"}]
-    )
-
-    breakdown = {"skills_score": 0.5}
-
-    # Force the single LLM attempt to return None
-    with patch("app.recommendation.explainer._try_opencode_once", return_value=None):
-        analysis = generate_employer_match_analysis(applicant, job, breakdown)
-
-        assert analysis["source"] == "offline_fallback"
-        assert "React" in analysis["gaps"]
-        assert "reasons" in analysis
 
 
 @patch("app.recommendation.ranking.Embedder")

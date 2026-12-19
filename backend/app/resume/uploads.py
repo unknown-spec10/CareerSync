@@ -43,6 +43,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import BackgroundTasks, UploadFile
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -59,7 +60,7 @@ from ..core.credit_service import CreditService
 from ..core.interfaces import FileStorage
 from ..core.time import utcnow
 from ..db import Applicant, HumanReview, LLMParsedRecord, Upload
-from ..db.helpers import latest_applicant_for_user
+from ..db.helpers import active_resumes_for_applicant, latest_applicant_for_user
 from ..utils import sanitize_filename
 from . import profile_view
 from .pointer import METADATA_FILE_NAME
@@ -296,34 +297,56 @@ async def store_upload(
     """
     storage_client = storage.get_storage_client()
 
-    def _load_existing_context() -> tuple[Applicant | None, bool, dict[str, str]]:
-        applicant = latest_applicant_for_user(db, user_id)
-        if applicant is None:
-            return None, False, {}
-        parsed_record = db.scalars(
-            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id).limit(1)
-        ).first()
-        # An empty/failed parse placeholder is not a protected master profile:
-        # re-uploading to retry should sync by default until accepted data exists.
-        has_parsed = parsed_record is not None and (
-            parsed_record.parse_status == PARSE_STATUS_ACCEPTED or bool(parsed_record.normalized)
-        )
-        existing_paths = {
-            path: file_hash or ""
-            for path, file_hash in db.execute(
-                select(Upload.storage_path, Upload.file_hash).where(
-                    Upload.applicant_id == applicant.id, Upload.file_type == "resume"
-                )
-            ).all()
-            if path
-        }
-        return applicant, has_parsed, existing_paths
+    def _load_existing_context() -> tuple[Applicant | None, str | None, bool, dict[str, str]]:
+        try:
+            applicant = latest_applicant_for_user(db, user_id)
+            if applicant is None:
+                return None, None, False, {}
+            applicant_public_id = applicant.applicant_id
+            parsed_record = db.scalars(
+                select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id).limit(1)
+            ).first()
+            # An empty/failed parse placeholder is not a protected master profile:
+            # re-uploading to retry should sync by default until accepted data exists.
+            has_parsed = parsed_record is not None and (
+                parsed_record.parse_status == PARSE_STATUS_ACCEPTED
+                or bool(parsed_record.normalized)
+            )
+            existing_paths = {
+                path: file_hash or ""
+                for path, file_hash in db.execute(
+                    select(Upload.storage_path, Upload.file_hash).where(
+                        Upload.applicant_id == applicant.id, Upload.file_type == "resume"
+                    )
+                ).all()
+                if path
+            }
+            return applicant, applicant_public_id, has_parsed, existing_paths
+        finally:
+            # Release the read transaction before object storage I/O.
+            db.rollback()
 
-    existing_applicant, has_existing_profile, existing_paths = await asyncio.to_thread(
-        _load_existing_context
-    )
-    applicant_id = existing_applicant.applicant_id if existing_applicant else f"app_{uuid4().hex}"
+    (
+        existing_applicant,
+        existing_applicant_id,
+        has_existing_profile,
+        existing_paths,
+    ) = await asyncio.to_thread(_load_existing_context)
+    applicant_id = existing_applicant_id or f"app_{uuid4().hex}"
     should_sync = bool(sync_profile) if sync_profile is not None else (not has_existing_profile)
+
+    def _check_duplicate(resume_hash: str) -> StoredUpload | None:
+        result = _resolve_duplicate(
+            db=db,
+            applicant=existing_applicant,
+            applicant_id=applicant_id,
+            resume_hash=resume_hash,
+            should_sync=should_sync,
+        )
+        if result is None:
+            # Release the read transaction before marksheet/metadata storage I/O.
+            db.rollback()
+        return result
 
     files, duplicate = await _store_files(
         resume=resume,
@@ -336,18 +359,16 @@ async def store_upload(
         preferences=preferences,
         existing_paths=existing_paths,
         write_metadata=should_sync or not has_existing_profile,
-        resolve_duplicate=lambda resume_hash: _resolve_duplicate(
-            db=db,
-            applicant=existing_applicant,
-            applicant_id=applicant_id,
-            resume_hash=resume_hash,
-            should_sync=should_sync,
-        ),
+        resolve_duplicate=_check_duplicate,
     )
     if duplicate is not None:
         # A retry with a new filename writes a second object before the duplicate
         # policy short-circuits; the prior row is the one the app references.
         prior_path = getattr(duplicate.upload, "storage_path", None)
+        # _resolve_duplicate performed a read-only lookup. Release its transaction
+        # before object-storage deletion so no pooled DB connection is held across
+        # storage I/O.
+        db.rollback()
         if prior_path and prior_path != files.storage_path:
             await asyncio.to_thread(_delete_objects, storage_client, [files.storage_path])
         return duplicate
@@ -402,20 +423,103 @@ async def store_upload(
     )
 
 
-def _hash_and_store(content: bytes, remote_path: str, storage_client: FileStorage) -> str:
-    """Hash the resume bytes and write them to storage — the file half of an upload.
+def store_generated_resume(
+    *,
+    db: Session,
+    applicant: Applicant,
+    pdf_bytes: bytes,
+    file_name: str,
+    data_root: Path,
+    label: str | None = None,
+    set_as_primary: bool | None = None,
+) -> Upload:
+    """Persist a server-generated PDF into the student's resume library.
 
-    This is the blocking work :func:`_store_files` runs through ``asyncio.to_thread``:
-    sha256 over a max-size (10 MB) resume plus the local/GCS write measured ~14 ms
-    together, and on the event loop that stalls every concurrent request. Nothing here
-    reads the database or the request's session — only the bytes and the storage client
-    cross the thread boundary.
+    Reuses the same storage layout, filename disambiguation, object snapshot/restore,
+    per-user lock, and 10-resume active cap as uploaded resumes without touching
+    ``LLMParsedRecord`` or dispatching a background parse.
     """
-    resume_hash = hashlib.sha256(content).hexdigest()
-    # Hash the exact bytes that are stored: a BytesIO keeps the two from
-    # drifting if the upload's file pointer has already been consumed.
-    storage_client.upload_fileobj(io.BytesIO(content), remote_path)
-    return resume_hash
+    if not pdf_bytes or not pdf_bytes.startswith(b"%PDF-"):
+        raise UploadError(500, "Generated resume is not a valid PDF document")
+
+    storage_client = storage.get_storage_client()
+    safe_name = sanitize_filename(file_name or "generated_resume.pdf")
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{Path(safe_name).stem or 'generated_resume'}.pdf"
+
+    resume_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+    applicant_db_id = applicant.id
+    applicant_public_id = applicant.applicant_id
+    applicant_user_id = applicant.user_id
+
+    existing_paths = {
+        path: file_hash or ""
+        for path, file_hash in db.execute(
+            select(Upload.storage_path, Upload.file_hash).where(
+                Upload.applicant_id == applicant_db_id, Upload.file_type == "resume"
+            )
+        ).all()
+        if path
+    }
+    # Release the read transaction before object storage snapshot and upload I/O.
+    db.rollback()
+
+    stored_name, storage_path = _disambiguate_file_name(
+        safe_name, resume_hash, applicant_public_id, data_root, existing_paths
+    )
+    prior_objects = _snapshot_objects(storage_client, [storage_path])
+
+    try:
+        storage_client.upload_fileobj(
+            io.BytesIO(pdf_bytes),
+            f"resumes/{applicant_public_id}/{stored_name}",
+        )
+    except Exception as exc:
+        logger.error("Failed to save generated resume PDF: %s", exc)
+        raise UploadError(500, "Failed to save generated resume PDF") from exc
+
+    files = _StoredFiles(
+        file_name=safe_name,
+        storage_path=storage_path,
+        resume_hash=resume_hash,
+        prior_objects=prior_objects,
+    )
+
+    try:
+        with _user_upload_lock(applicant_user_id):
+            live_applicant = db.get(Applicant, applicant_db_id)
+            if live_applicant is None:
+                raise UploadError(404, "Applicant profile not found")
+            upload, superseded = _upsert_upload_row(
+                db=db,
+                applicant=live_applicant,
+                files=files,
+                label=label,
+                set_as_primary=set_as_primary,
+            )
+            CreditService(db).get_or_create_account(live_applicant.id)
+            db.commit()
+            db.refresh(upload)
+    except UploadError:
+        db.rollback()
+        _restore_objects(storage_client, prior_objects, fallback_paths=[storage_path])
+        raise
+    except Exception as exc:
+        db.rollback()
+        _restore_objects(storage_client, prior_objects, fallback_paths=[storage_path])
+        logger.error(
+            "Failed to persist generated resume for %s: %s",
+            applicant_public_id,
+            exc,
+            exc_info=True,
+        )
+        raise UploadError(500, "Could not save generated resume. Please try again.") from exc
+
+    if superseded:
+        _delete_objects(storage_client, superseded, keep=storage_path)
+
+    return upload
 
 
 def _disambiguate_file_name(
@@ -738,17 +842,7 @@ def _upsert_upload_row(
     """Append (or update an active same-hash) resume row without deleting prior resumes."""
     resolved_label = normalize_resume_label(label, files.file_name)
 
-    active_resumes = list(
-        db.scalars(
-            select(Upload)
-            .where(
-                Upload.applicant_id == applicant.id,
-                Upload.file_type == "resume",
-                Upload.archived_at.is_(None),
-            )
-            .order_by(Upload.is_primary.desc(), Upload.created_at.desc(), Upload.id.desc())
-        ).all()
-    )
+    active_resumes = active_resumes_for_applicant(db, applicant.id)
     existing_same_hash = next(
         (row for row in active_resumes if row.file_hash == files.resume_hash), None
     )
@@ -859,11 +953,16 @@ def _upsert_applicant_locked(
 ) -> tuple[Applicant, Upload, list[str]]:
     contact = _contact_fields(location, preferences)
     try:
+        live_existing = existing_applicant
+        if live_existing is not None:
+            identity = sa_inspect(live_existing).identity
+            if identity:
+                live_existing = db.get(Applicant, identity[0])
         applicant = _write_applicant(
             db=db,
             user_id=user_id,
             applicant_id=applicant_id,
-            existing_applicant=existing_applicant,
+            existing_applicant=live_existing,
             contact=contact,
         )
         upload, superseded = _upsert_upload_row(

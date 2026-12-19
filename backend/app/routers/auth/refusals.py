@@ -37,6 +37,7 @@ LOGIN_REFUSAL_STATUS: dict[str, int] = {
     "oauth_exchange_failed": status.HTTP_400_BAD_REQUEST,
     "oauth_account_unavailable": status.HTTP_401_UNAUTHORIZED,
     "oauth_no_email": status.HTTP_400_BAD_REQUEST,
+    "oauth_email_unverified": status.HTTP_403_FORBIDDEN,
     "oauth_userinfo_failed": status.HTTP_400_BAD_REQUEST,
     "oauth_callback_failed": status.HTTP_400_BAD_REQUEST,
 }

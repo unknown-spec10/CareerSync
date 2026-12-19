@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -90,7 +90,7 @@ def _ready_session(db, applicant_id: int, *, score, completed_at, status="ready"
 
 
 def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    applicant = db.scalars(select(Applicant).filter_by(user_id=1)).first()
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.commit()
 
@@ -113,6 +113,45 @@ def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
     assert result["last_updated"].startswith(utcnow().date().isoformat())
 
     db.expire_all()
-    stored = db.query(Applicant).filter_by(user_id=1).first().candidate_profile
+    stored = db.scalars(select(Applicant).filter_by(user_id=1)).first().candidate_profile
     assert stored["sessions_count"] == 2
     assert stored["generated_from_session_id"] == newest.id
+
+
+def test_build_practice_links_routes_behavioral_weaknesses_to_behavioral_mode():
+    links = ai_guru_module.build_practice_links(
+        [
+            "Needs clearer STAR structure when describing cross-functional conflict",
+            "Could demonstrate stronger personal ownership and leadership under ambiguity",
+            "Improve communication during stakeholder disagreements",
+        ]
+    )
+    assert len(links) == 3
+    for link in links:
+        assert link["mode"] == "behavioral"
+        assert link["url"] == f"/dashboard/interview?problem={link['problem_slug']}&mode=behavioral"
+    assert len({link["problem_slug"] for link in links}) == 3
+
+
+def test_practice_links_do_not_hijack_generic_communication_or_substrings():
+    links = ai_guru_module.build_practice_links(
+        [
+            "Communication",
+            "Needs a better startup checklist",
+            "Storytelling and framing under pressure",
+            "system design tradeoffs",
+        ]
+    )
+    modes = {link["weakness"]: link["mode"] for link in links}
+    assert modes["Communication"] != "behavioral"
+    assert modes["Needs a better startup checklist"] != "behavioral"
+    assert modes["Storytelling and framing under pressure"] != "behavioral"
+    assert modes["system design tradeoffs"] == "discussion"
+
+
+def test_adapters_expose_behavioral_star_labels():
+    from app.live_interview.adapters import RUBRIC_LABELS
+
+    assert RUBRIC_LABELS["story_structure_star"] == "STAR Story Structure"
+    assert RUBRIC_LABELS["ownership_impact"] == "Ownership & Impact"
+    assert RUBRIC_LABELS["reflection_growth"] == "Reflection & Growth"

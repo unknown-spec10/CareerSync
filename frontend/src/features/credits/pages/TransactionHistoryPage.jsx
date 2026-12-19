@@ -3,6 +3,8 @@ import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw } from 'lucide-rea
 import api from '../../../shared/api/api'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import LiveRegion from '../../../shared/components/LiveRegion'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
@@ -78,8 +80,9 @@ const TransactionHistoryPage = () => {
   if (loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="surface-card p-6">
-          <div className="animate-pulse space-y-4">
+        <div role="status" className="surface-card p-6">
+          <span className="sr-only">Loading credit transactions...</span>
+          <div aria-hidden="true" className="animate-pulse space-y-4">
             <div className="h-6 bg-surface-sunken rounded-card w-1/4"></div>
             {[...Array(5)].map((_, i) => (
               <div key={i} className="h-20 bg-surface-sunken rounded-card"></div>
@@ -90,8 +93,19 @@ const TransactionHistoryPage = () => {
     )
   }
 
+  const transactionsStatusMessage = loadError
+    ? ''
+    : filteredTransactions.length === 0
+      ? filter === 'all'
+        ? 'No transactions found.'
+        : `No ${filter} transactions found.`
+      : filter === 'all'
+        ? `Showing ${filteredTransactions.length} ${filteredTransactions.length === 1 ? 'transaction' : 'transactions'}.`
+        : `Showing ${filteredTransactions.length} ${filter} ${filteredTransactions.length === 1 ? 'transaction' : 'transactions'}.`
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 text-ink font-body">
+      <LiveRegion message={transactionsStatusMessage} />
       <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <p className="eyebrow mb-2">Credits</p>
@@ -215,7 +229,7 @@ const TransactionHistoryPage = () => {
       {/* Summary Card */}
       {!loadError && transactions.length > 0 && (
         <div className="surface-card mt-6 p-6">
-          <h3 className="app-section-title mb-4">Summary</h3>
+          <Heading level={2} variant="section" className="mb-4">Summary</Heading>
           <div className="grid grid-cols-3 gap-4">
             <div>
               <div className="text-caption text-ink-muted">Total Spent</div>

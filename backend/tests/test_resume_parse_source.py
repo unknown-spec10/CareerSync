@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -141,14 +141,14 @@ def parse_env(monkeypatch, tmp_path):
     monkeypatch.setattr(
         embedding_tasks,
         "parse_resume_task",
-        lambda applicant_id, _dir: queued.append(applicant_id) or {"ok": True},
+        lambda applicant_id: queued.append(applicant_id) or {"ok": True},
     )
 
     def override_db():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user

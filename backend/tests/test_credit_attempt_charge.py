@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -133,12 +133,9 @@ def _call_route(db, applicant, user):
 
 
 def _ledger(db, account):
-    return (
-        db.query(CreditTransaction)
-        .filter_by(account_id=account.id)
-        .order_by(CreditTransaction.id)
-        .all()
-    )
+    return db.scalars(
+        select(CreditTransaction).filter_by(account_id=account.id).order_by(CreditTransaction.id)
+    ).all()
 
 
 # --------------------------------------------------------------- the context manager
@@ -301,8 +298,8 @@ class _DuplicateRerankService:
         self.db = db
 
     def get_recommendations(self, applicant_id):
-        applicant = self.db.query(Applicant).filter_by(id=applicant_id).one()
-        job = self.db.query(Job).order_by(Job.id).first()
+        applicant = self.db.scalars(select(Applicant).filter_by(id=applicant_id)).one()
+        job = self.db.scalars(select(Job).order_by(Job.id)).first()
         self.db.commit()
         entry = {"job": job, "score": 0.5, "breakdown": {}}
         persisted = persist_recommendations(applicant, [entry, entry], self.db)
@@ -343,7 +340,7 @@ def test_generation_failure_keeps_the_existing_recommendations(db, monkeypatch):
 
     before = [
         (row.id, row.job_id, row.score)
-        for row in db.query(JobRecommendation).filter_by(applicant_id=applicant.id).all()
+        for row in db.scalars(select(JobRecommendation).filter_by(applicant_id=applicant.id)).all()
     ]
     assert len(before) == 1
 
@@ -354,7 +351,7 @@ def test_generation_failure_keeps_the_existing_recommendations(db, monkeypatch):
     db.expire_all()
     after = [
         (row.id, row.job_id, row.score)
-        for row in db.query(JobRecommendation).filter_by(applicant_id=applicant.id).all()
+        for row in db.scalars(select(JobRecommendation).filter_by(applicant_id=applicant.id)).all()
     ]
     assert after == before, "the refresh failed, so the old recommendations must survive"
     assert account.current_credits == 10
@@ -389,7 +386,7 @@ def test_a_commit_failure_in_the_paid_body_refunds_and_answers_500(db, monkeypat
     rows = _ledger(db, account)
     assert [row.transaction_type for row in rows] == ["spend", "refund"]
     assert [row.amount for row in rows] == [-5, 5]
-    surviving = db.query(JobRecommendation).filter_by(applicant_id=applicant.id).all()
+    surviving = db.scalars(select(JobRecommendation).filter_by(applicant_id=applicant.id)).all()
     assert [(row.job_id, row.score) for row in surviving] == [(seeded_job.id, 0.5)], (
         "the rolled-back body must leave the pre-existing row untouched"
     )
@@ -462,11 +459,9 @@ def test_charge_for_attempt_refunds_a_base_exception(db):
     db.expire_all()
     assert account.current_credits == 20
     spend = db.get(CreditTransaction, spend_id)
-    refund = (
-        db.query(CreditTransaction)
-        .filter_by(transaction_type="refund", reference_id=spend_id)
-        .one()
-    )
+    refund = db.scalars(
+        select(CreditTransaction).filter_by(transaction_type="refund", reference_id=spend_id)
+    ).one()
     assert refund.reference_type == RELEASE_REFERENCE_TYPE
     assert _metadata(spend)[RESERVATION_STATE_KEY] == RESERVATION_RELEASED
     assert _metadata(spend)["refund_transaction_id"] == refund.id
@@ -503,9 +498,11 @@ def test_reconciler_refunds_an_orphaned_reservation_once(db):
     db.expire_all()
     assert account.current_credits == 10
     assert (
-        db.query(CreditTransaction)
-        .filter_by(transaction_type="refund", reference_id=spend_id)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
+            .filter_by(transaction_type="refund", reference_id=spend_id)
+        )
         == 1
     )
 
@@ -514,8 +511,10 @@ def test_reconciler_refunds_an_orphaned_reservation_once(db):
     db.expire_all()
     assert account.current_credits == 10
     assert (
-        db.query(CreditTransaction)
-        .filter_by(transaction_type="refund", reference_id=spend_id)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
+            .filter_by(transaction_type="refund", reference_id=spend_id)
+        )
         == 1
     )

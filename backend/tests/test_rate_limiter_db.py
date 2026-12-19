@@ -206,3 +206,83 @@ def test_fallback_acquire_releases_async_lock_before_sleeping(monkeypatch):
     assert elapsed < rl.min_interval * 2.7, (
         f"fallback callers appear to have serialized behind _async_lock (elapsed={elapsed:.3f}s)"
     )
+
+
+def test_fallback_acquire_sync_releases_sync_lock_before_sleeping(monkeypatch):
+    """Two concurrent sync fallback callers must reserve staggered slots and sleep without holding _sync_lock."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", False)
+
+    rl = rate_limiter.RateLimiter(calls_per_minute=600, name="fallback_sync_parallel")  # 0.1s
+    sleep_records: list[tuple[bool, float]] = []
+    records_lock = threading.Lock()
+    real_sleep = time.sleep
+
+    def recording_sleep(delay):
+        with records_lock:
+            sleep_records.append((rl._sync_lock.locked(), float(delay)))
+        real_sleep(delay)
+
+    monkeypatch.setattr(rate_limiter.time, "sleep", recording_sleep)
+
+    rl._last_call_time = time.monotonic()
+    threads = [threading.Thread(target=rl.acquire_sync) for _ in range(2)]
+    start = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    elapsed = time.monotonic() - start
+
+    assert len(sleep_records) == 2
+    assert all(not locked for locked, _delay in sleep_records), (
+        f"_sync_lock was still held during time.sleep: {sleep_records}"
+    )
+    delays = sorted(delay for _locked, delay in sleep_records)
+    assert delays[1] - delays[0] >= rl.min_interval * 0.7, (
+        f"concurrent sync callers did not reserve staggered slots: {delays}"
+    )
+    # Sleeping in parallel on slots +0.1s and +0.2s finishes in ~0.2s rather than serial ~0.3s.
+    assert elapsed < rl.min_interval * 2.7, (
+        f"fallback sync callers appear to have serialized behind _sync_lock (elapsed={elapsed:.3f}s)"
+    )
+
+
+def test_fallback_acquire_sync_does_not_block_circuit_breaker_calls(monkeypatch):
+    """allow_call, report_failure, and report_success must return immediately while another thread sleeps in acquire_sync."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "RATE_LIMIT_DB_BACKED", False)
+
+    rl = rate_limiter.RateLimiter(calls_per_minute=300, name="fallback_sync_breaker")  # 0.2s
+    sleeping = threading.Event()
+    release_sleep = threading.Event()
+
+    def controlled_sleep(_delay):
+        sleeping.set()
+        release_sleep.wait(timeout=0.5)
+
+    monkeypatch.setattr(rate_limiter.time, "sleep", controlled_sleep)
+
+    rl._last_call_time = time.monotonic()
+    worker = threading.Thread(target=rl.acquire_sync)
+    worker.start()
+    try:
+        assert sleeping.wait(timeout=1.0), "acquire_sync did not enter time.sleep"
+
+        start = time.monotonic()
+        assert rl.allow_call() is True
+        rl.report_failure()
+        assert rl.allow_call() is False
+        rl.report_success()
+        assert rl.allow_call() is True
+        elapsed = time.monotonic() - start
+    finally:
+        release_sleep.set()
+        worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert elapsed < 0.05, (
+        f"circuit breaker operations blocked behind sleeping acquire_sync (elapsed={elapsed:.3f}s)"
+    )

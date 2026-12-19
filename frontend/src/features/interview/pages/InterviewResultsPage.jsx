@@ -120,7 +120,7 @@ export default function InterviewResultsPage() {
         params.set('problem', problemId)
         params.set('mode', resolvedMode)
         if (
-          resolvedMode !== 'discussion' &&
+          resolvedMode === 'coding' &&
           ['python', 'javascript', 'cpp'].includes(debrief.language)
         ) {
           params.set('lang', debrief.language)

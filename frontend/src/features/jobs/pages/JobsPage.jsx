@@ -19,6 +19,8 @@ import {
   Mic,
   Upload,
   Bookmark,
+  Info,
+  Lock,
   X
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
@@ -33,6 +35,7 @@ import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
@@ -41,8 +44,10 @@ import FilterBar from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
+import FormField from '../../../shared/components/FormField'
 import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import { startExternalApply } from '../utils/externalApply'
 import { isSubmittedApplicationStatus, isInProgressStatus } from '../../../shared/utils/applicationStatus'
 
@@ -63,6 +68,9 @@ export default function JobsPage() {
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const isStudent = currentUser?.role === 'student'
+  const isSignedInNonStudent = Boolean(currentUser && !isStudent)
+  const canApply = !currentUser || isStudent
+  const isDashboardUser = currentUser?.role === 'student' || currentUser?.role === 'admin'
 
   const [selectedJobDetails, setSelectedJobDetails] = useState(null)
   const selectedJob = selectedJobDetails?.job ?? null
@@ -70,6 +78,7 @@ export default function JobsPage() {
   const selectedEmployerWebsite = safeExternalWebsite(selectedEmployer?.website)
   const [showUploadModal, setShowUploadModal] = useState(false)
   const [applyReviewJob, setApplyReviewJob] = useState(null)
+  const [applyError, setApplyError] = useState('')
 
   // The paid refresh happens inside the top-layer bypass dialog. The hook
   // reports a 402/network failure through `toast.error`, but a toast raised
@@ -134,8 +143,14 @@ export default function JobsPage() {
   // Per-job in-flight applications. A Set is required: a single id would
   // re-enable job A's button while job B's request is still pending.
   const [applyingIds, setApplyingIds] = useState(new Set())
-  const [resumes, setResumes] = useState([])
-  const [selectedUploadId, setSelectedUploadId] = useState('')
+  const [savedSearches, setSavedSearches] = useState([])
+  const [savedSearchesLimit, setSavedSearchesLimit] = useState(10)
+  const [showSaveSearchModal, setShowSaveSearchModal] = useState(false)
+  const [saveSearchName, setSaveSearchName] = useState('')
+  const [saveSearchAlerts, setSaveSearchAlerts] = useState(true)
+  const [savingSearch, setSavingSearch] = useState(false)
+  const [saveSearchError, setSaveSearchError] = useState('')
+  const [busySavedSearchIds, setBusySavedSearchIds] = useState(() => new Set())
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
   const applyingIdsRef = useRef(new Set())
@@ -176,7 +191,6 @@ export default function JobsPage() {
     canLoadMoreMatches,
     moreLoading,
     loadMoreMatches,
-    hasMore: recsHasMore,
     loading: recsLoading,
     fetchError: recsError,
     needsResume,
@@ -276,6 +290,24 @@ export default function JobsPage() {
     setShowUploadModal(false)
   }, [])
 
+  const handleUploadComplete = useCallback(
+    ({ libraryOnly }) => {
+      if (libraryOnly) {
+        toastSuccess(
+          'Resume added to your library. Your master profile was not modified.',
+          6000,
+          {
+            label: 'View in Library',
+            onClick: () => navigate('/student/profile#resume'),
+          }
+        )
+        return
+      }
+      toastSuccess('Resume uploaded and your master profile has been updated.')
+    },
+    [toastSuccess, navigate]
+  )
+
   useEffect(() => {
     bypassOpenRef.current = showBypassModal
   }, [showBypassModal])
@@ -295,8 +327,11 @@ export default function JobsPage() {
     isPersonalizedMode && Boolean(jobsError) && jobs.length === 0
   const useServerCatalog = !isPersonalizedMode || !useRecommendationFallback
   const loading = jobsLoading || recsLoading
+  // One banner for the whole screen: the list read, the recommendation read and
+  // the applied-status read are one incident when the API is down, so they share
+  // the surface instead of stacking two notices with the same text.
   const fetchError = (useRecommendationFallback ? '' : jobsError) || recsError || appliedStatusError
-  const hasMore = useServerCatalog ? jobsHasMore : recsHasMore
+  const hasMore = useServerCatalog ? jobsHasMore : false
 
   const observerTarget = useRef(null)
   const hasMoreRef = useRef(hasMore)
@@ -323,33 +358,176 @@ export default function JobsPage() {
     setOptimisticAppliedIds((prev) => (prev.size === 0 ? prev : new Set()))
   }, [applicationsData])
 
+  const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes, addResume } = useStudentResumes({
+    enabled: isStudent && !needsResume && Boolean(applyReviewJob),
+  })
+
   useEffect(() => {
-    if (!isStudent || needsResume) {
-      setResumes([])
-      setSelectedUploadId('')
-      return
+    if (!isStudent) {
+      setSavedSearches([])
+      return undefined
     }
     let cancelled = false
     api
-      .get('/api/student/resumes')
+      .get('/api/student/saved-searches')
       .then((res) => {
         if (cancelled) return
-        const list = Array.isArray(res?.data?.resumes) ? res.data.resumes : []
-        setResumes(list)
-        const primary = list.find((r) => r.is_primary) || list[0]
-        setSelectedUploadId(primary ? String(primary.id) : '')
+        const list = Array.isArray(res?.data?.saved_searches) ? res.data.saved_searches : []
+        setSavedSearches(list)
+        if (typeof res?.data?.limit === 'number') {
+          setSavedSearchesLimit(res.data.limit)
+        }
       })
       .catch(() => {
-        // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
+        // silent-ok: saved searches are optional toolbar enrichment; browsing stays usable
         if (!cancelled) {
-          setResumes([])
-          setSelectedUploadId('')
+          setSavedSearches([])
         }
       })
     return () => {
       cancelled = true
     }
-  }, [isStudent, needsResume])
+  }, [isStudent])
+
+  const handleOpenSaveSearch = useCallback(() => {
+    const suggested = [filters.q, filters.location, filters.work_type]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean)
+      .join(' · ')
+    setSaveSearchName(suggested.slice(0, 100))
+    setSaveSearchAlerts(true)
+    setSaveSearchError('')
+    setShowSaveSearchModal(true)
+  }, [filters.q, filters.location, filters.work_type])
+
+  const handleCloseSaveSearch = useCallback(() => {
+    if (savingSearch) return
+    setShowSaveSearchModal(false)
+    setSaveSearchError('')
+  }, [savingSearch])
+
+  const parsedSaveSearchSkills = useMemo(() => {
+    const raw = filters.q.trim()
+    if (!raw.includes(',')) return []
+    const seen = new Set()
+    const tokens = []
+    for (const part of raw.split(',')) {
+      const cleaned = part.trim()
+      if (!cleaned) continue
+      const key = cleaned.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      tokens.push(cleaned)
+      if (tokens.length >= 10) break
+    }
+    return tokens.length > 1 ? tokens : []
+  }, [filters.q])
+
+  const handleSaveSearchSubmit = useCallback(async (event) => {
+    event.preventDefault()
+    const trimmedName = saveSearchName.trim()
+    if (!trimmedName || savingSearch) return
+    setSaveSearchError('')
+    setSavingSearch(true)
+    setSaveSearchError('')
+    try {
+      const response = await api.post('/api/student/saved-searches', {
+        name: trimmedName,
+        q: filters.q.trim() || null,
+        location: filters.location.trim() || null,
+        work_type: filters.work_type || null,
+        sort: filters.sort || (isPersonalizedMode ? 'relevance' : 'recent'),
+        alerts_enabled: Boolean(saveSearchAlerts),
+      })
+      const created = response?.data?.saved_search
+      if (created) {
+        setSavedSearches((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+      }
+      setSaveSearchError('')
+      setShowSaveSearchModal(false)
+      setSaveSearchName('')
+      setSaveSearchError('')
+      toastSuccess(
+        saveSearchAlerts
+          ? `Saved "${trimmedName}" with in-app alerts enabled.`
+          : `Saved search "${trimmedName}".`
+      )
+    } catch (error) {
+      setSaveSearchError(getApiError(error, 'Failed to save search'))
+    } finally {
+      setSavingSearch(false)
+    }
+  }, [
+    saveSearchName,
+    savingSearch,
+    filters.q,
+    filters.location,
+    filters.work_type,
+    filters.sort,
+    isPersonalizedMode,
+    saveSearchAlerts,
+    toastSuccess,
+  ])
+
+  const handleApplySavedSearch = useCallback((search) => {
+    const requestedSort = search.sort || (isPersonalizedMode ? 'relevance' : 'recent')
+    const normalizedSort = !isPersonalizedMode && requestedSort === 'relevance'
+      ? 'recent'
+      : requestedSort
+    setFilters({
+      q: search.q || '',
+      location: search.location || '',
+      work_type: search.work_type || '',
+      sort: normalizedSort,
+      saved_only: false,
+    })
+    setPage(1)
+    toastSuccess(`Applied saved search "${search.name}".`)
+  }, [isPersonalizedMode, toastSuccess])
+
+  const handleToggleSavedSearchAlerts = useCallback(async (search) => {
+    if (busySavedSearchIds.has(search.id)) return
+    setBusySavedSearchIds((prev) => new Set(prev).add(search.id))
+    const nextEnabled = !search.alerts_enabled
+    try {
+      const response = await api.patch(`/api/student/saved-searches/${search.id}`, {
+        alerts_enabled: nextEnabled,
+      })
+      const updated = response?.data?.saved_search ?? { ...search, alerts_enabled: nextEnabled }
+      setSavedSearches((prev) => prev.map((item) => (item.id === search.id ? updated : item)))
+      toastSuccess(
+        nextEnabled
+          ? `Alerts enabled for "${search.name}".`
+          : `Alerts paused for "${search.name}".`
+      )
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to update alert setting'))
+    } finally {
+      setBusySavedSearchIds((prev) => {
+        const next = new Set(prev)
+        next.delete(search.id)
+        return next
+      })
+    }
+  }, [busySavedSearchIds, toastSuccess, toastError])
+
+  const handleDeleteSavedSearch = useCallback(async (search) => {
+    if (busySavedSearchIds.has(search.id)) return
+    setBusySavedSearchIds((prev) => new Set(prev).add(search.id))
+    try {
+      await api.delete(`/api/student/saved-searches/${search.id}`)
+      setSavedSearches((prev) => prev.filter((item) => item.id !== search.id))
+      toastSuccess(`Deleted saved search "${search.name}".`)
+    } catch (error) {
+      toastError(getApiError(error, 'Failed to delete saved search'))
+    } finally {
+      setBusySavedSearchIds((prev) => {
+        const next = new Set(prev)
+        next.delete(search.id)
+        return next
+      })
+    }
+  }, [busySavedSearchIds, toastSuccess, toastError])
 
   const handleOpenApplyReview = useCallback((jobOrId) => {
     const user = secureStorage.getItem('user')
@@ -377,6 +555,7 @@ export default function JobsPage() {
       return
     }
     setSelectedJobDetails(null)
+    setApplyError('')
     setApplyReviewJob(jobObj)
   }, [navigate, toastError, needsResume, openUploadModal])
 
@@ -413,6 +592,7 @@ export default function JobsPage() {
     if (needsResume) {
       setSelectedJobDetails(null)
       setApplyReviewJob(null)
+      setApplyError('')
       openUploadModal()
       return
     }
@@ -424,6 +604,7 @@ export default function JobsPage() {
 
     applyingIdsRef.current.add(jobId)
     setApplyingIds(prev => new Set(prev).add(jobId))
+    setApplyError('')
 
     // Set the synchronous guard and the rendered state together: between the
     // POST settling and the next render, a rapid second click must find the
@@ -446,16 +627,21 @@ export default function JobsPage() {
       // shared re-read, and keep holding it if that re-read fails.
       markApplied()
       setApplyReviewJob(null)
+      setApplyError('')
     } catch (error) {
       const status = error?.response?.status ?? null
-      toastError(getApiError(error, 'Failed to apply'))
+      const message = getApiError(error, 'Failed to apply')
       if (status === 409) {
         // The server already holds this application (another tab, or a request
         // that raced this one). Flip the badge now so a second click cannot
         // send another POST that can only answer 409; the re-read below
         // replaces the optimistic id with the server's list when it succeeds.
+        toastError(message)
         markApplied()
         setApplyReviewJob(null)
+        setApplyError('')
+      } else {
+        setApplyError(message)
       }
     } finally {
       applyingIdsRef.current.delete(jobId)
@@ -646,7 +832,7 @@ export default function JobsPage() {
     if (isPersonalizedMode && useRecommendationFallback) {
       return visibleRecs.map(rec => rec.job).filter(Boolean)
     }
-    return jobs
+    const serverJobs = jobs
       .filter((job) => {
         if (!isPersonalizedMode) return true
         const detail = recommendationDetailsByJobId[job.id]
@@ -662,11 +848,29 @@ export default function JobsPage() {
           ? { ...merged, user_status: liveStatus }
           : merged
       })
+    if (!isPersonalizedMode) return serverJobs
+    const seen = new Set(serverJobs.map((job) => job.id))
+    const recommendationOnly = combinedSortedRecs
+      .map((rec) => {
+        const base = rec.job || rec
+        if (!base || base.id == null || seen.has(base.id)) return null
+        const detail = recommendationDetailsByJobId[base.id]
+        if (dismissedJobIds.has(base.id) && !detail) return null
+        if (filters.saved_only && !detail?.is_saved) return null
+        const liveStatus = applicationStatusByJobId.get(base.id)
+        const merged = detail?.job ? { ...detail.job, ...base } : base
+        return liveStatus && liveStatus !== merged.user_status
+          ? { ...merged, user_status: liveStatus }
+          : merged
+      })
+      .filter(Boolean)
+    return [...serverJobs, ...recommendationOnly]
   }, [
     isPersonalizedMode,
     useRecommendationFallback,
     visibleRecs,
     jobs,
+    combinedSortedRecs,
     applicationStatusByJobId,
     recommendationDetailsByJobId,
     dismissedJobIds,
@@ -677,7 +881,33 @@ export default function JobsPage() {
   // server still holds unfetched more_matches pages (offset paging in
   // useRecommendations stays intact; purpose=browse is preserved there).
   const showSeeMore = isPersonalizedMode && useRecommendationFallback && (hasMoreBatched || canLoadMoreMatches)
-  const studentExhausted = isPersonalizedMode && useRecommendationFallback && !hasMoreBatched && !canLoadMoreMatches
+  const isListExhausted = useServerCatalog ? !hasMore : (!hasMoreBatched && !canLoadMoreMatches)
+
+  const jobsStatusMessage = useMemo(() => {
+    if (fetchError || loading) return ''
+    if (moreLoading) return 'Loading more jobs...'
+    if (displayJobs.length === 0) {
+      if (filters.saved_only) return 'No saved jobs yet.'
+      if (activeFilterCount > 0) {
+        const trimmedQuery = debouncedFilters.q.trim()
+        return trimmedQuery
+          ? `No matching jobs found for "${trimmedQuery}".`
+          : 'No matching jobs found.'
+      }
+      return 'No open jobs available right now.'
+    }
+    const countText = `Showing ${displayJobs.length} ${displayJobs.length === 1 ? 'job' : 'jobs'}`
+    return isListExhausted ? `${countText}. No more jobs to load.` : `${countText}.`
+  }, [
+    fetchError,
+    loading,
+    moreLoading,
+    displayJobs.length,
+    filters.saved_only,
+    activeFilterCount,
+    debouncedFilters.q,
+    isListExhausted,
+  ])
 
   // Retry re-issues whichever fetch owns the banner's error: the shared
   // applications read (students only), the public listings (non-students or
@@ -730,8 +960,34 @@ export default function JobsPage() {
 
 
   return (
-    <div className="relative">
+    <div className={`relative ${isDashboardUser ? '' : 'landing-shell pt-24 pb-12'}`}>
       <div className="max-w-container-max mx-auto">
+
+        {isSignedInNonStudent && (
+          <section
+            aria-label="Account notice"
+            className="mb-6 flex flex-col gap-3 rounded-card border border-hairline bg-surface-raised px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-pill bg-warning/10 text-warning-ink">
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <p className="text-caption text-ink">
+                {currentUser?.role === 'employer'
+                  ? 'You are browsing as an employer account. Job applications are limited to student accounts.'
+                  : 'You are browsing in read-only mode. Job applications are limited to student accounts.'}
+              </p>
+            </div>
+            {currentUser?.role === 'employer' && (
+              <Link
+                to="/no-portal"
+                className="shrink-0 text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+              >
+                Account status
+              </Link>
+            )}
+          </section>
+        )}
 
         {/* Header Row */}
         <div className="flex flex-col md:flex-row md:items-start md:justify-between mb-6 gap-4">
@@ -753,7 +1009,7 @@ export default function JobsPage() {
           </div>
 
           {isStudent && (
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <Link
                 to="/dashboard/learning-paths"
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-2"
@@ -767,14 +1023,14 @@ export default function JobsPage() {
                     type="button"
                     onClick={() => runRecommendations(false)}
                     disabled={recalcLoading}
-                    className="app-btn-primary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
+                    className="app-btn-secondary app-btn-sm disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <span>{recalcLoading ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <Zap className="h-4 w-4 shrink-0" />}</span>
                     <span>Refresh Matches ({bypassCost} credits)</span>
                     <CooldownTimer
                       expiresAt={cooldownExpiresAt}
                       onCooldownEnd={handleCooldownEnd}
-                      className="ml-1 rounded-pill border border-white/25 px-2 py-0.5 font-mono text-[10px] font-medium text-white"
+                      className="ml-1 rounded-pill border border-hairline bg-surface-sunken px-2 py-0.5 font-mono text-[10px] font-medium tabular-nums text-ink-muted"
                     />
                   </button>
                 ) : (
@@ -801,7 +1057,19 @@ export default function JobsPage() {
           showApplicantFeatures={isPersonalizedMode}
           savedCount={savedCount}
           facets={jobsFacets}
+          isStudent={isStudent}
+          savedSearches={savedSearches}
+          savedSearchesLimit={savedSearchesLimit}
+          busySavedSearchIds={busySavedSearchIds}
+          onOpenSaveSearch={handleOpenSaveSearch}
+          onApplySavedSearch={handleApplySavedSearch}
+          onToggleSavedSearchAlerts={handleToggleSavedSearchAlerts}
+          onDeleteSavedSearch={handleDeleteSavedSearch}
+          tabIdPrefix="jobs-recommendations"
+          resultsPanelId="jobs-results-panel"
         />
+
+        <LiveRegion message={jobsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
 
         {isStudent && needsResume && (
           <section
@@ -830,6 +1098,17 @@ export default function JobsPage() {
           <ErrorNotice className="mb-4" message={fetchError} onRetry={retryFetch} />
         )}
 
+        <div
+          id="jobs-results-panel"
+          role={isPersonalizedMode ? 'tabpanel' : undefined}
+          aria-labelledby={
+            isPersonalizedMode
+              ? filters.saved_only
+                ? 'jobs-recommendations-saved-tab'
+                : 'jobs-recommendations-all-tab'
+              : undefined
+          }
+        >
         {/* scroll-mt keeps anchored/programmatic scrolls clear of the
             sticky header + FilterBar so the first row never clips underneath. */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scroll-mt-24 pt-1">
@@ -844,6 +1123,7 @@ export default function JobsPage() {
               isApplying={applyingIds.has(job.id)}
               isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
               isTriageBusy={triageBusyIds.has(job.id)}
+              canApply={canApply}
               showApplicantFeatures={isPersonalizedMode}
               onApply={handleOpenApplyReview}
               onOpenDetails={handleOpenDetails}
@@ -854,15 +1134,16 @@ export default function JobsPage() {
         </div>
 
         {loading && (
-          <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div role="status" className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <span className="sr-only">Loading jobs...</span>
             {Array(3).fill(0).map((_, i) => (
-              <div key={i} className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
+              <div key={i} aria-hidden="true" className="h-72 bg-surface-sunken border border-hairline rounded-panel animate-pulse" />
             ))}
           </div>
         )}
 
         <div ref={observerTarget} className="mt-12 text-center">
-          {(isPersonalizedMode ? studentExhausted : !hasMore) && displayJobs.length > 0 && (
+          {isListExhausted && displayJobs.length > 0 && (
             <p className="text-caption text-ink-muted">No more jobs to load</p>
           )}
         </div>
@@ -897,7 +1178,7 @@ export default function JobsPage() {
                   ? 'Try adjusting your filters or clearing them to broaden results.'
                   : 'Check back soon for new openings.'
             }
-            titleAs="h3"
+            titleAs="h2"
             className="surface-card mt-10 p-10 text-center"
             iconClassName="w-12 h-12 text-ink-subtle mx-auto mb-3"
             titleClassName="app-section-title"
@@ -914,6 +1195,7 @@ export default function JobsPage() {
             ) : null}
           />
         )}
+        </div>
       </div>
 
       {selectedJob && (
@@ -924,7 +1206,12 @@ export default function JobsPage() {
           title={selectedJob.title}
           footer={(
             <div className="flex flex-wrap items-center gap-3">
-              {selectedJob.source_type === 'external' ? (
+              {!canApply ? (
+                <span className="inline-flex h-11 flex-1 min-w-[160px] cursor-default select-none items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken px-4 text-sm font-medium text-ink-muted">
+                  <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Student accounts only</span>
+                </span>
+              ) : selectedJob.source_type === 'external' ? (
                 <button
                   type="button"
                   onClick={() => handleOpenApplyReview(selectedJob)}
@@ -1077,6 +1364,7 @@ export default function JobsPage() {
                           <p className="app-label text-primary-600 dark:text-primary-400">
                             Recommendation Insights
                           </p>
+                          {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                           <h3 className="app-section-title mt-1">Why this job is recommended</h3>
                         </div>
 
@@ -1084,7 +1372,7 @@ export default function JobsPage() {
                           <ul className="space-y-2">
                             {explanationLines.slice(0, 4).map((line) => (
                               <li key={line} className="flex items-start gap-2 text-sm text-ink-muted">
-                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 flex-shrink-0" aria-hidden="true" />
+                                <CheckCircle className="w-4 h-4 text-success-ink mt-0.5 shrink-0" aria-hidden="true" />
                                 <span>{line}</span>
                               </li>
                             ))}
@@ -1194,7 +1482,7 @@ export default function JobsPage() {
                                           : 'bg-surface-sunken border-hairline text-ink-muted'
                                       }`}
                                     >
-                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink flex-shrink-0" aria-hidden="true" />}
+                                      {isMatched && <Check className="w-3 h-3 mr-1 text-success-ink shrink-0" aria-hidden="true" />}
                                       {skillName}
                                     </span>
                                   )
@@ -1285,18 +1573,20 @@ export default function JobsPage() {
 
                 {(selectedJob.description || selectedJob.description_html) && (
                   <div className="surface-card p-5">
+                    {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
                       {selectedJob.source_type === 'external' && selectedJob.description_html ? (
                         <SanitizedJobHtml html={selectedJob.description_html} />
                       ) : (
-                        <JobDescription>{selectedJob.description}</JobDescription>
+                        <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
                       )}
                     </div>
                   </div>
                 )}
 
                 <div className="surface-card p-5">
+                  {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                   <h3 className="app-section-title mb-3">Next Steps</h3>
                   <div className={`grid grid-cols-1 ${isStudent ? 'sm:grid-cols-2' : ''} gap-3`}>
                     {isStudent && (
@@ -1326,10 +1616,12 @@ export default function JobsPage() {
       <ResumeUploadModal
         isOpen={showUploadModal}
         onClose={closeUploadModal}
+        hasProfile={!needsResume}
         refreshResume={refreshResume}
         refreshRecommendations={refreshRecommendations}
+        onLibraryUpdated={refreshResumes}
+        onUploadComplete={handleUploadComplete}
         fileInputId="jobs-resume-file"
-        includeJeeRank={true}
         noValidate={true}
       />
 
@@ -1356,14 +1648,113 @@ export default function JobsPage() {
         resumes={resumes}
         selectedUploadId={selectedUploadId}
         onUploadIdChange={setSelectedUploadId}
+        onResumeGenerated={addResume}
         isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
-        onClose={() => setApplyReviewJob(null)}
+        submitError={applyError}
+        onClose={() => {
+          setApplyReviewJob(null)
+          setApplyError('')
+        }}
         onSubmit={(coverLetter) => {
           if (applyReviewJob) {
             handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)
           }
         }}
       />
+
+      <Modal
+        isOpen={showSaveSearchModal}
+        onClose={handleCloseSaveSearch}
+        title="Save job search"
+        error={saveSearchError}
+        size="sm"
+      >
+        <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
+          <FormField
+            id="save-search-name"
+            label="Search name"
+            type="text"
+            maxLength={100}
+            required
+            placeholder="e.g. Remote React roles"
+            value={saveSearchName}
+            onChange={(e) => {
+              setSaveSearchName(e.target.value)
+              if (saveSearchError) setSaveSearchError('')
+            }}
+            className="app-input w-full"
+          />
+
+          <div className="rounded-card border border-hairline bg-surface-sunken p-3.5 text-caption text-ink-muted space-y-2">
+            <p className="font-semibold text-ink">Filters included</p>
+            {parsedSaveSearchSkills.length > 0 ? (
+              <div className="flex items-start justify-between gap-2">
+                <span className="shrink-0">Skills (all required):</span>
+                <div
+                  className="flex flex-wrap justify-end gap-1.5"
+                  data-testid="save-search-skill-tags"
+                >
+                  {parsedSaveSearchSkills.map((skill) => (
+                    <span
+                      key={skill.toLowerCase()}
+                      className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span>Keyword:</span>
+                <span className="text-right font-medium text-ink">{filters.q.trim() || 'Any'}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span>Location:</span>
+              <span className="text-right font-medium text-ink">{filters.location.trim() || 'Any'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Work type:</span>
+              <span className="text-right font-medium text-ink">{filters.work_type || 'All'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Sort:</span>
+              <span className="text-right font-medium text-ink">{filters.sort || 'recent'}</span>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 text-caption text-ink cursor-pointer">
+            <input
+              type="checkbox"
+              checked={saveSearchAlerts}
+              onChange={(e) => setSaveSearchAlerts(e.target.checked)}
+              className="mt-0.5 rounded border-hairline text-primary-600 focus:ring-primary-500"
+            />
+            <span>
+              Notify me in the bell when new matching jobs are approved
+            </span>
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleCloseSaveSearch}
+              disabled={savingSearch}
+              className="app-btn-secondary app-btn-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingSearch || !saveSearchName.trim()}
+              className="app-btn-primary app-btn-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {savingSearch ? 'Saving...' : 'Save search'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>

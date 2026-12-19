@@ -24,10 +24,6 @@ _LLM_TIMEOUT_S = 6
 _BATCH_EXPLANATION_MAX_TOKENS = 750
 _COMBINED_EXPLANATION_MAX_TOKENS = 350
 
-# Cosine similarity thresholds for semantic skill classification
-_STRONG_MATCH_THRESHOLD = 0.72
-_PARTIAL_MATCH_THRESHOLD = 0.50
-
 
 # ---------------------------------------------------------------------------
 # Prompt builders (shared by single, batched, and combined LLM paths)
@@ -197,12 +193,11 @@ def _try_opencode_once(
 # ---------------------------------------------------------------------------
 
 
-def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
+def _offline_explanation_with_embeddings(applicant, job) -> str:
     """Build an offline explanation from the skill overlap.
 
     Fully offline — no provider, no embedding call, and no database read: the stored
-    applicant vectors are a ranking cache, not explanation input. ``db`` is kept in the
-    signature because the caller has one.
+    applicant vectors are a ranking cache, not explanation input.
     """
     # Step 1: collect job skills
     job_skills = profile_view.skill_names(job.required_skills)
@@ -234,10 +229,10 @@ def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
     return f"{sentence1} {sentence2}"
 
 
-def _safe_offline_explanation(applicant, job, db=None) -> tuple[str, str]:
+def _safe_offline_explanation(applicant, job) -> tuple[str, str]:
     """Run deterministic offline explanation with a safe last-resort sentence."""
     try:
-        explanation = _offline_explanation_with_embeddings(applicant, job, db=db)
+        explanation = _offline_explanation_with_embeddings(applicant, job)
         return explanation, "offline_fallback"
     except Exception as e:
         logger.error(f"Offline fallback explainer crashed: {e}")
@@ -302,7 +297,7 @@ def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None
         logger.warning(f"{adapter.name} explanation failed once — moving on immediately")
 
     # 2. Offline fallback — fires immediately, no further LLM attempts
-    return _safe_offline_explanation(applicant, job, db=db)
+    return _safe_offline_explanation(applicant, job)
 
 
 def generate_explanations_batch(
@@ -351,7 +346,7 @@ def generate_explanations_batch(
 
     for job, _breakdown in items:
         if job.id not in results:
-            results[job.id] = _safe_offline_explanation(applicant, job, db=db)
+            results[job.id] = _safe_offline_explanation(applicant, job)
 
     return results
 
@@ -397,7 +392,7 @@ def generate_combined_match_explanations(
         explanation = raw_explanation.strip().strip('"')
         explanation_source = "opencode"
     else:
-        explanation, explanation_source = _safe_offline_explanation(applicant, job, db=db)
+        explanation, explanation_source = _safe_offline_explanation(applicant, job)
 
     raw_reasons = parsed.get("employer_reasons") if parsed else None
     raw_gaps = parsed.get("employer_gaps") if parsed else None
@@ -423,62 +418,3 @@ def generate_combined_match_explanations(
         "employer_gaps": employer_gaps,
         "employer_analysis_source": employer_analysis_source,
     }
-
-
-def generate_employer_match_analysis(applicant, job, breakdown, db=None) -> dict:
-    """Generate structured recruiter analysis. The LLM is tried EXACTLY ONCE.
-
-    Falls back immediately to the offline skill-string analysis if the LLM fails.
-    """
-    candidate_skills = profile_view.skill_names(profile_view.skill_entries(applicant))
-    candidate_skills_str = ", ".join(list(dict.fromkeys(candidate_skills))[:20])
-
-    job_skills = profile_view.skill_names(job.required_skills)
-    job_skills_str = ", ".join(list(dict.fromkeys(job_skills))[:20])
-
-    prompt = f"""You are an expert recruiter and talent acquisition assistant.
-Analyze the candidate's profile against the job posting and provide a structured matching analysis for the employer.
-
-Candidate profile:
-- Display Name: {applicant.display_name}
-- Skills: {candidate_skills_str or "None listed"}
-
-Job posting:
-- Title: {job.title}
-- Required Skills: {job_skills_str or "None listed"}
-- Min Experience: {job.min_experience_years if job.min_experience_years is not None else 0} years
-
-Score breakdown:
-- Skills Score: {breakdown.get("combined_skill_score", breakdown.get("skills_score", 0.0))}
-- Experience Fit: {breakdown.get("experience_fit", breakdown.get("experience_score", 0.0))}
-
-Based on this, generate a JSON object with exactly two fields:
-1. "reasons": A 2-sentence AI-generated summary of why this candidate matches the job. Use "The candidate has..." perspective. 40-50 words.
-2. "gaps": A 1-2 sentence callout of missing skills or areas to probe. Constructive and professional.
-
-Respond ONLY with a valid JSON object:
-{{
-  "reasons": "string",
-  "gaps": "string"
-}}
-"""
-
-    # Explanation provider (single configured primary) — tried exactly once.
-    for adapter, _model in llm_router.ordered_adapters("explanation"):
-        if adapter.name == "opencode":
-            llm_result = _try_opencode_once(prompt)
-        else:
-            continue
-        if llm_result:
-            try:
-                parsed = llm_json.parse_json_object(llm_result)
-            except ValueError:
-                parsed = None
-            if parsed and "reasons" in parsed and "gaps" in parsed:
-                parsed["source"] = "opencode"
-                logger.info(f"Employer analysis generated via {adapter.name} (direct, 1 attempt)")
-                return parsed
-        logger.warning(f"{adapter.name} employer analysis failed once — moving on immediately")
-
-    # 2. Offline fallback — fires immediately
-    return _offline_employer_match_analysis(applicant, job)

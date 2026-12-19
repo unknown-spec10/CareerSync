@@ -1,14 +1,19 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
+import { loadStudentApplicant } from '../../../shared/api/queries'
+import { fetchCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, Search, X } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import Heading from '../../../shared/components/Heading'
 import CreateLearningPathDrawer from '../components/CreateLearningPathDrawer'
+import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import {
@@ -48,6 +53,7 @@ const MyLearningPathsPage = () => {
     // console.error on the losers. A ref guards synchronously, exactly like
     // the complete/restore guard above.
     const deleteInFlightRef = useRef(false)
+    const searchInputRef = useRef(null)
     const toast = useToast()
 
     useEffect(() => {
@@ -62,9 +68,12 @@ const MyLearningPathsPage = () => {
 
             if (!resolvedApplicantId) {
                 try {
-                    const profileRes = await api.get('/api/student/applicant')
-                    if (profileRes.data && profileRes.data.id) {
-                        resolvedApplicantId = profileRes.data.id
+                    const applicant = await fetchCachedQuery(
+                        CACHE_KEYS.studentApplicant,
+                        loadStudentApplicant
+                    )
+                    if (applicant && applicant.id) {
+                        resolvedApplicantId = applicant.id
                         secureStorage.setItem('db_applicant_id', String(resolvedApplicantId))
                     }
                 } catch (e) {
@@ -152,8 +161,9 @@ const MyLearningPathsPage = () => {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center min-h-screen">
-                <div className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
+            <div role="status" className="flex items-center justify-center min-h-screen">
+                <span className="sr-only">Loading learning paths...</span>
+                <div aria-hidden="true" className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
             </div>
         )
     }
@@ -185,9 +195,24 @@ const MyLearningPathsPage = () => {
     })
 
     const hasActiveFilters = Boolean(normalizedQuery) || statusFilter !== 'all'
+    const activeStatusLabel = STATUS_FILTERS.find((opt) => opt.value === statusFilter)?.label || ''
+    const pathsStatusMessage = loadError
+        ? ''
+        : activePaths.length === 0
+            ? 'No active learning paths yet.'
+            : filteredActivePaths.length === 0
+                ? statusFilter !== 'all' && normalizedQuery
+                    ? `No matching ${activeStatusLabel.toLowerCase()} learning paths for "${searchQuery.trim()}".`
+                    : statusFilter !== 'all'
+                        ? `No matching ${activeStatusLabel.toLowerCase()} learning paths.`
+                        : normalizedQuery
+                            ? `No matching learning paths for "${searchQuery.trim()}".`
+                            : 'No matching learning paths.'
+                : `Showing ${filteredActivePaths.length} ${filteredActivePaths.length === 1 ? 'learning path' : 'learning paths'}.`
 
     return (
         <div className="max-w-6xl mx-auto px-4 py-8">
+            <LiveRegion message={pathsStatusMessage} debounceMs={DEBOUNCE_DELAYS.INPUT} />
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8 border-b border-hairline pb-6">
                 <div>
                     <p className="eyebrow mb-2">Learning</p>
@@ -221,7 +246,7 @@ const MyLearningPathsPage = () => {
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
                     <Target className="w-16 h-16 text-ink-subtle mx-auto mb-4" />
-                    <h3 className="text-title text-ink mb-2">No Active Learning Paths Yet</h3>
+                    <Heading level={2} className="text-title text-ink mb-2">No Active Learning Paths Yet</Heading>
                     <p className="text-body text-ink-muted mb-6 max-w-md mx-auto">
                         Complete mock practices to compile structured skill gap analyses and interactive roadmaps.
                     </p>
@@ -252,19 +277,23 @@ const MyLearningPathsPage = () => {
                                 aria-hidden="true"
                             />
                             <input
+                                ref={searchInputRef}
                                 type="search"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 placeholder="Search by title or skill..."
                                 aria-label="Search learning paths"
-                                className="app-input-sm pl-10 pr-8"
+                                className="app-input-sm pl-10 pr-10 [&::-webkit-search-cancel-button]:appearance-none"
                             />
                             {searchQuery && (
                                 <button
                                     type="button"
-                                    onClick={() => setSearchQuery('')}
+                                    onClick={() => {
+                                        setSearchQuery('')
+                                        searchInputRef.current?.focus()
+                                    }}
                                     aria-label="Clear search"
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-subtle hover:text-ink"
+                                    className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex min-h-7 min-w-7 items-center justify-center rounded text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
                                 >
                                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
@@ -295,7 +324,7 @@ const MyLearningPathsPage = () => {
 
                     {filteredActivePaths.length === 0 ? (
                         <div className="surface-card border-dashed p-10 text-center">
-                            <h3 className="text-title text-ink mb-2">No matching learning paths</h3>
+                            <Heading level={2} className="text-title text-ink mb-2">No matching learning paths</Heading>
                             <p className="text-caption text-ink-muted mb-5">
                                 Try a different keyword or clear the active status filter.
                             </p>
@@ -335,14 +364,14 @@ const MyLearningPathsPage = () => {
                                                 </span>
                                             </div>
 
-                                            <h3 className="text-title text-ink mb-2 group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
+                                            <Heading level={2} className="text-title text-ink mb-2 group-hover:text-primary-700 dark:group-hover:text-primary-300 transition-colors">
                                                 <Link
                                                     to={`/dashboard/learning-path/${path.id}`}
                                                     className="hover:underline underline-offset-2"
                                                 >
                                                     {cardTitle}
                                                 </Link>
-                                            </h3>
+                                            </Heading>
 
                                             {path.priority_skills && path.priority_skills.length > 0 && (
                                                 <div className="mb-4">
@@ -380,7 +409,7 @@ const MyLearningPathsPage = () => {
                                                             aria-label="Mark learning path as completed"
                                                             disabled={pendingPathIds.has(path.id)}
                                                             aria-busy={pendingPathIds.has(path.id)}
-                                                            className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success hover:text-success transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                                                            className="p-1.5 rounded-card bg-success/10 hover:bg-success/20 border border-success/20 text-success-ink hover:text-success-ink transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                                                         >
                                                             <Check className="w-4 h-4" />
                                                         </button>
@@ -389,7 +418,7 @@ const MyLearningPathsPage = () => {
                                                         onClick={(e) => handleDeletePath(e, path.id)}
                                                         title="Delete learning path"
                                                         aria-label="Delete learning path"
-                                                        className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error hover:text-error transition-colors"
+                                                        className="p-1.5 rounded-card bg-error/10 hov-danger border border-error/20 text-error-ink hover:text-error-ink transition-colors"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
                                                     </button>

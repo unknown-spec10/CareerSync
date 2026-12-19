@@ -11,13 +11,23 @@ import os
 import sys
 from unittest.mock import MagicMock, patch
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select, update
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.core.time import utcnow
-from app.db import Applicant, Base, Employer, Job, JobApplication, JobRecommendation, User
+from app.db import (
+    Applicant,
+    Base,
+    Employer,
+    Job,
+    JobApplication,
+    JobRecommendation,
+    LLMParsedRecord,
+    User,
+)
+from app.learning.generator import _compute_missing_job_skills
 from app.recommendation import presentation as presentation_module
 from app.recommendation import service as service_module
 from app.recommendation.service import (
@@ -116,7 +126,7 @@ def test_split_sizes_per_purpose():
 
 
 def test_present_serves_the_list_once_without_a_duplicate_key():
-    out = service_module._present(1, mock_db_empty_employers(), make_reranked(12), "jobs")
+    out = service_module._present(mock_db_empty_employers(), make_reranked(12), "jobs")
 
     # The legacy full-list copy is gone; `recommended` + `more_matches` carry every row.
     assert "job_recommendations" not in out
@@ -139,20 +149,18 @@ def test_present_serves_the_list_once_without_a_duplicate_key():
 def test_present_more_matches_pagination():
     db = mock_db_empty_employers()
 
-    page = service_module._present(1, db, make_reranked(30), "jobs", more_offset=5, more_limit=5)
+    page = service_module._present(db, make_reranked(30), "jobs", more_offset=5, more_limit=5)
     assert [e["job_id"] for e in page["more_matches"]] == [16, 17, 18, 19, 20]
     assert page["more_offset"] == 5
     assert page["more_limit"] == 5
     assert page["more_total"] == 20
 
-    past_end = service_module._present(
-        1, db, make_reranked(30), "jobs", more_offset=99, more_limit=10
-    )
+    past_end = service_module._present(db, make_reranked(30), "jobs", more_offset=99, more_limit=10)
     assert past_end["more_matches"] == []
     assert past_end["more_total"] == 20
 
     clamped = service_module._present(
-        1, db, make_reranked(30), "jobs", more_offset=-3, more_limit=10**9
+        db, make_reranked(30), "jobs", more_offset=-3, more_limit=10**9
     )
     assert clamped["more_offset"] == 0
     assert clamped["more_limit"] == MORE_MATCHES_MAX_LIMIT
@@ -177,7 +185,7 @@ def _run_facade(n, purpose="jobs", **kwargs):
     ]
     captured = {}
 
-    def fake_rerank(app, scored, db, purpose="jobs", interview_score=None):
+    def fake_rerank(app, scored, purpose="jobs", interview_score=None):
         captured["purpose"] = purpose
         return [
             {
@@ -332,7 +340,7 @@ def _seed_route_db(rows: int):
         )
         jobs.append(job)
     db.commit()
-    return db, applicant, db.query(User).filter(User.id == 1).one(), jobs
+    return db, applicant, db.scalars(select(User).where(User.id == 1)).one(), jobs
 
 
 def _get_route(db, applicant, user, **kwargs) -> dict:
@@ -378,6 +386,7 @@ def test_route_entry_has_the_exact_public_key_set():
         "academic_met",
         "matched_skills",
         "partial_skills",
+        "missing_skills",
         "explanation",
         "explain",
         "status",
@@ -405,7 +414,9 @@ def test_route_entry_has_the_exact_public_key_set():
 def test_route_omits_internal_ml_keys_and_returns_plain_match_factors():
     """GET /api/recommendations maps raw score_breakdown to curated match_factors."""
     db, applicant, user, jobs = _seed_route_db(1)
-    rec = db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).one()
+    rec = db.scalars(
+        select(JobRecommendation).where(JobRecommendation.applicant_id == applicant.id)
+    ).one()
     rec.score_breakdown = {
         "tfidf_score": 0.72,
         "semantic_skill_score": 0.88,
@@ -707,8 +718,10 @@ def test_route_projects_job_application_columns_for_fetched_jobs_only():
 def test_route_tied_scores_paginate_deterministically():
     db, applicant, user, jobs = _seed_route_db(30)
     # Give all rows identical scores so tie-breaking by JobRecommendation.id is exercised.
-    db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).update(
-        {JobRecommendation.score: 80.0}
+    db.execute(
+        update(JobRecommendation)
+        .where(JobRecommendation.applicant_id == applicant.id)
+        .values({JobRecommendation.score: 80.0})
     )
     db.commit()
 
@@ -753,3 +766,74 @@ def test_route_serializes_job_timestamps_as_iso():
     assert rec_by_job_id[jobs[0].id]["expires_at"] == expires_top.isoformat()
     assert rec_by_job_id[jobs[20].id]["created_at"] == created_more.isoformat()
     assert rec_by_job_id[jobs[20].id]["expires_at"] is None
+
+
+def test_route_serializes_missing_skills_matching_generator_rules():
+    """GET /api/recommendations exposes missing_skills matching _compute_missing_job_skills."""
+    db, applicant, user, jobs = _seed_route_db(3)
+    jobs[0].required_skills = [
+        {"name": "Python"},
+        {"name": "System Design"},
+        "Docker",
+        {"name": "docker"},
+        {"name": "Kubernetes"},
+        "Redis",
+        "Kafka",
+        "Go",
+    ]
+    jobs[1].required_skills = [{"name": "Python"}, {"name": "React"}]
+    jobs[2].required_skills = [{"name": "PostgreSQL"}, {"name": "Airflow"}]
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={},
+            normalized={
+                "skills": [
+                    {"name": "Python 3"},
+                    {"name": "React.js"},
+                    {"name": "SQL"},
+                ]
+            },
+        )
+    )
+    db.commit()
+    db.expire_all()
+
+    payload = _get_route(db, applicant, user, purpose="browse")
+    entries = {
+        entry["job"]["id"]: entry for entry in payload["recommended"] + payload["more_matches"]
+    }
+
+    # Word-boundary match excludes Python ("Python 3"), deduplicates Docker, and caps at 5.
+    assert entries[jobs[0].id]["missing_skills"] == [
+        "System Design",
+        "Docker",
+        "Kubernetes",
+        "Redis",
+        "Kafka",
+    ]
+    # All required skills matched -> empty missing_skills list.
+    assert entries[jobs[1].id]["missing_skills"] == []
+    # Partial word ("SQL") must NOT falsely match "PostgreSQL" via word boundaries.
+    assert entries[jobs[2].id]["missing_skills"] == ["PostgreSQL", "Airflow"]
+
+    # Parity with generator._compute_missing_job_skills across all seeded jobs.
+    db.refresh(applicant)
+    for job in jobs:
+        assert entries[job.id]["missing_skills"] == _compute_missing_job_skills(job, applicant)
+
+
+def test_route_missing_skills_without_parsed_record_returns_required_skills_up_to_five():
+    db, applicant, user, jobs = _seed_route_db(1)
+    jobs[0].required_skills = ["Python", "SQL", "Docker", "Kubernetes", "Redis", "Kafka"]
+    db.commit()
+    db.expire_all()
+
+    payload = _get_route(db, applicant, user, purpose="browse")
+    assert payload["recommended"][0]["missing_skills"] == [
+        "Python",
+        "SQL",
+        "Docker",
+        "Kubernetes",
+        "Redis",
+    ]

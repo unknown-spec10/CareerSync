@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ResumeSection from './ResumeSection'
+import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 
 const baseProps = {
   resumeData: {
@@ -126,5 +127,110 @@ describe('ResumeSection (Multi-Resume Library)', () => {
 
     expect(screen.getByText(/resume library \(10 of 10\)/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /add resume/i })).toBeDisabled()
+  })
+
+  it('shows Export PDF for a manual profile with zero uploaded files', async () => {
+    const user = userEvent.setup()
+    const onOpenBuilderModal = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={{ resume_filename: null, summary: 'Manual profile summary.' }}
+          hasParsedResume
+          hasResumeFile={false}
+          onOpenUploadModal={vi.fn()}
+          onOpenBuilderModal={onOpenBuilderModal}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    const exportButtons = screen.getAllByRole('button', { name: /export pdf/i })
+    expect(exportButtons.length).toBeGreaterThanOrEqual(2)
+    await user.click(exportButtons[0])
+    expect(onOpenBuilderModal).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Build Resume in the empty state when no parsed profile exists', async () => {
+    const user = userEvent.setup()
+    const onStartManualBuild = vi.fn()
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          onOpenUploadModal={vi.fn()}
+          onStartManualBuild={onStartManualBuild}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    await user.click(screen.getByRole('button', { name: /build resume/i }))
+    expect(onStartManualBuild).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders #resume-summary when editing is true even if hasParsedResume is false', async () => {
+    const user = userEvent.setup()
+    const onSummaryChange = vi.fn()
+
+    const { container } = render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          editing
+          summaryDraft="Custom student summary."
+          onSummaryChange={onSummaryChange}
+          onOpenUploadModal={vi.fn()}
+          onStartManualBuild={vi.fn()}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    expect(container.querySelector('#resume-summary')).not.toBeNull()
+    const textarea = screen.getByLabelText('Professional summary')
+    expect(textarea).toHaveValue('Custom student summary.')
+    expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
+
+    await user.type(textarea, '!')
+    expect(onSummaryChange).toHaveBeenCalled()
+  })
+
+  it('shows starter-draft notice with a Clear action that clears and focuses the summary textarea', async () => {
+    const user = userEvent.setup()
+    const onSummaryChange = vi.fn()
+    const starterSummary = STARTER_ROLE_TEMPLATES[0].summary
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          editing
+          summaryDraft={starterSummary}
+          onSummaryChange={onSummaryChange}
+          onOpenUploadModal={vi.fn()}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText(/starter template draft/i)).toBeInTheDocument()
+    const clearBtn = screen.getByRole('button', { name: /^clear$/i })
+    await user.click(clearBtn)
+
+    expect(onSummaryChange).toHaveBeenCalledWith('')
+    expect(screen.getByLabelText('Professional summary')).toHaveFocus()
   })
 })

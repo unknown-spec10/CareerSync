@@ -195,7 +195,6 @@ export function tokenizeInline(text, options = {}) {
   )
 
   let match
-  // eslint-disable-next-line no-cond-assign
   while ((match = re.exec(input)) !== null) {
     if (match.index > last) {
       pushText(tokens, input.slice(last, match.index))

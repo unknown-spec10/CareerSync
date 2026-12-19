@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -142,7 +142,7 @@ def fixture_auth_client(db_session):
     state = {"user_id": STUDENT_ID}
 
     def override_user():
-        return db_session["db"].query(User).filter(User.id == state["user_id"]).first()
+        return db_session["db"].scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = _override_get_db(db_session)
     try:
@@ -208,9 +208,9 @@ def test_register_student_succeeds_without_employer_profile(anon_client, db_sess
     assert body["email"] == "freshstudent@example.com"
     assert body["role"] == "student"
     db = db_session["db"]
-    user = db.query(User).filter(User.email == "freshstudent@example.com").first()
+    user = db.scalars(select(User).where(User.email == "freshstudent@example.com")).first()
     assert user is not None
-    assert db.query(Employer).filter(Employer.user_id == user.id).first() is None
+    assert db.scalars(select(Employer).where(Employer.user_id == user.id)).first() is None
 
 
 # ------------------------------------------------------------------
@@ -230,7 +230,12 @@ def test_seed_admin_creates_once_and_is_idempotent(db_session):
 
     again = ensure_admin_user(db, "seededonce@example.com", "fakepassword123")
     assert again.id == created.id
-    assert db.query(User).filter(User.email == "seededonce@example.com").count() == 1
+    assert (
+        db.scalar(
+            select(func.count()).select_from(User).where(User.email == "seededonce@example.com")
+        )
+        == 1
+    )
 
 
 def test_seed_admin_from_env_uses_settings(db_session, monkeypatch):
@@ -413,14 +418,11 @@ def test_deactivate_then_reactivate_user(auth_client, db_session):
     assert resp.json()["is_active"] is True
 
     db = db_session["db"]
-    rows = (
-        db.query(AuditLog)
-        .filter(
-            AuditLog.action == "admin_user_active_update",
-            AuditLog.target_id == STUDENT_ID,
+    rows = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "admin_user_active_update", AuditLog.target_id == STUDENT_ID
         )
-        .all()
-    )
+    ).all()
     assert len(rows) >= 2
 
 
@@ -430,13 +432,10 @@ def test_noop_status_update_writes_no_audit_entry(auth_client, db_session):
     db = db_session["db"]
 
     def audit_count():
-        return (
-            db.query(AuditLog)
-            .filter(
-                AuditLog.action == "admin_user_active_update",
-                AuditLog.target_id == STUDENT_ID,
-            )
-            .count()
+        return db.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.action == "admin_user_active_update", AuditLog.target_id == STUDENT_ID)
         )
 
     before = audit_count()
@@ -515,7 +514,7 @@ def test_job_approve_from_pending(auth_client, db_session):
 
     db = db_session["db"]
     db.expire_all()
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
     assert job.status == "approved"
     assert job.reviewed_by == ADMIN_ID
 
@@ -524,11 +523,11 @@ def test_job_approve_from_pending(auth_client, db_session):
     assert again.status_code == 409
     assert again.json()["detail"] == "Job is not pending (current status: approved)"
 
-    audit = (
-        db.query(AuditLog)
-        .filter(AuditLog.action == "admin_job_approved", AuditLog.target_id == job_id)
-        .first()
-    )
+    audit = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "admin_job_approved", AuditLog.target_id == job_id
+        )
+    ).first()
     assert audit is not None
 
 
@@ -541,15 +540,15 @@ def test_job_reject_from_pending(auth_client, db_session):
 
     db = db_session["db"]
     db.expire_all()
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
     assert job.status == "rejected"
     assert job.rejection_reason == "no budget"
 
-    audit = (
-        db.query(AuditLog)
-        .filter(AuditLog.action == "admin_job_rejected", AuditLog.target_id == job_id)
-        .first()
-    )
+    audit = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "admin_job_rejected", AuditLog.target_id == job_id
+        )
+    ).first()
     assert audit is not None
     assert audit.details["reason"] == "no budget"
 
@@ -566,7 +565,7 @@ def test_job_reject_trims_whitespace_and_enforces_max_length(auth_client, db_ses
 
     db = db_session["db"]
     db.expire_all()
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
     assert job.status == "rejected"
     assert job.rejection_reason is None
 
@@ -676,7 +675,9 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    before = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
+    before = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+    ).first()
     before_balance = before.current_credits
 
     resp = auth_client.post(
@@ -701,7 +702,7 @@ def test_credit_adjust_reflected_in_balance_and_transactions(auth_client, db_ses
     assert newest["transaction_type"] == "bonus"
     assert newest["account_id"] == before.id
 
-    audit = db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").first()
+    audit = db.scalars(select(AuditLog).where(AuditLog.action == "admin_credit_adjust")).first()
     assert audit is not None
 
     # Negative adjustment that would overdraw must fail.
@@ -738,10 +739,12 @@ def test_first_grant_uses_applicant_id_resolved_from_user(auth_client, db_sessio
     db.add(applicant)
     db.commit()
     assert (
-        db.query(CreditTransaction)
-        .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
-        .filter(CreditAccount.applicant_id == applicant.id)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
+            .join(CreditAccount, CreditTransaction.account_id == CreditAccount.id)
+            .where(CreditAccount.applicant_id == applicant.id)
+        )
         == 0
     ), "this user has no prior transaction to derive an applicant id from"
 
@@ -770,7 +773,9 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     login_as(auth_client, ADMIN_ID)
     db = db_session["db"]
     applicant_id = db_session["applicant_id"]
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+    ).first()
     earned_before = account.total_earned
     spent_before = account.total_spent
     balance_before = account.current_credits
@@ -787,7 +792,9 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
     assert resp.json()["current_credits"] == balance_before - 10
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id).first()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+    ).first()
     assert account.current_credits == balance_before - 10
     assert account.total_earned == earned_before
     assert account.total_spent == spent_before + 10
@@ -801,11 +808,9 @@ def test_negative_credit_adjustment_keeps_lifetime_earned(auth_client, db_sessio
 def _premium_account(db_session, credits: int = 100) -> None:
     """Start from a balanced premium account so the 100 -> 60 cap loses exactly 40."""
     db = db_session["db"]
-    account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
-        .one()
-    )
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == db_session["applicant_id"])
+    ).one()
     account.is_premium = True
     account.weekly_credit_limit = 300
     account.current_credits = credits
@@ -818,8 +823,9 @@ def _downgraded_account(db_session) -> CreditAccount:
     db_session["db"].expire_all()
     return (
         db_session["db"]
-        .query(CreditAccount)
-        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
+        .scalars(
+            select(CreditAccount).where(CreditAccount.applicant_id == db_session["applicant_id"])
+        )
         .one()
     )
 
@@ -869,12 +875,11 @@ def test_a_second_downgrade_writes_zero_not_a_second_burn(auth_client, db_sessio
 
     account = _downgraded_account(db_session)
     assert account.total_spent == 40, "the second downgrade must not burn 40 again"
-    latest = (
-        db.query(CreditTransaction)
-        .filter(CreditTransaction.account_id == account.id)
+    latest = db.scalars(
+        select(CreditTransaction)
+        .where(CreditTransaction.account_id == account.id)
         .order_by(CreditTransaction.id.desc())
-        .first()
-    )
+    ).first()
     assert latest.transaction_type == "spend"
     assert latest.amount == 0
     assert latest.balance_after == 60
@@ -918,7 +923,7 @@ def test_admin_list_users_batches_applicant_lookup_queries(auth_client, db_sessi
 
     # Preload the admin user so get_current_user does not add an auth SELECT
     # to the endpoint query count.
-    admin_user = db.query(User).filter(User.id == ADMIN_ID).first()
+    admin_user = db.scalars(select(User).where(User.id == ADMIN_ID)).first()
     previous_override = app.dependency_overrides[get_current_user]
     app.dependency_overrides[get_current_user] = lambda: admin_user
 
@@ -960,10 +965,10 @@ def test_credit_transactions_exact_applicant_and_user_filtering_avoids_email_col
 ):
     """Exact applicant_id/user_id filtering prevents substring email collisions
     and returns live current_credits even when an account has zero transactions."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     db = db_session["db"]
-    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+    next_refill = datetime.now(UTC) + timedelta(days=7)
 
     ann = User(
         id=701,
@@ -1075,17 +1080,15 @@ def test_credit_transactions_exact_applicant_and_user_filtering_avoids_email_col
 
 def test_credit_transactions_search_escapes_like_wildcards(auth_client, db_session):
     """% and _ in search must match literal characters, not act as SQL LIKE wildcards."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import UTC, datetime, timedelta
 
     db = db_session["db"]
-    next_refill = datetime.now(timezone.utc) + timedelta(days=7)
+    next_refill = datetime.now(UTC) + timedelta(days=7)
 
     # Seed a transaction for the default student (student@example.com)
-    default_account = (
-        db.query(CreditAccount)
-        .filter(CreditAccount.applicant_id == db_session["applicant_id"])
-        .one()
-    )
+    default_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == db_session["applicant_id"])
+    ).one()
     db.add(
         CreditTransaction(
             account_id=default_account.id,

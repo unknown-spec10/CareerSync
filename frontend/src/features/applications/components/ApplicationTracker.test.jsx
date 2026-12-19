@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import ApplicationTracker, { mapStatusToColumn } from './ApplicationTracker'
+import ApplicationTracker, { formatInterviewDateTime, mapStatusToColumn } from './ApplicationTracker'
 
 // Same HTTP boundary convention as the rest of the suite: the shared api
 // module is mocked, never anything inside the component. The tracker is
@@ -313,5 +313,259 @@ describe('ApplicationTracker — status-change boundary', () => {
     expect(
       within(applied).queryByText('Excited to contribute to your Python platform team.')
     ).not.toBeInTheDocument()
+  })
+
+  it('displays submitted resume label between status and cover letter toggle with filename tooltip on hover', () => {
+    const withResume = [
+      {
+        id: 1,
+        application_id: 101,
+        job_id: 21,
+        job_title: 'Recommendation Systems Engineer',
+        company: 'Meta',
+        status: 'shortlisted',
+        cover_letter: 'Tailored note for Meta.',
+        upload_id: 5,
+        resume_label: 'ML & Systems Resume',
+        resume_filename: 'aarav_ml_systems_2026.pdf',
+      },
+    ]
+
+    renderTracker({ applications: withResume })
+
+    const interviewing = lane('Interviewing')
+    const statusEl = within(interviewing).getByText('Shortlisted')
+    const resumeTextEl = within(interviewing).getByText('Resume: ML & Systems Resume')
+    const coverLetterBtn = within(interviewing).getByRole('button', { name: /view cover letter/i })
+
+    expect(resumeTextEl.closest('[title]')).toHaveAttribute('title', 'aarav_ml_systems_2026.pdf')
+    expect(statusEl.compareDocumentPosition(resumeTextEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(resumeTextEl.compareDocumentPosition(coverLetterBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('falls back to resume_filename when resume_label is empty, preserves archived labels, and omits row for legacy no-upload cards', () => {
+    const mixedApps = [
+      {
+        id: 1,
+        application_id: 102,
+        job_id: 22,
+        job_title: 'Infra Engineer',
+        company: 'Google',
+        status: 'applied',
+        upload_id: 6,
+        resume_label: '',
+        resume_filename: 'infra_sre_resume.pdf',
+      },
+      {
+        id: 2,
+        application_id: 103,
+        job_id: 23,
+        job_title: 'Archived Resume Role',
+        company: 'Stripe',
+        status: 'interviewing',
+        upload_id: 7,
+        resume_label: 'Archived Backend Resume (2025)',
+        resume_filename: 'archived_backend_2025.pdf',
+      },
+      {
+        id: 3,
+        application_id: 104,
+        job_id: 24,
+        job_title: 'Legacy Role',
+        company: 'OldCorp',
+        status: 'offered',
+        upload_id: null,
+        resume_label: null,
+        resume_filename: null,
+      },
+    ]
+
+    renderTracker({ applications: mixedApps })
+
+    const applied = lane('Applied')
+    const fallbackEl = within(applied).getByText('Resume: infra_sre_resume.pdf')
+    expect(fallbackEl.closest('[title]')).toHaveAttribute('title', 'infra_sre_resume.pdf')
+
+    const interviewing = lane('Interviewing')
+    const archivedEl = within(interviewing).getByText('Resume: Archived Backend Resume (2025)')
+    expect(archivedEl.closest('[title]')).toHaveAttribute('title', 'archived_backend_2025.pdf')
+
+    const offered = lane('Offered')
+    expect(within(offered).getByText('Legacy Role')).toBeInTheDocument()
+    expect(within(offered).queryByText(/^Resume:/)).not.toBeInTheDocument()
+  })
+
+  it('renders External badge, formatted interview_date, stage selector, and Details & Notes controls', async () => {
+    const onStageChange = vi.fn()
+    const onOpenDetails = vi.fn()
+    const mixed = [
+      {
+        application_id: 201,
+        job_id: null,
+        is_external: true,
+        job_title: 'Software Engineer',
+        company: 'Linear',
+        status: 'interviewing',
+        interview_date: '2026-12-18T00:00:00',
+      },
+      {
+        application_id: 202,
+        job_id: 42,
+        is_external: false,
+        job_title: 'Platform Intern',
+        company: 'Acme Corp',
+        status: 'applied',
+        applied_at: '2026-12-12T00:00:00',
+      },
+    ]
+
+    renderTracker({ applications: mixed, onStageChange, onOpenDetails })
+
+    const interviewing = lane('Interviewing')
+    expect(within(interviewing).getByText('External')).toBeInTheDocument()
+    expect(within(interviewing).getByText('Interviewing • Dec 18')).toBeInTheDocument()
+
+    const applied = lane('Applied')
+    expect(within(applied).queryByText('External')).not.toBeInTheDocument()
+
+    const stageSelect = within(applied).getByRole('combobox', { name: /stage for platform intern/i })
+    await userEvent.selectOptions(stageSelect, 'interviewing')
+    expect(onStageChange).toHaveBeenCalledWith(mixed[1], 'interviewing')
+
+    await userEvent.click(within(interviewing).getByRole('button', { name: /details & notes/i }))
+    expect(onOpenDetails).toHaveBeenCalledWith(mixed[0])
+  })
+
+  it('shows Copy on expanded cover letters for all roles and Edit only on external roles', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+    const onOpenDetails = vi.fn()
+    const appsWithLetters = [
+      {
+        application_id: 301,
+        job_id: null,
+        is_external: true,
+        job_title: 'Product Engineer',
+        company: 'Linear',
+        status: 'applied',
+        cover_letter: 'External cover letter text.',
+      },
+      {
+        application_id: 302,
+        job_id: 55,
+        is_external: false,
+        job_title: 'Backend Intern',
+        company: 'Stripe',
+        status: 'interviewing',
+        cover_letter: 'Submitted internal cover letter.',
+      },
+    ]
+
+    renderTracker({ applications: appsWithLetters, onOpenDetails })
+
+    const applied = lane('Applied')
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    expect(within(applied).getByText('External cover letter text.')).toBeInTheDocument()
+    await userEvent.click(within(applied).getByRole('button', { name: /^copy$/i }))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('External cover letter text.')
+    await userEvent.click(within(applied).getByRole('button', { name: /^edit$/i }))
+    expect(onOpenDetails).toHaveBeenCalledWith(appsWithLetters[0])
+
+    const interviewing = lane('Interviewing')
+    await userEvent.click(within(interviewing).getByRole('button', { name: /view cover letter/i }))
+    expect(within(interviewing).getByText('Submitted internal cover letter.')).toBeInTheDocument()
+    expect(within(interviewing).getByRole('button', { name: /^copy$/i })).toBeInTheDocument()
+    expect(within(interviewing).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+  })
+
+  it('displays formatted interview date/time and keyboard-accessible calendar export actions on scheduled interviewing cards', () => {
+    const timed = [
+      {
+        application_id: 401,
+        job_id: null,
+        is_external: true,
+        job_title: 'Frontend Engineer',
+        company: 'Stripe',
+        status: 'interviewing',
+        interview_date: '2026-12-20T22:30:00',
+      },
+      {
+        application_id: 402,
+        job_id: 55,
+        is_external: false,
+        job_title: 'Unscheduled Role',
+        company: 'Acme',
+        status: 'interviewing',
+        interview_date: null,
+      },
+    ]
+
+    renderTracker({ applications: timed })
+
+    const interviewing = lane('Interviewing')
+    // Naive backend timestamps are UTC; assert against the same local formatter so the test holds in any timezone.
+    const expectedInterviewLabel = `Interviewing • ${formatInterviewDateTime('2026-12-20T22:30:00')}`
+    expect(within(interviewing).getByText(expectedInterviewLabel)).toBeInTheDocument()
+
+    const googleLink = within(interviewing).getByRole('link', {
+      name: 'Add Frontend Engineer interview to Google Calendar',
+    })
+    expect(googleLink).toHaveAttribute('target', '_blank')
+    expect(googleLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(googleLink.getAttribute('href')).toContain('calendar.google.com/calendar/render')
+
+    expect(
+      within(interviewing).getByRole('button', {
+        name: 'Download .ics file for Frontend Engineer interview',
+      })
+    ).toBeInTheDocument()
+
+    // Undated interviewing card does not render calendar export controls.
+    expect(
+      within(interviewing).queryByRole('link', {
+        name: /Add Unscheduled Role interview to Google Calendar/i,
+      })
+    ).toBeNull()
+  })
+
+it('announces cover letter copy success and failure via LiveRegion while keeping focus on Copy', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    renderTracker({
+      applications: [
+        {
+          application_id: 401,
+          job_id: 60,
+          job_title: 'Frontend Engineer',
+          company: 'Vercel',
+          status: 'applied',
+          cover_letter: 'Saved cover letter content.',
+        },
+      ],
+    })
+
+    const applied = lane('Applied')
+    const liveRegion = within(applied).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    const copyBtn = within(applied).getByRole('button', { name: /^copy$/i })
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Cover letter copied to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copied')
+    expect(copyBtn).toHaveFocus()
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copy failed')
+    expect(copyBtn).toHaveFocus()
   })
 })

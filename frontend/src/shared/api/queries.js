@@ -102,3 +102,85 @@ export const loadApplications = async () => {
     throw readFailure(err, 'Failed to load your applications')
   }
 }
+
+/**
+ * GET /api/student/applicant — the student's applicant record.
+ * A 404 means no applicant row exists yet (new account onboarding state),
+ * not a failed read, so it settles as null.
+ */
+export const loadStudentApplicant = async () => {
+  try {
+    const response = await api.get('/api/student/applicant')
+    return response.data ?? null
+  } catch (err) {
+    if (err?.response?.status === 404) return null
+    throw readFailure(err, 'Failed to load your profile')
+  }
+}
+
+/** GET /api/student/profile — the student's parsed resume and profile details. */
+export const loadStudentProfile = async () => {
+  try {
+    const response = await api.get('/api/student/profile')
+    return response.data ?? null
+  } catch (err) {
+    throw readFailure(err, 'Failed to load your resume details')
+  }
+}
+
+/**
+ * GET /api/student/resume/scorecard — the student's rule-based ATS scorecard.
+ * A 404 means nothing has been parsed yet, not a failed read, so it settles as null.
+ */
+export const loadResumeScorecard = async () => {
+  try {
+    const response = await api.get('/api/student/resume/scorecard')
+    return response.data ?? null
+  } catch (err) {
+    if (err?.response?.status === 404) return null
+    throw readFailure(err, 'Failed to load your ATS scorecard')
+  }
+}
+
+/**
+ * GET /api/recommendations/:profileId?more_limit=0 — top recommendations slice
+ * and remainder count for the student dashboard.
+ */
+export const loadDashboardRecommendations = async (profileId) => {
+  try {
+    const response = await api.get(`/api/recommendations/${profileId}?more_limit=0`)
+    const data = response.data || {}
+    const recommended = Array.isArray(data.recommended) ? data.recommended : []
+    const moreTotal =
+      data.more_total ?? (Array.isArray(data.more_matches) ? data.more_matches.length : 0)
+    return { recommended, moreTotal }
+  } catch (err) {
+    throw readFailure(err, 'Failed to load your recommendations')
+  }
+}
+
+/** GET /api/live-interview/history — the student's live mock interview sessions. */
+export const loadLiveInterviewHistory = async () => {
+  try {
+    const response = await api.get('/api/live-interview/history')
+    return Array.isArray(response.data) ? response.data : []
+  } catch (err) {
+    if (err?.response?.status === 404) return []
+    throw readFailure(err, 'Failed to load your interview history')
+  }
+}
+
+/** GET /api/student/notifications — persisted in-app job alert feed for students. */
+export const loadNotifications = async () => {
+  try {
+    const response = await api.get('/api/student/notifications')
+    const data = response.data
+    const notifications = Array.isArray(data?.notifications) ? data.notifications : []
+    const unread_count = typeof data?.unread_count === 'number'
+      ? data.unread_count
+      : notifications.filter((item) => !item.is_read).length
+    return { notifications, unread_count }
+  } catch (err) {
+    throw readFailure(err, 'Failed to load your notifications')
+  }
+}

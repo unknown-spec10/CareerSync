@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -7,19 +7,24 @@ import {
   Download,
   Eye,
   FileText,
+  Info,
   Pencil,
   Plus,
   ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
+import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
 import FileUploadButton from '../../../shared/components/FileUploadButton'
 import Spinner from '../../../shared/components/Spinner'
 import StatusBanner from '../../../shared/components/StatusBanner'
+import Heading from '../../../shared/components/Heading'
 import { resumeDownloadUrl } from '../../../shared/api/endpoints'
+import { isStarterTemplateSummary } from '../utils/resumeTemplates'
 import ScorecardSection from './ScorecardSection'
 
 const formatUploadDate = (iso) => {
@@ -56,6 +61,14 @@ export default function ResumeSection({
   hasActiveUploadStatus = false,
   onUpload,
   onOpenUploadModal,
+  onOpenBuilderModal,
+  onStartManualBuild,
+  onImportLinkedIn,
+  importingLinkedIn = false,
+  editing = false,
+  summaryDraft = '',
+  onSummaryChange,
+  onEditSuggestion,
   resumeLibrary = null,
   onRenameResume,
   onSetPrimaryResume,
@@ -72,6 +85,15 @@ export default function ResumeSection({
   const [renamingId, setRenamingId] = useState(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
+  const summaryTextareaRef = useRef(null)
+
+  const isStarterSummary = editing && isStarterTemplateSummary(summaryDraft)
+  const showSummarySection = !loadingResumeData && (editing || Boolean(resumeData?.summary))
+
+  const handleClearSummary = () => {
+    onSummaryChange?.('')
+    summaryTextareaRef.current?.focus()
+  }
 
   const isServerProcessing = parseStatus === 'processing'
   const isServerFailed = parseStatus === 'failed'
@@ -103,6 +125,7 @@ export default function ResumeSection({
   }, [resumeLibrary?.resumes, hasResumeFile, resumeData])
 
   const atCap = libraryItems.length >= maxResumes
+  const isPreviewPanelOpen = Boolean(preview?.data?.showPreview && preview.data.previewUrl)
 
   const resumeBanner = (() => {
     if (statusMessage) {
@@ -211,9 +234,29 @@ export default function ResumeSection({
           <div className="w-8 h-8 rounded-pill bg-primary-500/10 flex items-center justify-center">
             <FileText className="w-4 h-4 text-primary-600 dark:text-primary-400" aria-hidden="true" />
           </div>
-          <h3 className="app-section-title">Resume</h3>
+          <Heading level={2} variant="section">Resume</Heading>
         </div>
-        {hasParsedResume && renderAddButton('Add Resume')}
+        {hasParsedResume && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenBuilderModal && (
+              <button
+                type="button"
+                onClick={onOpenBuilderModal}
+                disabled={uploadBusy}
+                title={
+                  atCap
+                    ? `Library at ${maxResumes}-resume limit — you can still preview tailored PDFs`
+                    : undefined
+                }
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>Export PDF</span>
+              </button>
+            )}
+            {renderAddButton('Add Resume')}
+          </div>
+        )}
       </div>
 
       {/* Master Profile Protection Banner */}
@@ -253,10 +296,11 @@ export default function ResumeSection({
         <div className="space-y-6">
           {/* Resume Library List */}
           <div>
+            <Disclosure open={isPreviewPanelOpen}>
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h4 className="text-caption font-semibold uppercase tracking-wide text-ink-muted">
+              <Heading level={3} className="text-caption font-semibold uppercase tracking-wide text-ink-muted">
                 Resume Library ({libraryItems.length} of {maxResumes})
-              </h4>
+              </Heading>
               {atCap && (
                 <span className="text-caption text-warning-ink font-medium">
                   Library full — remove a resume to add another
@@ -336,9 +380,9 @@ export default function ResumeSection({
                               </form>
                             ) : (
                               <div className="flex flex-wrap items-center gap-2">
-                                <h5 className="text-body font-semibold text-ink break-words">
+                                <Heading level={4} className="text-body font-semibold text-ink break-words">
                                   {item.label || item.file_name}
-                                </h5>
+                                </Heading>
                                 {item.is_primary && (
                                   <span className="inline-flex items-center rounded-pill bg-primary-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
                                     Primary
@@ -365,8 +409,8 @@ export default function ResumeSection({
                             </button>
                           )}
 
-                          <button
-                            type="button"
+                          <DisclosureTrigger
+                            expanded={Boolean(isPreviewActive)}
                             onClick={() => preview.toggle(item.id)}
                             disabled={preview.loading}
                             aria-busy={preview.loading && isPreviewActive}
@@ -380,7 +424,7 @@ export default function ResumeSection({
                                   ? 'Preparing…'
                                   : 'View Preview'}
                             </span>
-                          </button>
+                          </DisclosureTrigger>
 
                           <a
                             href={resumeDownloadUrl(item.id)}
@@ -439,13 +483,26 @@ export default function ResumeSection({
                     />
                   </div>
                   <div>
-                    <h4 className="text-caption font-semibold text-ink">No resume file attached</h4>
+                    <Heading level={3} className="text-caption font-semibold text-ink">No resume file attached</Heading>
                     <p className="text-caption text-ink-muted mt-0.5">
-                      Upload a PDF, DOCX, or TXT file to enable resume preview, download, and full formatting checks.
+                      Generate an ATS-ready PDF directly from your CareerSync profile or upload an external PDF, DOCX, or TXT file.
                     </p>
                   </div>
                 </div>
-                {renderAddButton('Upload Resume')}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onOpenBuilderModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenBuilderModal}
+                      disabled={uploadBusy}
+                      className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>Export PDF</span>
+                    </button>
+                  )}
+                  {renderAddButton('Upload Resume')}
+                </div>
               </div>
             )}
 
@@ -459,19 +516,18 @@ export default function ResumeSection({
               </p>
             )}
 
-            {preview?.data?.showPreview && preview.data.previewUrl && (
-              <div className="app-reveal mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs">
-                <iframe
-                  src={preview.data.previewUrl}
-                  className="w-full h-[600px] border-none bg-surface-sunken"
-                  title="Resume Preview"
-                />
-              </div>
-            )}
+            <DisclosurePanel className="app-reveal mt-4 rounded-card border border-hairline overflow-hidden bg-surface-sunken shadow-soft-xs">
+              <iframe
+                src={preview?.data?.previewUrl}
+                className="w-full h-[600px] border-none bg-surface-sunken"
+                title="Resume Preview"
+              />
+            </DisclosurePanel>
+            </Disclosure>
           </div>
 
           {/* Master Profile ATS Score Card Sub-section */}
-          {hasParsedResume && (
+          {(scorecard?.data || (scorecard?.error && !scorecard?.loading)) && (
             <div className="pt-6 border-t border-hairline space-y-6">
               <ScorecardSection
                 scorecard={scorecard.data}
@@ -482,14 +538,9 @@ export default function ResumeSection({
                 recommendations={recommendations}
                 onRetry={onScorecardRetry}
                 headingRef={scorecardHeadingRef}
+                onEditSuggestion={onEditSuggestion}
+                onExportTailoredPdf={onOpenBuilderModal}
               />
-
-              {resumeData?.summary && (
-                <div>
-                  <h4 className="font-bold text-ink mb-3">Summary</h4>
-                  <p className="text-body text-ink-muted">{resumeData.summary}</p>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -507,9 +558,72 @@ export default function ResumeSection({
           <p className="text-body text-ink-muted mb-6">
             {hasResumeFile
               ? 'Parsing can take a moment. Upload again if it never finishes, or refresh this page.'
-              : 'Upload your resume (PDF, DOCX or TXT) to extract your skills, education and ATS scorecard.'}
+              : 'Upload your resume (PDF, DOCX or TXT), import a LinkedIn PDF, or build one directly in CareerSync.'}
           </p>
-          {renderAddButton('Upload Resume')}
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {renderAddButton('Upload Resume')}
+            {onStartManualBuild && !editing && (
+              <button
+                type="button"
+                onClick={onStartManualBuild}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
+              >
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                <span>Build Resume</span>
+              </button>
+            )}
+            {onImportLinkedIn && (
+              <FileUploadButton
+                accept=".pdf"
+                onChange={onImportLinkedIn}
+                disabled={importingLinkedIn || uploadBusy}
+                aria-label="Import LinkedIn PDF"
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <FileText className="w-4 h-4" aria-hidden="true" />
+                <span>{importingLinkedIn ? 'Importing…' : 'Import LinkedIn PDF'}</span>
+              </FileUploadButton>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showSummarySection && (
+        <div id="resume-summary" className="mt-6 pt-6 border-t border-hairline scroll-mt-24">
+          <Heading level={3} variant="subsection" className="mb-2">Summary</Heading>
+          {editing && onSummaryChange ? (
+            <div className="space-y-2.5">
+              {isStarterSummary && (
+                <div
+                  role="status"
+                  className="flex items-center justify-between gap-3 rounded-card border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-caption text-warning-ink"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Info className="h-4 w-4 shrink-0 text-warning-ink" aria-hidden="true" />
+                    <p>Starter template draft — customize before saving to your profile or exporting a PDF.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearSummary}
+                    className="shrink-0 rounded px-2 py-1 text-caption font-semibold text-warning-ink hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+              <textarea
+                ref={summaryTextareaRef}
+                rows={3}
+                value={summaryDraft}
+                onChange={(e) => onSummaryChange(e.target.value)}
+                placeholder="Write a concise 2-3 sentence professional summary highlighting your target role, skills, and impact..."
+                aria-label="Professional summary"
+                className="app-textarea w-full text-body"
+              />
+            </div>
+          ) : (
+            <p className="text-body text-ink-muted">{resumeData.summary}</p>
+          )}
         </div>
       )}
 

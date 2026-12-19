@@ -15,7 +15,7 @@ accept unauthenticated traffic; the SPA is public and the API is guarded by JWT.
 
 | Service | Image | Where the image lives | Why there |
 |---|---|---|---|
-| `careersync-api` | `backend/Dockerfile` | Docker Hub `docker.io/<DOCKERHUB_USERNAME>/careersync-api` | Existing Docker Hub registry retained by owner decision; the release workflow builds and pushes SHA-tagged and `latest` images directly with Docker Hub credentials. |
+| `careersync-api` | `backend/Dockerfile` | Docker Hub `docker.io/<DOCKERHUB_USERNAME>/careersync-api` | Existing Docker Hub registry retained by owner decision; the release workflow builds and pushes immutable commit-SHA-tagged images directly with Docker Hub credentials and deploys by `@sha256:` digest (without updating a mutable `latest` tag). |
 | `careersync-web` | `frontend/Dockerfile` | Artifact Registry `${REGION}-docker.pkg.dev/${PROJECT}/careersync/web` | Same Artifact Registry repository, built with `VITE_API_URL` baked in and deployed by immutable `@sha256:` digest. |
 
 Both containers listen on **8080**. `PORT` is injected by Cloud Run and must never be set by
@@ -90,11 +90,16 @@ Run these bootstrap steps once per GCP project with an administrator identity:
 
 ## Release procedure
 
-Cloud Run releases run through `.github/workflows/release-cloudrun.yml` on either:
+Cloud Run releases run through `.github/workflows/release-cloudrun.yml` by manually triggering
+`workflow_dispatch` in GitHub Actions:
 
-- manually triggering `workflow_dispatch` in GitHub Actions (with `environment=demo` and an
-  optional `dry_run` toggle to run verification, builds, and attestations without shifting
-  traffic).
+- **Live release (`dry_run=false`, `environment=demo`)** — allowed only from `refs/heads/master`
+  (dispatching from any other branch fails fast in `validate-release-guard` before image builds or
+  pushes). Runs verification, pushes immutable commit-SHA images, publishes Web provenance
+  attestations, and executes the traffic-gated Cloud Run rollout by `@sha256:` digest.
+- **Dry run (`dry_run=true`)** — allowed from any branch. Runs backend and frontend verification
+  and builds both container images locally (`push=false`) without Docker Hub or GCP logins,
+  registry pushes, provenance attestations, release manifest uploads, or deployment.
 
 ### Local verification parity
 
@@ -134,21 +139,30 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 
 ### Pipeline stages
 
-1. **Pre-release verification (`verify-backend`, `verify-frontend`)** — run with
-   read-only `contents: read` permissions. `verify-backend` calls
+1. **Branch guard and pre-release verification (`validate-release-guard`, `verify-backend`, `verify-frontend`)** —
+   run with read-only `contents: read` permissions. `validate-release-guard` blocks live releases
+   (`dry_run=false`) from any branch other than `refs/heads/master`. `verify-backend` calls
    `.github/workflows/_verify-backend.yml` on Python 3.11 with `backend/requirements-dev.lock`,
    lockfile drift verification, Ruff checks, and the full backend test suite (including
-   `tests/test_docs.py`). Any failure in backend verification or any frontend gate (lint, unit tests,
-   static UI-feedback audit, browser failure-mode audit, Playwright E2E smoke, build) blocks
-   image builds and deployment. CI runs the same checks on every PR and push to `master`.
-2. **Parallel image build (`build-api`, `build-web`)** - `build-api` logs in to Docker Hub,
-   builds the `linux/amd64` API image with commit-SHA and `latest` tags, and pushes it to
-   `docker.io/<DOCKERHUB_USERNAME>/careersync-api`; `build-web` authenticates to GCP via
-   Workload Identity Federation (`google-github-actions/auth`), builds with `provenance: true`
-   and `sbom: true`, pushes to Artifact Registry, and publishes verifiable provenance via
+   `tests/test_docs.py`). `verify-frontend` calls `.github/workflows/_verify-frontend.yml`,
+   running `frontend-checks` (lint, unit tests, static UI-feedback audit, build) and cached
+   `frontend-browser-checks` (browser failure-mode audit, build, Playwright E2E smoke) in
+   parallel. Any failure in backend or frontend verification blocks image builds and
+   deployment. CI (`.github/workflows/ci.yml`) shares both reusable workflows on every PR and
+   push to `master`.
+2. **Parallel image build (`build-api`, `build-web`)** — on live `master` releases
+   (`dry_run=false`), `build-api` logs in to Docker Hub, builds the `linux/amd64` API image with an
+   immutable commit-SHA tag only (no mutable `latest` tag), and pushes it to
+   `docker.io/<DOCKERHUB_USERNAME>/careersync-api`; `build-web` authenticates to GCP via Workload
+   Identity Federation (`google-github-actions/auth`), builds with `provenance: true` and
+   `sbom: true`, pushes to Artifact Registry, and publishes verifiable provenance via
    `actions/attest-build-provenance`. Both upload distinct manifest artifacts
    (`api-release-manifest-${GITHUB_SHA}` and `web-release-manifest-${GITHUB_SHA}`) with SHA-256
-   digests and checksums.
+   digests and checksums. On dry runs (`dry_run=true`, any branch), both jobs skip `demo`
+   environment binding, registry/GCP logins, pushes (`push=false`), provenance attestations, and
+   manifest uploads—building `backend/Dockerfile` and `frontend/Dockerfile` locally (using
+   `vars.API_URL` or `https://dry-run.invalid` for `VITE_API_URL`) and emitting a local dry-run
+   step summary.
 3. **Config file (`deploy/cloudrun/deploy.sh`)** — writes the API env file under
    `deploy/cloudrun/.generated/` (gitignored, regenerated on every run) from committed non-secret defaults in
    `deploy/cloudrun/config.demo.yaml` merged with non-secret GitHub Environment variables (or
@@ -174,12 +188,17 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    script exits non-zero rather than leaving a broken revision live.
 7. **Web deploy** — deploys the pre-built `@sha256:` web image (built with
    `--build-arg VITE_API_URL=<api url>`) through the same traffic-gated canary rollout.
-8. **Follow-up revision** — if either service URL changed, the API is updated once more so
-   `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin.
+8. **Follow-up revision** — if either service URL changed, the API env file is rewritten so
+   `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin and deployed through the
+   same traffic-gated canary rollout (`--no-traffic`, `/health` and `/health/deep` canary probes,
+   traffic shift, post-shift verification, and rollback).
 9. **Release manifest** — writes `release-<tag>.json` and its `release-<tag>.json.sha256`
    checksum under `deploy/cloudrun/.generated/` (gitignored) recording the release tag, UTC
    timestamp, git commit, deployed `@sha256` image digests, and Cloud Run revision names. No
-   secrets or `.env` values are written to the manifest. Verify a manifest locally with:
+   secrets or `.env` values are written to the manifest. In CI, `deploy-cloudrun` uploads both
+   files as the `cloudrun-release-manifest-${GITHUB_SHA}` workflow artifact so operators can
+   download and verify the exact deployed revisions after the runner exits. Verify a manifest
+   locally with:
 
    ```bash
    (cd deploy/cloudrun/.generated && sha256sum -c release-<tag>.json.sha256)

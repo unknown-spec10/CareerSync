@@ -6,6 +6,7 @@ voice path. Mounted on the legacy ``/api/interview`` prefix by router.py.
 """
 
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -13,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from ..auth import require_role
 from ..config import MAX_FILE_SIZE_MB, settings
 from ..core.llm_router import llm_router
+from ..db import User
 from ..routers.deps import rate_limit, validate_file_size
 
 logger = logging.getLogger(__name__)
@@ -28,8 +30,8 @@ TRANSCRIBE_RATE_LIMIT_WINDOW_SECONDS = 60
 @router.post("/transcribe")
 async def transcribe_audio(
     request: Request,
-    audio: UploadFile = File(...),
-    current_user=Depends(require_role("student")),
+    audio: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """
     Transcribe raw microphone audio chunks into text using the configured

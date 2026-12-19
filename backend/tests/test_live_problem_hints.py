@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.live_interview.problems import (  # noqa: E402
+    BEHAVIORAL,
     CASE_IDS,
     DISCUSSION,
     PROBLEMS,
@@ -32,7 +33,6 @@ from app.live_interview.problems import (  # noqa: E402
     ROLE_FAMILIES,
     best_problem_for_role,
     infer_families,
-    match_problem_slug,
     problem_in_band,
     rank_problems,
     recommended_mode,
@@ -41,7 +41,7 @@ from app.live_interview.problems import (  # noqa: E402
 
 def test_every_problem_declares_real_tags():
     for slug, spec in PROBLEMS.items():
-        assert spec["mode"] in {"coding", DISCUSSION}, slug
+        assert spec["mode"] in {"coding", DISCUSSION, BEHAVIORAL}, slug
         assert spec["role_families"], slug
         assert set(spec["role_families"]) <= set(ROLE_FAMILIES), slug
         assert spec["skills"], slug
@@ -51,8 +51,10 @@ def test_every_problem_declares_real_tags():
 def test_case_contract_covers_coding_only():
     coding = {slug for slug, spec in PROBLEMS.items() if spec["mode"] == "coding"}
     discussion = {slug for slug, spec in PROBLEMS.items() if spec["mode"] == DISCUSSION}
+    behavioral = {slug for slug, spec in PROBLEMS.items() if spec["mode"] == BEHAVIORAL}
     assert set(CASE_IDS) == coding
     assert discussion, "the bank ships at least one discussion scenario"
+    assert len(behavioral) == 6, "the bank ships six curated behavioral STAR scenarios"
 
 
 def test_ranking_names_the_tags_it_matched():
@@ -83,10 +85,17 @@ def test_no_tag_match_falls_back_to_the_canonical_order():
 
 def test_matching_is_whole_token_not_substring():
     # "therapist" contains "api" as a substring; no tag equals it.
-    assert match_problem_slug("Rapid Application Therapist") is None
+    assert (
+        best_problem_for_role(
+            {"title": "Rapid Application Therapist", "skills": ["Rapid Application Therapist"]}
+        )
+        is None
+    )
     assert best_problem_for_role({"title": "Rapid Application Therapist"}) is None
     # A whole token does fire, through the family alias.
-    assert match_problem_slug("API Gateway Engineer") in {"rate-limiter", "lru-cache"}
+    assert best_problem_for_role(
+        {"title": "API Gateway Engineer", "skills": ["API Gateway Engineer"]}
+    ) in {"rate-limiter", "lru-cache"}
 
 
 def test_family_inference_reads_titles_and_skills():
@@ -102,10 +111,16 @@ def test_role_catalog_is_valid_and_decides_the_default_mode():
         assert spec["skills"], name
     assert recommended_mode({"title": "Backend Engineer"}) == "coding"
     assert recommended_mode({"title": "Data Engineer"}) == "coding"
-    # A role that maps to no engineering family is better served by a
-    # spoken design conversation than by a coding screen.
-    assert recommended_mode({"title": "Product Manager"}) == DISCUSSION
+    # Explicit non-engineering roles can recommend behavioral; missing/unknown roles
+    # keep the existing discussion fallback.
+    assert recommended_mode({"title": "Product Manager"}) == BEHAVIORAL
+    assert recommended_mode({"title": "Product Designer"}) == BEHAVIORAL
     assert recommended_mode(None) == DISCUSSION
+    assert recommended_mode({"title": "Astronaut"}) == DISCUSSION
+    assert (
+        recommended_mode({"title": "Solutions Architect", "skills": ["distributed-systems"]})
+        == DISCUSSION
+    )
 
 
 def test_rank_problems_can_filter_to_one_mode():
@@ -114,6 +129,19 @@ def test_rank_problems_can_filter_to_one_mode():
     assert discussing and {row["mode"] for row in discussing} == {DISCUSSION}
     coding = rank_problems(role, mode="coding")
     assert coding and {row["mode"] for row in coding} == {"coding"}
+    behavioral = rank_problems(
+        {
+            "title": "Product Manager",
+            "role_families": ["generalist"],
+            "skills": ["priorities", "trade-offs"],
+        },
+        mode=BEHAVIORAL,
+    )
+    assert len(behavioral) == 6
+    assert {row["mode"] for row in behavioral} == {BEHAVIORAL}
+    assert behavioral[0]["id"] == "cross-functional-roadmap-conflict"
+    assert behavioral[0]["match_strength"] == "role"
+    assert "behavioral practice" in behavioral[0]["why"].lower()
 
 
 def test_compound_skill_tags_need_every_token():
@@ -170,8 +198,7 @@ def test_every_problem_sits_in_a_served_band():
 
 
 def test_empty_or_garbage_role_matches_nothing():
-    assert match_problem_slug("") is None
-    assert match_problem_slug(None) is None
-    assert match_problem_slug("!!! ...") is None
+    assert best_problem_for_role({"title": "", "skills": [""]}) is None
+    assert best_problem_for_role({"title": "!!! ...", "skills": ["!!! ..."]}) is None
     assert best_problem_for_role({}) is None
     assert best_problem_for_role(None) is None

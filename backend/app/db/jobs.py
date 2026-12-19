@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -13,8 +15,9 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
+    false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -42,7 +45,7 @@ class JobEmbedding(Base):
         DateTime, default=utcnow, onupdate=utcnow
     )
 
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 class JobEmbeddingsCache(Base):
@@ -59,7 +62,7 @@ class JobEmbeddingsCache(Base):
     )  # vector(384) via pgvector
     computed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 # ============================================================
@@ -112,18 +115,18 @@ class Job(Base):
     expires_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
-    employer: Mapped[Optional["Employer"]] = relationship("Employer", back_populates="jobs")
-    reviewer: Mapped[Optional["User"]] = relationship("User", foreign_keys=[reviewed_by])
-    meta: Mapped[Optional["JobMetadata"]] = relationship(
+    employer: Mapped[Employer | None] = relationship("Employer", back_populates="jobs")
+    reviewer: Mapped[User | None] = relationship("User", foreign_keys=[reviewed_by])
+    meta: Mapped[JobMetadata | None] = relationship(
         "JobMetadata", back_populates="job", uselist=False, cascade="all, delete-orphan"
     )
-    recommendations: Mapped[list["JobRecommendation"]] = relationship(
+    recommendations: Mapped[list[JobRecommendation]] = relationship(
         "JobRecommendation", back_populates="job", cascade="all, delete-orphan"
     )
-    applications: Mapped[list["JobApplication"]] = relationship(
-        "JobApplication", back_populates="job", cascade="all, delete-orphan"
+    applications: Mapped[list[JobApplication]] = relationship(
+        "JobApplication", back_populates="job", passive_deletes=True
     )
-    learning_paths: Mapped[list["LearningPath"]] = relationship(
+    learning_paths: Mapped[list[LearningPath]] = relationship(
         "LearningPath", back_populates="job", cascade="all, delete-orphan"
     )
 
@@ -150,7 +153,7 @@ class JobMetadata(Base):
     popularity: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Relationships
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="meta")
+    job: Mapped[Job | None] = relationship("Job", back_populates="meta")
 
 
 class JobRecommendation(Base):
@@ -196,10 +199,10 @@ class JobRecommendation(Base):
     fallback_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="job_recommendations"
     )
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="recommendations")
+    job: Mapped[Job | None] = relationship("Job", back_populates="recommendations")
 
     __table_args__ = (
         # One row per (applicant, job). Declared here so a fresh create_all database
@@ -229,8 +232,8 @@ class UserFeedback(Base):
     )  # 'click', 'apply', 'dismiss', 'save'
     timestamp: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
-    applicant: Mapped[Optional["Applicant"]] = relationship("Applicant")
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    applicant: Mapped[Applicant | None] = relationship("Applicant")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 class JobApplication(Base):
@@ -245,12 +248,18 @@ class JobApplication(Base):
     user_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
-    job_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    job_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     upload_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("uploads.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    external_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    external_company: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    external_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    salary_range: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    interview_date: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    student_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str | None] = mapped_column(
         Enum(
@@ -279,17 +288,25 @@ class JobApplication(Base):
     )
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="job_applications"
     )
-    user: Mapped[Optional["User"]] = relationship("User")
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="applications")
-    upload: Mapped[Optional["Upload"]] = relationship("Upload", foreign_keys=[upload_id])
+    user: Mapped[User | None] = relationship("User")
+    job: Mapped[Job | None] = relationship("Job", back_populates="applications")
+    upload: Mapped[Upload | None] = relationship("Upload", foreign_keys=[upload_id])
 
     __table_args__ = (
-        # Starts with applicant_id, so applicant-only lookups use it too; the
-        # retired single-column index added write amplification only.
-        UniqueConstraint("applicant_id", "job_id", name="uq_applicant_job_application"),
+        # Starts with applicant_id, so applicant-only lookups use it too; scoped
+        # to non-null job_id so external applications (job_id IS NULL) are
+        # unrestricted while duplicate internal applies still conflict.
+        Index(
+            "uq_applicant_job_application",
+            "applicant_id",
+            "job_id",
+            unique=True,
+            sqlite_where=text("job_id IS NOT NULL"),
+            postgresql_where=text("job_id IS NOT NULL"),
+        ),
         # Account-scoped tracking rows (bookmarks, external clicks, no-resume rows)
         # are unique per user/job; legacy rows without a user are left outside the
         # partial index until the backfill can assign one.
@@ -329,9 +346,72 @@ class HumanReview(Base):
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
-        "Applicant", back_populates="human_reviews"
-    )
-    reviewer: Mapped[Optional["User"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship("Applicant", back_populates="human_reviews")
+    reviewer: Mapped[User | None] = relationship(
         "User", back_populates="human_reviews", foreign_keys=[reviewer_id]
+    )
+
+
+class SavedSearch(Base):
+    """Named student job search filters with optional in-app alert subscription."""
+
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    q: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    work_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    sort: Mapped[str | None] = mapped_column(String(32), nullable=True, default="recent")
+    alerts_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+    user: Mapped[User | None] = relationship("User")
+
+    __table_args__ = (Index("ix_saved_searches_alerts_enabled", "alerts_enabled", "user_id"),)
+
+
+class JobAlertNotification(Base):
+    """Persisted in-app job alert notification for a student when a matching job is approved."""
+
+    __tablename__ = "job_alert_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    saved_search_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("saved_searches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
+    read_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+
+    user: Mapped[User | None] = relationship("User")
+    job: Mapped[Job | None] = relationship("Job")
+    saved_search: Mapped[SavedSearch | None] = relationship("SavedSearch")
+
+    __table_args__ = (
+        Index("uq_job_alert_notifications_user_job", "user_id", "job_id", unique=True),
+        Index(
+            "ix_job_alert_notifications_user_unread_created",
+            "user_id",
+            "is_read",
+            "created_at",
+        ),
     )

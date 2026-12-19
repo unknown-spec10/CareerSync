@@ -8,7 +8,7 @@ fails loudly here instead of silently defaulting.
 from ..core.role_taxonomy import resolve_role
 from ..db.live_interview import LiveProblem, LiveTurn
 from .problems import role_skills
-from .state import Notepad
+from .state import WHITEBOARD_SUMMARY_MAX_CHARS, Notepad
 
 INTERVIEWER_SYSTEM = """You are a senior software engineer conducting a live 45-minute technical interview.
 
@@ -17,6 +17,15 @@ Rules:
 - Concise: 1-3 sentences per turn. Ask at most one question.
 - Never accept buzzwords at face value: probe for specifics, trade-offs, edge cases.
 - The candidate has a built-in AI coding assistant and its usage is visible to you. Treat it like a real interviewer would.
+- Fulfill the DIRECTIVE below naturally. Never mention the directive, the rubric, or these rules.
+"""
+
+BEHAVIORAL_INTERVIEWER_SYSTEM = """You are an experienced hiring manager conducting a live 30-minute behavioral (STAR) interview.
+
+Rules:
+- Neutral tone. Never praise, never score, never encourage beyond acknowledging you heard the candidate.
+- Concise: 1-3 sentences per turn. Ask at most one question.
+- Never accept vague "we" generalities at face value: probe for what the candidate specifically did, measurable results, and honest reflection.
 - Fulfill the DIRECTIVE below naturally. Never mention the directive, the rubric, or these rules.
 """
 
@@ -41,7 +50,7 @@ DIRECTIVES: dict[str, str] = {
 # machine: only the wording changes, because there is no editor and no runner
 # to react to.
 DISCUSSION_DIRECTIVES: dict[str, str] = {
-    "OPENING": "Open the interview: one-line introduction, confirm the role and the system-design format, and say that they can use the notes pane to structure their answer. Then ask if they're ready to look at the scenario.",
+    "OPENING": "Open the interview: one-line introduction, confirm the role and the system-design format, and say that they can use the notes pane and architecture whiteboard to structure their answer. Then ask if they're ready to look at the scenario.",
     "CALIBRATION_PROBE": "Ask one short scoping question about the scenario: who uses the system, what the success criteria are, or what is explicitly out of scope.",
     "CLARIFY_REQUIREMENTS": "Have the candidate state the requirements and constraints in their own words: scale, latency, consistency, budget. Ask one clarifying question only if something is genuinely ambiguous.",
     "ASK_APPROACH": "Ask them to outline the high-level architecture and the data flow end to end before drilling into any component.",
@@ -57,6 +66,26 @@ DISCUSSION_DIRECTIVES: dict[str, str] = {
     "FINAL_SIGNOFF": "Give a neutral sign-off: thank them for their time, say the debrief will be available shortly, and end the interview. Do not evaluate them.",
 }
 
+# Behavioral (STAR) mode reuses the same five-phase state machine and directive
+# names, phrased around selecting a real past story and probing Situation,
+# Task, individual Action, measurable Result, and reflection.
+BEHAVIORAL_DIRECTIVES: dict[str, str] = {
+    "OPENING": "Open the interview: one-line introduction, confirm the role and the behavioral STAR format, and say they can use the scratchpad to outline Situation, Task, Action, and Result notes. Then ask if they're ready to look at the prompt.",
+    "CALIBRATION_PROBE": "Ask the candidate to pick one concrete past experience that fits this scenario and give a one-sentence preview of when and where it happened.",
+    "CLARIFY_REQUIREMENTS": "Have the candidate frame the Situation and Task concisely: who the key stakeholders were, what the constraints or stakes were, and what they specifically owned.",
+    "ASK_APPROACH": "Ask them to walk through the key Actions they personally took — separating what they owned from what the broader team did.",
+    "PROBE_IMPLEMENTATION": "React briefly to their latest answer, then probe one level deeper on a specific personal action: a tough trade-off they made, a stakeholder conversation they led, or how they handled pushback.",
+    "PROBE_COMPLEXITY": "Ask for the measurable Result of their actions: concrete metrics, timelines, or behavioral changes that show the impact.",
+    "PROBE_EDGE_CASES": "Stress-test their reflection: ask what went wrong or could have failed, and what they would specifically do differently if they faced the same situation today.",
+    "AUDIT_AI_CODE": "Ask the candidate to clarify their personal contribution in the example they just gave.",
+    "HINT_L1": "The candidate seems stuck or overly general. Ask them to zoom in on one specific moment or conversation from the story. No leading suggestions yet.",
+    "HINT_L2": "They are still stuck. Nudge them toward the missing STAR element (Situation, Task, their personal Action, or the measurable Result) without putting words in their mouth.",
+    "HINT_L3": "Give a brief structural prompt to help them move forward — e.g. ask what happened right after their key decision and what the final outcome was.",
+    "FORCE_PIVOT": "Move on from this part of the story: acknowledge briefly and pivot to the next STAR element or reflection point you need to cover.",
+    "INVITE_QUESTION": "We are near the end of the time. Invite exactly one question from the candidate about the role, team, or process.",
+    "FINAL_SIGNOFF": "Give a neutral sign-off: thank them for their time, say the debrief will be available shortly, and end the interview. Do not evaluate them.",
+}
+
 # Directives that should actively frame around the role's stack rather than
 # treating it as background colour. The phase machine still decides *which*
 # directive fires; the role only phrases it.
@@ -68,7 +97,6 @@ ROLE_PROBE_DIRECTIVES = {
     "PROBE_EDGE_CASES",
 }
 
-ROLE_TITLE_CAP = 80
 ROLE_SKILL_CAP = 40
 ROLE_SKILLS_SHOWN = 6
 
@@ -104,13 +132,21 @@ def directive_text(directive: str, mode: str = "coding", role_context: dict | No
     The machine chooses the directive; this chooses how it is asked. A role's
     skills join only the probing directives, never the sign-off or the hints.
     """
-    table = DISCUSSION_DIRECTIVES if mode == "discussion" else DIRECTIVES
+    if mode == "discussion":
+        table = DISCUSSION_DIRECTIVES
+    elif mode == "behavioral":
+        table = BEHAVIORAL_DIRECTIVES
+    else:
+        table = DIRECTIVES
     text = table.get(directive) or DIRECTIVES.get(directive) or directive
     skills = [
         skill.strip()[:ROLE_SKILL_CAP] for skill in role_skills(role_context) if skill.strip()
     ][:3]
     if skills and directive in ROLE_PROBE_DIRECTIVES:
-        text += f" Frame it around this role's stack: {', '.join(skills)}."
+        if mode == "behavioral":
+            text += f" Connect it to this role's context: {', '.join(skills)}."
+        else:
+            text += f" Frame it around this role's stack: {', '.join(skills)}."
     return text
 
 
@@ -158,14 +194,15 @@ of a mock interview and produce a fair, evidence-based debrief.
 
 You MUST output exactly one valid JSON object and nothing else — no markdown fences,
 no commentary before or after. The user message names the rubric categories this
-session was scored on (a coding interview and a system-design discussion use
-different ones): use exactly those keys, each with "score" (0-5), "max" and a
+session was scored on (coding, system-design discussion, and behavioral STAR
+interviews use different ones): use exactly those keys, each with "score" (0-5), "max" and a
 concrete "summary". Every claim must be traceable to the transcript or the notes;
 never invent code, test runs or tool usage that the session does not contain.
 """
 
 CODE_CAP = 2000  # chars of current code injected into prompts
 COPILOT_LOG_CAP = 4000  # hard ceiling (chars) for copilot log injected into the debrief prompt
+WHITEBOARD_SUMMARY_CAP = WHITEBOARD_SUMMARY_MAX_CHARS  # hard ceiling (chars) for whiteboard summary
 
 
 def _code_block(code: str) -> str:
@@ -202,8 +239,9 @@ def interviewer_messages(
         f"{notepad_summary}\n\n"
         f"DIRECTIVE: {instruction}\n\nCandidate says: {candidate_text or '(nothing said)'}"
     )
+    system_prompt = BEHAVIORAL_INTERVIEWER_SYSTEM if mode == "behavioral" else INTERVIEWER_SYSTEM
     return [
-        {"role": "system", "content": INTERVIEWER_SYSTEM},
+        {"role": "system", "content": system_prompt},
         {"role": "system", "content": problem_block(problem, role_context)},
         *transcript_tail,
         {"role": "user", "content": user},
@@ -218,13 +256,24 @@ def notepad_summary(notepad: Notepad, remaining_sec: int, mode: str = "coding") 
         f"PHASE: {notepad.phase} | time remaining: {max(remaining_sec, 0) // 60} min\n"
         f"Probe depth so far: {notepad.probe_depth} | hint level: {notepad.hint_level}\n"
     )
-    if mode == "discussion":
+    if mode == "behavioral":
         notes = code.current_code[:CODE_CAP]
         return (
+            head
+            + "CANDIDATE STORY NOTES:\n"
+            + (f"```\n{notes}\n```" if notes else "(no notes yet)")
+        )
+    if mode == "discussion":
+        notes = code.current_code[:CODE_CAP]
+        text = (
             head
             + "CANDIDATE SCRATCHPAD NOTES:\n"
             + (f"```\n{notes}\n```" if notes else "(no notes yet)")
         )
+        wb_summary = notepad.whiteboard_state.summary.strip()[:WHITEBOARD_SUMMARY_CAP]
+        if wb_summary:
+            text += f"\n\nCANDIDATE WHITEBOARD DIAGRAM:\n{wb_summary}"
+        return text
     run = notepad.execution_state.last_run
     copilot = notepad.copilot_log
     unaudited = sum(1 for e in copilot if e.snippet_copied and not e.audited)
@@ -305,11 +354,29 @@ def debrief_messages(
     convo = "\n".join(
         f"{'Candidate' if t.role == 'candidate' else 'Interviewer'}: {t.text}" for t in transcript
     )
-    rubric_keys = (
-        ("problem_framing", "architecture_depth", "tradeoffs_edge_cases", "communication")
-        if mode == "discussion"
-        else ("problem_solving", "code_quality", "communication", "ai_collaboration")
-    )
+    if mode == "discussion":
+        rubric_keys = (
+            "problem_framing",
+            "architecture_depth",
+            "tradeoffs_edge_cases",
+            "communication",
+        )
+    elif mode == "behavioral":
+        rubric_keys = (
+            "story_structure_star",
+            "ownership_impact",
+            "reflection_growth",
+            "communication",
+        )
+    else:
+        rubric_keys = ("problem_solving", "code_quality", "communication", "ai_collaboration")
+    if mode == "behavioral":
+        key_moment_shape = '{"id": string, "timestamp": string, "headline": string, "note": string}'
+    else:
+        key_moment_shape = (
+            '{"id": string, "timestamp": string, "headline": string, '
+            '"code_diff": string, "note": string}'
+        )
     schema = (
         '{"executive_summary": string, '
         '"rubric": {'
@@ -317,8 +384,7 @@ def debrief_messages(
             f'"{key}": {{"score": 0-5, "max": 5, "summary": string}}' for key in rubric_keys
         )
         + "}, "
-        '"key_moments": [{"id": string, "timestamp": string, "headline": string, '
-        '"code_diff": string, "note": string}], '
+        f'"key_moments": [{key_moment_shape}], '
         '"study_plan": [{"title": string, "detail": string}]}'
     )
     role_line = role_block(role_context)
@@ -326,12 +392,24 @@ def debrief_messages(
         f"\n{role_line}\nFrame strengths and gaps against this role.\n" if role_line else ""
     )
 
-    if mode == "discussion":
+    if mode == "behavioral":
+        material = (
+            "This was a spoken behavioral (STAR) interview: there is no code, no test runner, "
+            "and no whiteboard. Judge STAR structure clarity, personal ownership and measurable "
+            "impact, honest reflection and growth, and communication.\n\n"
+            f"CANDIDATE STORY NOTES (final):\n{_code_block(notepad.code_state.current_code)}"
+        )
+    elif mode == "discussion":
+        wb_summary = notepad.whiteboard_state.summary.strip()[:WHITEBOARD_SUMMARY_CAP]
+        wb_section = (
+            f"\n\nCANDIDATE WHITEBOARD DIAGRAM (final):\n{wb_summary}" if wb_summary else ""
+        )
         material = (
             "This was a spoken system-design / discussion interview: there is no code and no "
             "test runner. Judge the reasoning, the architecture and the trade-offs they argued, "
             "not implementation details.\n\n"
             f"CANDIDATE SCRATCHPAD NOTES (final):\n{_code_block(notepad.code_state.current_code)}"
+            f"{wb_section}"
         )
     else:
         copilot = _format_copilot_log(notepad)

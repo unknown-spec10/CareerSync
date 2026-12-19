@@ -1,5 +1,14 @@
-import { Suspense, lazy, useEffect } from 'react'
-import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
+import { Suspense, lazy, useEffect, useState } from 'react'
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Link,
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  useLocation,
+} from 'react-router-dom'
 import DashboardRouter from './DashboardRouter'
 import ProtectedRoute from '../shared/components/ProtectedRoute'
 import ErrorBoundary from '../shared/components/ErrorBoundary'
@@ -29,6 +38,9 @@ const RegisterPage = lazy(() => import('../features/auth/pages/RegisterPage'))
 const VerifyCodePage = lazy(() => import('../features/auth/pages/VerifyCodePage'))
 const ForgotPasswordPage = lazy(() => import('../features/auth/pages/ForgotPasswordPage'))
 const ResetPasswordPage = lazy(() => import('../features/auth/pages/ResetPasswordPage'))
+const CancelAccountDeletionPage = lazy(() =>
+  import('../features/auth/pages/CancelAccountDeletionPage')
+)
 const NoPortalPage = lazy(() => import('../features/auth/pages/NoPortalPage'))
 const StudentDashboard = lazy(() => import('../features/dashboard/pages/StudentDashboard'))
 const StudentProfile = lazy(() => import('../features/profile/pages/StudentProfile'))
@@ -104,189 +116,24 @@ export function NotFoundPage() {
   )
 }
 
-function AppContent() {
+function AppShell() {
   const location = useLocation()
   useDocumentTitle(documentTitleFor(location.pathname))
 
   const user = secureStorage.getItem('user')
+  const isDashboardUser = user?.role === 'student' || user?.role === 'admin'
   const isDashboardPath = location.pathname.startsWith('/student') || 
                           location.pathname.startsWith('/admin') ||
                           location.pathname.startsWith('/dashboard') || 
                           location.pathname.startsWith('/results') || 
-                          (user && (location.pathname === '/jobs' || location.pathname.startsWith('/job/')))
+                          (isDashboardUser && (location.pathname === '/jobs' || location.pathname.startsWith('/job/')))
   
-  const hideNavbarPaths = ['/login', '/register', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password']
+  const hideNavbarPaths = ['/login', '/register', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password', '/cancel-account-deletion']
   const showNavbar = !hideNavbarPaths.includes(location.pathname) && !isDashboardPath
 
   const mainRoutes = (
     <Suspense fallback={<LoadingTransition isLoading />}>
-      <Routes>
-          {/* Public Routes */}
-          <Route path="/" element={<HomePage />} />
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/verify-code" element={<VerifyCodePage />} />
-          {/* One verification screen. The old resend URL redirects here so
-              bookmarks and already-sent emails still land somewhere real. */}
-          <Route path="/resend-verification" element={<Navigate to="/verify-code" replace />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          {/* A signed-in role with no portal (e.g. employer) lands here instead
-              of a student route its guard would reject. Any authenticated role
-              may see it; the page explains the gap and offers sign-out. */}
-          <Route
-            path="/no-portal"
-            element={
-              <ProtectedRoute>
-                <NoPortalPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/job/:jobId" element={<JobDetailsPage />} />
-
-          {/* Student Routes */}
-          <Route
-            path="/student/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <StudentDashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/student/ai-guru"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <AiGuruPage />
-              </ProtectedRoute>
-            }
-          />
-          {/* Old bookmarks and in-app links still land on the renamed page. */}
-          <Route path="/student/intelligence" element={<Navigate to="/student/ai-guru" replace />} />
-          <Route
-            path="/student/profile"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <StudentProfile />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/student/applications"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <MyApplicationsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/results/:applicantId"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <ResultsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/interview"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <InterviewPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/interview/:sessionId"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <InterviewSessionPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/interview/results/:sessionId"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <InterviewResultsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/learning-path/:pathId"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <LearningPathPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/learning-paths"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <MyLearningPathsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/credits/transactions"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <TransactionHistoryPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/dashboard/upgrade"
-            element={
-              <ProtectedRoute allowedRoles={['student']}>
-                <UpgradePage />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Admin Routes */}
-          <Route
-            path="/admin/dashboard"
-            element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                <AdminDashboardPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/users"
-            element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                <AdminUsersPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/jobs"
-            element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                <AdminJobsPage />
-              </ProtectedRoute>
-            }
-          />
-          {/* Unknown /admin paths: admins land on their dashboard, any other
-              role is bounced to its own dashboard by ProtectedRoute. */}
-          <Route
-            path="/admin/*"
-            element={
-              <ProtectedRoute allowedRoles={['admin']}>
-                <Navigate to="/admin/dashboard" replace />
-              </ProtectedRoute>
-            }
-          />
-
-          {/* Smart Dashboard Router - redirects to role-specific dashboard */}
-          <Route path="/dashboard" element={<DashboardRouter />} />
-
-          {/* Catch-all: unknown paths get an honest not-found screen. */}
-          <Route path="*" element={<NotFoundPage />} />
-      </Routes>
+      <Outlet />
     </Suspense>
   )
 
@@ -312,7 +159,7 @@ function AppContent() {
           <DashboardLayout>{mainRoutes}</DashboardLayout>
         </Suspense>
       ) : (
-        <main id="main-content" tabIndex={-1} className="flex-grow">
+        <main id="main-content" tabIndex={-1} className="grow">
           {mainRoutes}
         </main>
       )}
@@ -328,10 +175,182 @@ function AppContent() {
   )
 }
 
+const appRoutes = createRoutesFromElements(
+  <Route element={<AppShell />}>
+    {/* Public Routes */}
+    <Route path="/" element={<HomePage />} />
+    <Route path="/login" element={<LoginPage />} />
+    <Route path="/register" element={<RegisterPage />} />
+    <Route path="/verify-code" element={<VerifyCodePage />} />
+    {/* One verification screen. The old resend URL redirects here so
+        bookmarks and already-sent emails still land somewhere real. */}
+    <Route path="/resend-verification" element={<Navigate to="/verify-code" replace />} />
+    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+    <Route path="/reset-password" element={<ResetPasswordPage />} />
+    <Route path="/cancel-account-deletion" element={<CancelAccountDeletionPage />} />
+    {/* A signed-in role with no portal (e.g. employer) lands here instead
+        of a student route its guard would reject. Any authenticated role
+        may see it; the page explains the gap and offers sign-out. */}
+    <Route
+      path="/no-portal"
+      element={
+        <ProtectedRoute>
+          <NoPortalPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route path="/jobs" element={<JobsPage />} />
+    <Route path="/job/:jobId" element={<JobDetailsPage />} />
+
+    {/* Student Routes */}
+    <Route
+      path="/student/dashboard"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <StudentDashboard />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/student/ai-guru"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <AiGuruPage />
+        </ProtectedRoute>
+      }
+    />
+    {/* Old bookmarks and in-app links still land on the renamed page. */}
+    <Route path="/student/intelligence" element={<Navigate to="/student/ai-guru" replace />} />
+    <Route
+      path="/student/profile"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <StudentProfile />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/student/applications"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <MyApplicationsPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/results/:applicantId"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <ResultsPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/interview"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <InterviewPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/interview/:sessionId"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <InterviewSessionPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/interview/results/:sessionId"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <InterviewResultsPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/learning-path/:pathId"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <LearningPathPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/learning-paths"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <MyLearningPathsPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/credits/transactions"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <TransactionHistoryPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/dashboard/upgrade"
+      element={
+        <ProtectedRoute allowedRoles={['student']}>
+          <UpgradePage />
+        </ProtectedRoute>
+      }
+    />
+
+    {/* Admin Routes */}
+    <Route
+      path="/admin/dashboard"
+      element={
+        <ProtectedRoute allowedRoles={['admin']}>
+          <AdminDashboardPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/admin/users"
+      element={
+        <ProtectedRoute allowedRoles={['admin']}>
+          <AdminUsersPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/admin/jobs"
+      element={
+        <ProtectedRoute allowedRoles={['admin']}>
+          <AdminJobsPage />
+        </ProtectedRoute>
+      }
+    />
+    {/* Unknown /admin paths: admins land on their dashboard, any other
+        role is bounced to its own dashboard by ProtectedRoute. */}
+    <Route
+      path="/admin/*"
+      element={
+        <ProtectedRoute allowedRoles={['admin']}>
+          <Navigate to="/admin/dashboard" replace />
+        </ProtectedRoute>
+      }
+    />
+
+    {/* Smart Dashboard Router - redirects to role-specific dashboard */}
+    <Route path="/dashboard" element={<DashboardRouter />} />
+
+    {/* Catch-all: unknown paths get an honest not-found screen. */}
+    <Route path="*" element={<NotFoundPage />} />
+  </Route>
+)
+
 function App() {
   // Global theme initialisation: applies the persisted light/dark choice on
   // every route (auth screens included), not only pages with their own toggle.
   useTheme()
+  const [router] = useState(() => createBrowserRouter(appRoutes))
 
   useEffect(() => {
     // Migrate from localStorage to secureStorage on first load
@@ -347,9 +366,7 @@ function App() {
 
   return (
     <ErrorBoundary>
-      <Router>
-        <AppContent />
-      </Router>
+      <RouterProvider router={router} />
     </ErrorBoundary>
   )
 }
