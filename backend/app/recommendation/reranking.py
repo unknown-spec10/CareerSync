@@ -104,7 +104,6 @@ def apply_diversity_cap(
 def rerank_scored(
     applicant: Applicant,
     scored: list[tuple[Job, dict, float]],
-    db: Session,
     purpose: str = "jobs",
     interview_score: float | None = None,
 ) -> list[dict]:
@@ -266,7 +265,7 @@ def attach_explanations(
                 if generated and generated[0]:
                     explanation, explanation_source = generated
                 else:
-                    explanation = _offline_explanation_with_embeddings(applicant, job, db=db)
+                    explanation = _offline_explanation_with_embeddings(applicant, job)
                     explanation_source = "offline_fallback"
             is_fallback = explanation_source == "offline_fallback"
             entry["is_fallback"] = is_fallback

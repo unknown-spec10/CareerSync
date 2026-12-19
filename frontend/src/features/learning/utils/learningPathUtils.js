@@ -176,3 +176,80 @@ export function buildLearningPathItems(learningPath) {
 
   return { displayItems, skillGapEntries, hasGeneratedStages }
 }
+
+export const STUDY_DAY_OPTIONS = [
+  { id: 'mon', label: 'Mon' },
+  { id: 'tue', label: 'Tue' },
+  { id: 'wed', label: 'Wed' },
+  { id: 'thu', label: 'Thu' },
+  { id: 'fri', label: 'Fri' },
+  { id: 'sat', label: 'Sat' },
+  { id: 'sun', label: 'Sun' },
+]
+
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+]
+
+export function formatIsoDate(isoDate, { includeYear = false } = {}) {
+  if (typeof isoDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return ''
+  const [yearStr, monthStr, dayStr] = isoDate.split('-')
+  const monthIdx = Number(monthStr) - 1
+  const day = Number(dayStr)
+  if (monthIdx < 0 || monthIdx > 11 || !day) return ''
+  const month = SHORT_MONTHS[monthIdx]
+  return includeYear ? `${month} ${day}, ${yearStr}` : `${month} ${day}`
+}
+
+export function getPacingStatusMeta(pacingStatus) {
+  if (pacingStatus === 'on_track') {
+    return {
+      label: 'On Track',
+      badgeClass: 'bg-success/15 border-success/30 text-success-ink',
+    }
+  }
+  if (pacingStatus === 'ahead') {
+    return {
+      label: 'Ahead',
+      badgeClass: 'bg-primary-500/10 border-primary-500/25 text-primary-700 dark:text-primary-300',
+    }
+  }
+  if (pacingStatus === 'behind') {
+    return {
+      label: 'Behind',
+      badgeClass: 'bg-warning/15 border-warning/30 text-warning-ink',
+    }
+  }
+  return null
+}
+
+export function formatInterviewMode(mode) {
+  if (mode === 'coding') return 'Coding'
+  if (mode === 'discussion') return 'Discussion'
+  if (mode === 'behavioral') return 'Behavioral'
+  return mode ? String(mode) : ''
+}
+
+export function formatDurationMinutes(durationSec) {
+  const secs = Number(durationSec)
+  if (!Number.isFinite(secs) || secs <= 0) return ''
+  return `${Math.round(secs / 60)}m`
+}
+
+export function normalizeSkillKey(skill) {
+  return String(skill || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+export function buildMatchedInterviewMap(matchedInterviews) {
+  const map = new Map()
+  if (!Array.isArray(matchedInterviews)) return map
+  for (const entry of matchedInterviews) {
+    if (!entry?.skill || !entry?.problem_slug) continue
+    const rawKey = String(entry.skill).trim().toLowerCase()
+    const normKey = normalizeSkillKey(entry.skill)
+    if (rawKey && !map.has(rawKey)) map.set(rawKey, entry)
+    if (normKey && !map.has(normKey)) map.set(normKey, entry)
+  }
+  return map
+}

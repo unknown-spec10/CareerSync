@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -145,7 +145,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == user.id).first()
+        return db.scalars(select(User).where(User.id == user.id)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -239,7 +239,7 @@ def _valid_payload(**overrides):
 
 
 def _spends(db):
-    return db.query(CreditTransaction).filter_by(transaction_type="spend").all()
+    return db.scalars(select(CreditTransaction).filter_by(transaction_type="spend")).all()
 
 
 def _generate(client, session_id):
@@ -262,8 +262,8 @@ def test_a_structurally_invalid_provider_reply_is_aborted_cleanly(env, monkeypat
 
     assert response.status_code == 422, response.text
     assert "could not be generated" in response.json()["detail"].lower()
-    assert db.query(Applicant).count() == 1  # no collateral writes
-    assert db.query(generator.LearningPath).count() == 0
+    assert db.scalar(select(func.count()).select_from(Applicant)) == 1  # no collateral writes
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
     assert _spends(db) == []
     db.refresh(env["account"])
     assert env["account"].current_credits == 50
@@ -279,7 +279,7 @@ def test_a_valid_provider_reply_is_still_persisted_and_charged_once(env, monkeyp
 
     assert response.status_code == 200, response.text
     assert response.json()["already_exists"] is False
-    assert db.query(generator.LearningPath).count() == 1
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 1
     spends = _spends(db)
     assert len(spends) == 1
     assert spends[0].reference_id == response.json()["path_id"]
@@ -315,7 +315,7 @@ def test_a_hallucinated_video_ref_aborts_after_one_repair_when_no_key(env, monke
     assert response.status_code == 422, response.text
     assert len(calls) == 2  # initial attempt + exactly one repair
     assert "V9" in calls[1]["repair_feedback"]
-    assert db.query(generator.LearningPath).count() == 0
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
     assert _spends(db) == []
     db.refresh(env["account"])
     assert env["account"].current_credits == 50
@@ -402,7 +402,7 @@ def test_only_retrieved_refs_hydrate_and_repair_can_fix_a_bad_ref(env, monkeypat
     response = _generate(env["client"], env["session"].id)
 
     assert response.status_code == 200, response.text
-    row = db.query(generator.LearningPath).first()
+    row = db.scalars(select(generator.LearningPath)).first()
     assert [course["video_id"] for course in row.recommended_courses] == ["discovered"]
     assert row.topics_outline[0]["video"]["video_id"] == "discovered"
     assert "video" not in row.topics_outline[1]
@@ -460,7 +460,7 @@ def test_empty_primary_search_uses_the_backup_query(env, monkeypatch):
     response = _generate(env["client"], env["session"].id)
 
     assert response.status_code == 200, response.text
-    row = db.query(generator.LearningPath).first()
+    row = db.scalars(select(generator.LearningPath)).first()
     assert [course["video_id"] for course in row.recommended_courses] == ["fallback1"]
     assert row.topics_outline[0]["video"]["video_id"] == "fallback1"
 
@@ -698,7 +698,7 @@ def test_generation_with_no_key_empty_problem_pool_and_only_habit_drills(env, mo
     assert captured["video_candidates"] == []
     assert captured["problem_candidates"] == []
     assert captured["repair_feedback"] is None  # no repair pass burned
-    row = db.query(generator.LearningPath).first()
+    row = db.scalars(select(generator.LearningPath)).first()
     assert row.recommended_courses == []
     assert row.practice_problems == []
     assert len(row.topics_outline) == 2
@@ -787,7 +787,7 @@ def test_two_interleaved_generations_with_a_limit_of_one_charge_once(env, monkey
     assert isinstance(results.get("b_error"), ValueError), results
     assert "Daily limit reached" in str(results["b_error"])
     assert len(calls) == 1, "B must be rejected before it does any paid work"
-    assert db.query(generator.LearningPath).count() == 1
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 1
     assert len(_spends(db)) == 1
 
 
@@ -811,7 +811,7 @@ def test_regenerating_after_a_purge_never_delivers_a_free_path(env, monkeypatch)
 
     assert second.status_code == 409, second.text
     assert "start a new interview" in second.json()["detail"].lower()
-    assert db.query(generator.LearningPath).count() == 0
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
     assert len(_spends(db)) == 1
     db.refresh(env["account"])
     assert env["account"].current_credits == 40
@@ -857,7 +857,9 @@ def test_a_spend_pointing_at_another_sessions_path_fails_fast_without_generating
 
     assert response.status_code == 409, response.text
     assert "start a new interview" in response.json()["detail"].lower()
-    assert db.query(generator.LearningPath).count() == 1  # only the other session's row
+    assert (
+        db.scalar(select(func.count()).select_from(generator.LearningPath)) == 1
+    )  # only the other session's row
     assert len(_spends(db)) == 1  # the seeded prior spend; nothing new charged
 
 
@@ -1043,7 +1045,7 @@ def test_unparseable_provider_reply_is_a_clean_502_with_no_charge(env, monkeypat
 
     assert response.status_code == 502, response.text
     assert "try again" in response.json()["detail"].lower()
-    assert db.query(generator.LearningPath).count() == 0
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
     assert _spends(db) == []
     db.refresh(env["account"])
     assert env["account"].current_credits == 50
@@ -1063,7 +1065,7 @@ def test_provider_exception_is_mapped_without_echoing_its_secret_detail(env, mon
 
     assert response.status_code == 502, response.text
     assert "SECRET-PROVIDER-CONTENT" not in response.text
-    assert db.query(generator.LearningPath).count() == 0
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
     assert _spends(db) == []
 
 
@@ -1211,7 +1213,7 @@ def test_discovered_video_hydrates_by_ref_regardless_of_wording(env, monkeypatch
     response = _generate(env["client"], env["session"].id)
 
     assert response.status_code == 200, response.text
-    row = db.query(generator.LearningPath).first()
+    row = db.scalars(select(generator.LearningPath)).first()
     assert [c["video_id"] for c in row.recommended_courses] == ["discovered"]
     assert row.topics_outline[0]["video"]["video_id"] == "discovered"
     assert row.topics_outline[0]["skill_focus"] == "Verify before trusting"

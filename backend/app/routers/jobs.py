@@ -28,7 +28,7 @@ from ..db import (
     active_job_criteria,
 )
 from ..db.helpers import escape_like, latest_applicant_for_user
-from ..services.job_alerts import build_job_filter_clauses
+from ..services.job_alerts import MAX_SKILL_FILTERS, build_job_filter_clauses
 
 logger = logging.getLogger(__name__)
 
@@ -36,54 +36,11 @@ router = APIRouter()
 
 DESCRIPTION_PREVIEW_MAX_CHARS = 300
 DESCRIPTION_SQL_PREFIX_LEN = 450
-MAX_SKILL_FILTERS = 10
 MAX_SAVED_SEARCHES_PER_USER = 10
 
 
-class SavedSearchCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str = Field(min_length=1, max_length=100)
-    q: str | None = Field(default=None, max_length=200)
-    location: str | None = Field(default=None, max_length=120)
-    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
-    sort: Literal["relevance", "recent", "title"] | None = "recent"
-    alerts_enabled: bool = True
-
-    @field_validator("name")
-    @classmethod
-    def _clean_name(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Saved search name cannot be blank")
-        return cleaned
-
-    @field_validator("q", "location", mode="before")
-    @classmethod
-    def _clean_optional_text(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = str(value).strip()
-        return cleaned or None
-
-    @field_validator("work_type", mode="before")
-    @classmethod
-    def _clean_work_type(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = str(value).strip()
-        return cleaned or None
-
-
-class SavedSearchUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = Field(default=None, min_length=1, max_length=100)
-    q: str | None = Field(default=None, max_length=200)
-    location: str | None = Field(default=None, max_length=120)
-    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
-    sort: Literal["relevance", "recent", "title"] | None = None
-    alerts_enabled: bool | None = None
+class _SavedSearchFieldsMixin:
+    """Shared field validators for saved search create and update schemas."""
 
     @field_validator("name")
     @classmethod
@@ -95,7 +52,7 @@ class SavedSearchUpdate(BaseModel):
             raise ValueError("Saved search name cannot be blank")
         return cleaned
 
-    @field_validator("q", "location", mode="before")
+    @field_validator("q", "location", "work_type", mode="before")
     @classmethod
     def _clean_optional_text(cls, value: str | None) -> str | None:
         if value is None:
@@ -103,13 +60,27 @@ class SavedSearchUpdate(BaseModel):
         cleaned = str(value).strip()
         return cleaned or None
 
-    @field_validator("work_type", mode="before")
-    @classmethod
-    def _clean_work_type(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = str(value).strip()
-        return cleaned or None
+
+class SavedSearchCreate(_SavedSearchFieldsMixin, BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    q: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=120)
+    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    sort: Literal["relevance", "recent", "title"] | None = "recent"
+    alerts_enabled: bool = True
+
+
+class SavedSearchUpdate(_SavedSearchFieldsMixin, BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    q: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=120)
+    work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    sort: Literal["relevance", "recent", "title"] | None = None
+    alerts_enabled: bool | None = None
 
 
 def _serialize_saved_search(item: SavedSearch) -> dict:

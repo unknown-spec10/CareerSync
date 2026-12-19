@@ -30,7 +30,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.api_deps import get_db as live_get_db
@@ -375,11 +375,13 @@ async def test_abort_closes_httpx_stream_drops_notepad_and_releases_lock(
         stored = db.get(LiveSession, sid)
         assert stored.notepad["code_state"]["current_code"] == ""
         assert stored.notepad["turns_in_phase"] == 0
-        interviewer_rows = db.query(LiveTurn).filter_by(session_id=sid, role="interviewer").all()
+        interviewer_rows = db.scalars(
+            select(LiveTurn).filter_by(session_id=sid, role="interviewer")
+        ).all()
         assert interviewer_rows == []
 
         # Backdate candidate turn for pacing, then follow-up turn succeeds.
-        for t in db.query(LiveTurn).filter_by(session_id=sid).all():
+        for t in db.scalars(select(LiveTurn).filter_by(session_id=sid)).all():
             t.ts = utcnow() - datetime.timedelta(seconds=10)
         db.commit()
 
@@ -464,11 +466,9 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
 
         def budget_used() -> int:
             with BudgetSession() as s:
-                row = (
-                    s.query(LlmCallBudget)
-                    .filter(LlmCallBudget.day == utcnow().date().isoformat())
-                    .first()
-                )
+                row = s.scalars(
+                    select(LlmCallBudget).where(LlmCallBudget.day == utcnow().date().isoformat())
+                ).first()
                 return int(row.calls) if row else 0
 
         acquire_calls = 0

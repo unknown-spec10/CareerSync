@@ -65,9 +65,12 @@ describe('whiteboardScene utilities', () => {
 
     const hugeElements = [
       { id: 'huge', type: 'rectangle', x: 0, y: 0, custom: 'a'.repeat(WHITEBOARD_SCENE_MAX_BYTES + 10) },
+      { id: 'huge-label', type: 'text', containerId: 'huge', x: 5, y: 5, text: 'Oversized Node' },
     ]
     const serialized = serializeWhiteboardScene(hugeElements)
     expect(serialized.tooLarge).toBe(true)
+    expect(serialized.summary).toBe('')
+    expect(serialized.elementCount).toBe(2)
   })
 
   it('parses valid scene JSON and rejects malformed payloads gracefully', () => {

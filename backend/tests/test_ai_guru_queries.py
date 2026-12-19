@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -162,7 +162,7 @@ def env(monkeypatch):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[interview_get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -436,13 +436,15 @@ def test_generate_profile_default_fallback_and_session_links_parity(env, monkeyp
     summaries = ai_guru_module.fetch_scored_session_summaries(env["db"], env["applicant"].id)
     orm_rows = (
         env["db"]
-        .query(LiveSession)
-        .filter(
-            LiveSession.applicant_id == env["applicant"].id,
-            LiveSession.status == "ready",
-            LiveSession.overall_score.isnot(None),
+        .scalars(
+            select(LiveSession)
+            .where(
+                LiveSession.applicant_id == env["applicant"].id,
+                LiveSession.status == "ready",
+                LiveSession.overall_score.isnot(None),
+            )
+            .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
         )
-        .order_by(LiveSession.completed_at.asc(), LiveSession.created_at.asc())
         .all()
     )
     assert ai_guru_module.build_session_links(summaries) == ai_guru_module.build_session_links(

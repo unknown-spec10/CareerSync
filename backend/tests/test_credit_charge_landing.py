@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -95,7 +95,7 @@ def test_a_failed_charge_removes_the_learning_path(db, monkeypatch):
     with pytest.raises(CreditChargeFailed):
         _charge_for_path(db, applicant, path, 10, "session-id")
 
-    assert db.query(LearningPath).filter(LearningPath.id == path.id).first() is None, (
+    assert db.scalars(select(LearningPath).where(LearningPath.id == path.id)).first() is None, (
         "an uncharged path must not be delivered"
     )
 
@@ -122,7 +122,7 @@ def test_a_successful_charge_keeps_the_learning_path(db, monkeypatch):
     assert calls["applicant_id"] == applicant.id
     assert calls["cost"] == 10
     assert calls["reference_id"] == path.id
-    assert db.query(LearningPath).filter(LearningPath.id == path.id).first() is not None
+    assert db.scalars(select(LearningPath).where(LearningPath.id == path.id)).first() is not None
 
 
 # --------------------------------------------------------------- refill ledger
@@ -143,7 +143,9 @@ def test_refill_at_the_cap_writes_no_transaction(db):
     db.refresh(account)
     assert account.current_credits == 120
     assert account.total_earned == 120, "capped refill must not inflate total_earned"
-    rows = db.query(CreditTransaction).filter(CreditTransaction.account_id == account.id).all()
+    rows = db.scalars(
+        select(CreditTransaction).where(CreditTransaction.account_id == account.id)
+    ).all()
     assert rows == [], "no credits moved, so there is nothing to record"
     assert account.next_refill_at > utcnow()
 
@@ -162,14 +164,12 @@ def test_refill_records_the_applied_delta(db):
 
     db.refresh(account)
     assert account.current_credits == 120  # capped at 2× the weekly limit
-    rows = (
-        db.query(CreditTransaction)
-        .filter(
+    rows = db.scalars(
+        select(CreditTransaction).where(
             CreditTransaction.account_id == account.id,
             CreditTransaction.transaction_type == "refill",
         )
-        .all()
-    )
+    ).all()
     assert len(rows) == 1
     assert rows[0].amount == 30, "only 30 credits were applied"
     assert rows[0].balance_after == 120
@@ -188,12 +188,10 @@ def test_refill_below_the_cap_records_the_full_allowance(db):
 
     db.refresh(account)
     assert account.current_credits == 70
-    rows = (
-        db.query(CreditTransaction)
-        .filter(
+    rows = db.scalars(
+        select(CreditTransaction).where(
             CreditTransaction.account_id == account.id,
             CreditTransaction.transaction_type == "refill",
         )
-        .all()
-    )
+    ).all()
     assert len(rows) == 1 and rows[0].amount == 60

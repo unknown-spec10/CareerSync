@@ -19,6 +19,8 @@ import {
   Mic,
   Upload,
   Bookmark,
+  Info,
+  Lock,
   X
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
@@ -65,6 +67,9 @@ export default function JobsPage() {
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const isStudent = currentUser?.role === 'student'
+  const isSignedInNonStudent = Boolean(currentUser && !isStudent)
+  const canApply = !currentUser || isStudent
+  const isDashboardUser = currentUser?.role === 'student' || currentUser?.role === 'admin'
 
   const [selectedJobDetails, setSelectedJobDetails] = useState(null)
   const selectedJob = selectedJobDetails?.job ?? null
@@ -133,6 +138,7 @@ export default function JobsPage() {
   const [saveSearchName, setSaveSearchName] = useState('')
   const [saveSearchAlerts, setSaveSearchAlerts] = useState(true)
   const [savingSearch, setSavingSearch] = useState(false)
+  const [saveSearchError, setSaveSearchError] = useState('')
   const [busySavedSearchIds, setBusySavedSearchIds] = useState(() => new Set())
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
@@ -345,7 +351,7 @@ export default function JobsPage() {
   }, [applicationsData])
 
   const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes, addResume } = useStudentResumes({
-    enabled: isStudent && !needsResume,
+    enabled: isStudent && !needsResume && Boolean(applyReviewJob),
   })
 
   useEffect(() => {
@@ -382,14 +388,40 @@ export default function JobsPage() {
       .join(' · ')
     setSaveSearchName(suggested.slice(0, 100))
     setSaveSearchAlerts(true)
+    setSaveSearchError('')
     setShowSaveSearchModal(true)
   }, [filters.q, filters.location, filters.work_type])
+
+  const handleCloseSaveSearch = useCallback(() => {
+    if (savingSearch) return
+    setShowSaveSearchModal(false)
+    setSaveSearchError('')
+  }, [savingSearch])
+
+  const parsedSaveSearchSkills = useMemo(() => {
+    const raw = filters.q.trim()
+    if (!raw.includes(',')) return []
+    const seen = new Set()
+    const tokens = []
+    for (const part of raw.split(',')) {
+      const cleaned = part.trim()
+      if (!cleaned) continue
+      const key = cleaned.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      tokens.push(cleaned)
+      if (tokens.length >= 10) break
+    }
+    return tokens.length > 1 ? tokens : []
+  }, [filters.q])
 
   const handleSaveSearchSubmit = useCallback(async (event) => {
     event.preventDefault()
     const trimmedName = saveSearchName.trim()
     if (!trimmedName || savingSearch) return
+    setSaveSearchError('')
     setSavingSearch(true)
+    setSaveSearchError('')
     try {
       const response = await api.post('/api/student/saved-searches', {
         name: trimmedName,
@@ -403,15 +435,17 @@ export default function JobsPage() {
       if (created) {
         setSavedSearches((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
       }
+      setSaveSearchError('')
       setShowSaveSearchModal(false)
       setSaveSearchName('')
+      setSaveSearchError('')
       toastSuccess(
         saveSearchAlerts
           ? `Saved "${trimmedName}" with in-app alerts enabled.`
           : `Saved search "${trimmedName}".`
       )
     } catch (error) {
-      toastError(getApiError(error, 'Failed to save search'))
+      setSaveSearchError(getApiError(error, 'Failed to save search'))
     } finally {
       setSavingSearch(false)
     }
@@ -425,7 +459,6 @@ export default function JobsPage() {
     isPersonalizedMode,
     saveSearchAlerts,
     toastSuccess,
-    toastError,
   ])
 
   const handleApplySavedSearch = useCallback((search) => {
@@ -927,8 +960,34 @@ export default function JobsPage() {
 
 
   return (
-    <div className="relative">
+    <div className={`relative ${isDashboardUser ? '' : 'landing-shell pt-24 pb-12'}`}>
       <div className="max-w-container-max mx-auto">
+
+        {isSignedInNonStudent && (
+          <section
+            aria-label="Account notice"
+            className="mb-6 flex flex-col gap-3 rounded-card border border-hairline bg-surface-raised px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-pill bg-warning/10 text-warning-ink">
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <p className="text-caption text-ink">
+                {currentUser?.role === 'employer'
+                  ? 'You are browsing as an employer account. Job applications are limited to student accounts.'
+                  : 'You are browsing in read-only mode. Job applications are limited to student accounts.'}
+              </p>
+            </div>
+            {currentUser?.role === 'employer' && (
+              <Link
+                to="/no-portal"
+                className="shrink-0 text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+              >
+                Account status
+              </Link>
+            )}
+          </section>
+        )}
 
         {/* Header Row */}
         <div className="flex flex-col md:flex-row md:items-end md:justify-between mb-6 gap-4">
@@ -1102,6 +1161,7 @@ export default function JobsPage() {
               isApplying={applyingIds.has(job.id)}
               isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
               isTriageBusy={triageBusyIds.has(job.id)}
+              canApply={canApply}
               showApplicantFeatures={isPersonalizedMode}
               jobsSearch={debouncedSearch}
               onApply={handleOpenApplyReview}
@@ -1185,7 +1245,12 @@ export default function JobsPage() {
           title={selectedJob.title}
           footer={(
             <div className="flex flex-wrap items-center gap-3">
-              {appliedJobIds.has(selectedJob.id) ? (
+              {!canApply ? (
+                <span className="inline-flex h-11 flex-1 min-w-[160px] cursor-default select-none items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken px-4 text-sm font-medium text-ink-muted">
+                  <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Student accounts only</span>
+                </span>
+              ) : appliedJobIds.has(selectedJob.id) ? (
                 <button
                   type="button"
                   disabled
@@ -1518,7 +1583,7 @@ export default function JobsPage() {
                     {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
-                      <JobDescription>{selectedJob.description}</JobDescription>
+                      <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
                     </div>
                   </div>
                 )}
@@ -1603,10 +1668,9 @@ export default function JobsPage() {
 
       <Modal
         isOpen={showSaveSearchModal}
-        onClose={() => {
-          if (!savingSearch) setShowSaveSearchModal(false)
-        }}
+        onClose={handleCloseSaveSearch}
         title="Save job search"
+        error={saveSearchError}
         size="sm"
       >
         <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
@@ -1618,24 +1682,50 @@ export default function JobsPage() {
             required
             placeholder="e.g. Remote React roles"
             value={saveSearchName}
-            onChange={(e) => setSaveSearchName(e.target.value)}
+            onChange={(e) => {
+              setSaveSearchName(e.target.value)
+              if (saveSearchError) setSaveSearchError('')
+            }}
             className="app-input w-full"
           />
 
-          <div className="rounded-card border border-hairline bg-surface-sunken p-3 text-caption text-ink-muted space-y-1">
+          <div className="rounded-card border border-hairline bg-surface-sunken p-3.5 text-caption text-ink-muted space-y-2">
             <p className="font-semibold text-ink">Filters included</p>
-            <p>
-              Keyword: <span className="text-ink">{filters.q.trim() || 'Any'}</span>
-            </p>
-            <p>
-              Location: <span className="text-ink">{filters.location.trim() || 'Any'}</span>
-            </p>
-            <p>
-              Work type: <span className="text-ink">{filters.work_type || 'All'}</span>
-            </p>
-            <p>
-              Sort: <span className="text-ink">{filters.sort || 'recent'}</span>
-            </p>
+            {parsedSaveSearchSkills.length > 0 ? (
+              <div className="flex items-start justify-between gap-2">
+                <span className="shrink-0">Skills (all required):</span>
+                <div
+                  className="flex flex-wrap justify-end gap-1.5"
+                  data-testid="save-search-skill-tags"
+                >
+                  {parsedSaveSearchSkills.map((skill) => (
+                    <span
+                      key={skill.toLowerCase()}
+                      className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-ink"
+                    >
+                      {skill}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span>Keyword:</span>
+                <span className="text-right font-medium text-ink">{filters.q.trim() || 'Any'}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span>Location:</span>
+              <span className="text-right font-medium text-ink">{filters.location.trim() || 'Any'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Work type:</span>
+              <span className="text-right font-medium text-ink">{filters.work_type || 'All'}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Sort:</span>
+              <span className="text-right font-medium text-ink">{filters.sort || 'recent'}</span>
+            </div>
           </div>
 
           <label className="flex items-start gap-2.5 text-caption text-ink cursor-pointer">
@@ -1653,7 +1743,7 @@ export default function JobsPage() {
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setShowSaveSearchModal(false)}
+              onClick={handleCloseSaveSearch}
               disabled={savingSearch}
               className="app-btn-secondary app-btn-sm"
             >

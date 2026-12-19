@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ResumeSection from './ResumeSection'
+import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 
 const baseProps = {
   resumeData: {
@@ -172,5 +173,64 @@ describe('ResumeSection (Multi-Resume Library)', () => {
 
     await user.click(screen.getByRole('button', { name: /build resume/i }))
     expect(onStartManualBuild).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders #resume-summary when editing is true even if hasParsedResume is false', async () => {
+    const user = userEvent.setup()
+    const onSummaryChange = vi.fn()
+
+    const { container } = render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          editing
+          summaryDraft="Custom student summary."
+          onSummaryChange={onSummaryChange}
+          onOpenUploadModal={vi.fn()}
+          onStartManualBuild={vi.fn()}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    expect(container.querySelector('#resume-summary')).not.toBeNull()
+    const textarea = screen.getByLabelText('Professional summary')
+    expect(textarea).toHaveValue('Custom student summary.')
+    expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
+
+    await user.type(textarea, '!')
+    expect(onSummaryChange).toHaveBeenCalled()
+  })
+
+  it('shows starter-draft notice with a Clear action that clears and focuses the summary textarea', async () => {
+    const user = userEvent.setup()
+    const onSummaryChange = vi.fn()
+    const starterSummary = STARTER_ROLE_TEMPLATES[0].summary
+
+    render(
+      <MemoryRouter>
+        <ResumeSection
+          {...baseProps}
+          resumeData={null}
+          hasParsedResume={false}
+          hasResumeFile={false}
+          editing
+          summaryDraft={starterSummary}
+          onSummaryChange={onSummaryChange}
+          onOpenUploadModal={vi.fn()}
+          resumeLibrary={{ resumes: [], maxResumes: 10, mutatingId: null, error: '' }}
+        />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText(/starter template draft/i)).toBeInTheDocument()
+    const clearBtn = screen.getByRole('button', { name: /^clear$/i })
+    await user.click(clearBtn)
+
+    expect(onSummaryChange).toHaveBeenCalledWith('')
+    expect(screen.getByLabelText('Professional summary')).toHaveFocus()
   })
 })

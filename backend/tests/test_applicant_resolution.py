@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -125,7 +125,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -185,7 +185,11 @@ def test_profile_and_credits_resolve_the_same_applicant(env):
     resolved_id = profile["id"]
     assert resolved_id == applicant["id"]
 
-    account = env["db"].query(CreditAccount).filter(CreditAccount.applicant_id == resolved_id).one()
+    account = (
+        env["db"]
+        .scalars(select(CreditAccount).where(CreditAccount.applicant_id == resolved_id))
+        .one()
+    )
     assert balance["current_credits"] == account.current_credits
 
 
@@ -203,12 +207,12 @@ def test_credit_balance_comes_from_the_newest_rows_account(env):
 
 def test_credit_transactions_come_from_the_newest_rows_account(env):
     db = env["db"]
-    old_account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["older"].id).one()
-    )
-    new_account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["newer"].id).one()
-    )
+    old_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["older"].id)
+    ).one()
+    new_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["newer"].id)
+    ).one()
     db.add_all(
         [
             CreditTransaction(
@@ -248,12 +252,12 @@ def test_upgrade_credits_the_newest_rows_account_only(env, monkeypatch):
 
     db = env["db"]
     db.expire_all()
-    newer_account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["newer"].id).one()
-    )
-    older_account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["older"].id).one()
-    )
+    newer_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["newer"].id)
+    ).one()
+    older_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["older"].id)
+    ).one()
     assert newer_account.is_premium is True
     assert newer_account.current_credits == 300
     # The other row is untouched: no balance is moved from, or granted to, the wrong profile.

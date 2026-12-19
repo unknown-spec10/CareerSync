@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, BookOpen
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, Lock, X, RotateCcw, BookOpen
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -11,9 +11,18 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { getApiError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
-import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  fetchCachedQuery,
+  invalidate,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { useStudentResumes } from '../../../shared/hooks/useStudentResumes'
-import { loadApplications } from '../../../shared/api/queries'
+import {
+  loadApplications,
+  loadStudentApplicant,
+  loadStudentProfile,
+} from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 
@@ -27,16 +36,8 @@ export default function JobDetailsPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [candidateSkills, setCandidateSkills] = useState([])
-  const [studentProfile, setStudentProfile] = useState(null)
   const [showApplyModal, setShowApplyModal] = useState(false)
   const [applyError, setApplyError] = useState('')
-  // The student profile only feeds the skill-match annotations. It is
-  // enrichment: it never gates the job, and its failure is reported in its own
-  // inline notice instead of on the job's failure screen.
-  const [skillsLoading, setSkillsLoading] = useState(true)
-  const [skillsError, setSkillsError] = useState('')
-  const [skillsReload, setSkillsReload] = useState(0)
   const [applying, setApplying] = useState(false)
   const [isSaved, setIsSaved] = useState(false)
   const [isDismissed, setIsDismissed] = useState(false)
@@ -82,16 +83,41 @@ export default function JobDetailsPage() {
     setOptimisticAppliedJobId(null)
   }, [applicationsData])
 
-  // The job and the skills profile are two independent reads. The job is the
-  // page: it paints as soon as it resolves, and only its failure replaces the
-  // content with the failure card. Each read carries an abort controller plus a
-  // generation counter keyed on the job, so a response for a job the user has
-  // already left (or for a Retry that has since been superseded) is discarded
-  // instead of overwriting the current one.
+  // The student profile only feeds the skill-match annotations and apply modal
+  // summary. It is enrichment shared across job views through the 2-minute
+  // cache: it never gates the job, and its failure is reported in its own
+  // inline notice instead of on the job's failure screen.
+  const {
+    data: studentProfileData,
+    error: studentProfileError,
+    loading: studentProfileLoading,
+    refetch: refetchStudentProfile,
+  } = useCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile, {
+    enabled: isStudentSession,
+  })
+  const studentProfile = isStudentSession ? (studentProfileData ?? null) : null
+  const candidateSkills = useMemo(() => {
+    if (!isStudentSession || !studentProfile) return []
+    const skillsData = Array.isArray(studentProfile.skills) ? studentProfile.skills : []
+    return skillsData.map((s) => {
+      if (typeof s === 'object' && s !== null) {
+        return (s.name || s.canonical_name || '').toLowerCase().trim()
+      }
+      return String(s).toLowerCase().trim()
+    })
+  }, [isStudentSession, studentProfile])
+  const skillsLoading = isStudentSession && studentProfileLoading
+  const skillsError =
+    isStudentSession && studentProfileError
+      ? getApiError(studentProfileError, 'Skill match is unavailable right now.')
+      : ''
+
+  // The job read carries an abort controller plus a generation counter keyed on
+  // the job, so a response for a job the user has already left (or for a Retry
+  // that has since been superseded) is discarded instead of overwriting the
+  // current one.
   const jobReadSeq = useRef(0)
   const jobAbortRef = useRef(null)
-  const skillsReadSeq = useRef(0)
-  const skillsAbortRef = useRef(null)
   // Synchronous double-submit guards: the `applying`/`triageBusy` state drives
   // disabled buttons, but a second click arriving before React re-renders would
   // still reach the handler. The refs close that gap (same pattern as JobsPage).
@@ -149,64 +175,10 @@ export default function JobDetailsPage() {
     }
   }, [fetchJob])
 
-  // The skills read runs beside the job and is keyed on the same job id: the
-  // job the user is looking at changes, so the match annotations are evaluated
-  // against a read that belongs to that view. A failure here clears the match
-  // data (no judgement from missing data) and sets `skillsError` only — never
-  // the job's `loadError`.
-  useEffect(() => {
-    const seq = (skillsReadSeq.current += 1)
-    skillsAbortRef.current?.abort()
-    const controller = new AbortController()
-    skillsAbortRef.current = controller
-
-    const user = secureStorage.getItem('user')
-    if (user?.role !== 'student') {
-      setCandidateSkills([])
-      setStudentProfile(null)
-      setSkillsError('')
-      setSkillsLoading(false)
-      return () => {
-        skillsReadSeq.current += 1
-        controller.abort()
-      }
-    }
-
-    setSkillsError('')
-    setSkillsLoading(true)
-    api.get('/api/student/profile', { signal: controller.signal }).then(
-      (profileResponse) => {
-        if (seq !== skillsReadSeq.current) return
-        setStudentProfile(profileResponse.data ?? null)
-        const skillsData = profileResponse.data?.skills || []
-        const skillNames = skillsData.map(s => {
-          if (typeof s === 'object' && s !== null) {
-            return (s.name || s.canonical_name || '').toLowerCase().trim()
-          }
-          return String(s).toLowerCase().trim()
-        })
-        setCandidateSkills(skillNames)
-        setSkillsLoading(false)
-      },
-      (error) => {
-        if (seq !== skillsReadSeq.current) return
-        setCandidateSkills([])
-        setStudentProfile(null)
-        setSkillsError(getApiError(error, 'Skill match is unavailable right now.'))
-        setSkillsLoading(false)
-      }
-    )
-
-    return () => {
-      skillsReadSeq.current += 1
-      controller.abort()
-    }
-  }, [jobId, skillsReload])
-
   // Load active resumes for the resume picker on apply (optional enrichment —
   // failure falls back cleanly to the backend's primary-resume default).
   const { resumes, selectedUploadId, setSelectedUploadId, addResume } = useStudentResumes({
-    enabled: isStudentSession,
+    enabled: isStudentSession && showApplyModal,
   })
 
   const handleOpenApplyModal = () => {
@@ -290,8 +262,8 @@ export default function JobDetailsPage() {
     const cached = secureStorage.getItem('db_applicant_id')
     if (cached) return cached
     try {
-      const res = await api.get('/api/student/applicant')
-      const resolved = res.data?.id ?? null
+      const applicant = await fetchCachedQuery(CACHE_KEYS.studentApplicant, loadStudentApplicant)
+      const resolved = applicant?.id ?? null
       if (resolved) {
         secureStorage.setItem('db_applicant_id', String(resolved))
       }
@@ -500,10 +472,11 @@ export default function JobDetailsPage() {
   
   const totalCount = job?.required_skills?.length || 0
 
-  const isAuthenticated = !!sessionUser
+  const isDashboardUser = sessionUser?.role === 'student' || sessionUser?.role === 'admin'
+  const canApply = !sessionUser || isStudentSession
 
   return (
-    <div className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}>
+    <div className={`min-h-screen bg-canvas pb-12 ${isDashboardUser ? '' : 'pt-24'}`}>
       <div className="container mx-auto px-4 sm:px-6 lg:px-8">
         <div
           className="mb-8"
@@ -567,7 +540,12 @@ export default function JobDetailsPage() {
 
               {/* Primary Apply & Student Triage Actions — kept above the fold in the sticky rail */}
               <div className="mt-5 pt-4 border-t border-hairline">
-                {hasApplied ? (
+                {!canApply ? (
+                  <div className="inline-flex h-11 w-full cursor-default select-none items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken px-4 text-sm font-medium text-ink-muted">
+                    <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Student accounts only</span>
+                  </div>
+                ) : hasApplied ? (
                   <button
                     type="button"
                     disabled
@@ -686,7 +664,7 @@ export default function JobDetailsPage() {
             >
               <h2 className="app-section-title mb-4">Job Description</h2>
               <div className="text-body text-ink-muted leading-relaxed">
-                <JobDescription>{job?.description || 'No description available.'}</JobDescription>
+                <JobDescription baseHeadingLevel={3}>{job?.description || 'No description available.'}</JobDescription>
               </div>
             </div>
 
@@ -816,7 +794,7 @@ export default function JobDetailsPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSkillsReload((count) => count + 1)}
+                  onClick={() => refetchStudentProfile()}
                   className="app-btn-secondary app-btn-sm"
                 >
                   Retry skills

@@ -94,6 +94,16 @@ export default function Navbar() {
           { to: '/jobs', label: 'Jobs', icon: Briefcase },
           { to: '/student/ai-guru', label: 'AI Guru', icon: Sparkles },
         ]
+      case 'employer':
+        return [
+          { to: '/jobs', label: 'Jobs', icon: Briefcase },
+          { to: '/no-portal', label: 'Account', icon: User },
+        ]
+      case 'admin':
+        return [
+          { to: '/admin/dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
+          { to: '/jobs', label: 'Jobs', icon: Briefcase },
+        ]
       default:
         return []
     }
@@ -102,6 +112,7 @@ export default function Navbar() {
   const navLinks = getNavLinks()
   const isActive = (path) => {
     const [pathname, search = ''] = path.split('?')
+    if (pathname === '/jobs' && location.pathname.startsWith('/job/')) return true
     return location.pathname === pathname && location.search === (search ? `?${search}` : '')
   }
 
@@ -171,13 +182,20 @@ export default function Navbar() {
               </button>
 
               {user ? (
-                <button type="button"
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-2 rounded-full border border-hairline bg-transparent px-4 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:border-hairline-strong hover:text-ink"
-                >
-                  <LogOut className="h-4 w-4" />
-                  <span>Logout</span>
-                </button>
+                <>
+                  {user.role === 'employer' && (
+                    <span className="inline-flex items-center rounded-full border border-hairline bg-surface-sunken px-3 py-1 text-xs font-medium text-ink-muted">
+                      Employer
+                    </span>
+                  )}
+                  <button type="button"
+                    onClick={handleLogout}
+                    className="inline-flex items-center gap-2 rounded-full border border-hairline bg-transparent px-4 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:border-hairline-strong hover:text-ink"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Logout</span>
+                  </button>
+                </>
               ) : (
                 <>
                   <Link 

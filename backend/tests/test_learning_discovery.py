@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -704,11 +704,9 @@ def test_quota_exhaustion_is_cached_as_a_negative_entry(db):
     # `[]` (not `None`) means "known unavailable, do not call the API".
     assert load_youtube_cache(db, "python tutorial") == []
 
-    row = (
-        db.query(SystemConfiguration)
-        .filter_by(key=discovery.youtube_cache_key("python tutorial"))
-        .first()
-    )
+    row = db.scalars(
+        select(SystemConfiguration).filter_by(key=discovery.youtube_cache_key("python tutorial"))
+    ).first()
     assert row is not None
     assert row.value["negative"] is True
     assert row.value["results"] == []
@@ -720,11 +718,9 @@ def test_a_negative_entry_expires_after_its_own_ttl(db, monkeypatch):
     # Pretend the entry is two hours old: the 60-minute negative TTL has elapsed, so
     # the next request may try the API again. The memory cache is cleared so the read
     # reaches the stored row.
-    row = (
-        db.query(SystemConfiguration)
-        .filter_by(key=discovery.youtube_cache_key("python tutorial"))
-        .first()
-    )
+    row = db.scalars(
+        select(SystemConfiguration).filter_by(key=discovery.youtube_cache_key("python tutorial"))
+    ).first()
     payload = dict(row.value)
     payload["cached_at"] = "2020-01-01T00:00:00"
     row.value = payload

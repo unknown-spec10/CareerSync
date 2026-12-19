@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, func, select, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -106,7 +106,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -148,17 +148,19 @@ def test_privileged_write_rolls_back_when_audit_insert_fails(env, operation):
     assert response.status_code == 500, response.text
     db.expire_all()
     if operation == "deactivate":
-        user = db.query(User).filter(User.id == STUDENT_ID).one()
+        user = db.scalars(select(User).where(User.id == STUDENT_ID)).one()
         assert user.is_active is True, "the deactivation was committed without its audit row"
     elif operation == "approve_job":
-        job = db.query(Job).filter(Job.id == env["job_id"]).one()
+        job = db.scalars(select(Job).where(Job.id == env["job_id"])).one()
         assert job.status == "pending", "the approval was committed without its audit row"
     else:
-        assert db.query(User).filter(User.id == STUDENT_ID).first() is not None, (
+        assert db.scalars(select(User).where(User.id == STUDENT_ID)).first() is not None, (
             "the delete was committed without its audit row"
         )
-        assert db.query(Applicant).filter(Applicant.user_id == STUDENT_ID).first() is not None
-    assert db.query(AuditLog).count() == 0
+        assert (
+            db.scalars(select(Applicant).where(Applicant.user_id == STUDENT_ID)).first() is not None
+        )
+    assert db.scalar(select(func.count()).select_from(AuditLog)) == 0
 
 
 def test_noop_status_update_never_touches_the_audit_sink(env):
@@ -176,22 +178,23 @@ def test_noop_status_update_never_touches_the_audit_sink(env):
 
     assert response.status_code == 200, response.text
     assert response.json()["is_active"] is True
-    assert db.query(AuditLog).count() == 0
+    assert db.scalar(select(func.count()).select_from(AuditLog)) == 0
 
 
 def test_negative_adjustment_is_guarded_in_sql_not_by_a_stale_orm_read(env):
     """A stale in-memory balance must not let an adjustment overdraw the account."""
     db = env["db"]
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["applicant_id"]).one()
-    )
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["applicant_id"])
+    ).one()
     assert account.current_credits == 100  # loaded into this session's identity map
 
     # Change the authoritative database value without expiring the identity map.
     # An advisory `if account.current_credits + amount < 0` check would read the
     # stale 100 and let the -10 through; the SQL WHERE must read 0 instead.
-    db.query(CreditAccount).filter(CreditAccount.id == account.id).update(
-        {"current_credits": 0}, synchronize_session=False
+    db.execute(
+        update(CreditAccount).where(CreditAccount.id == account.id).values({"current_credits": 0}),
+        execution_options={"synchronize_session": False},
     )
 
     response = env["client"].post(
@@ -205,11 +208,23 @@ def test_negative_adjustment_is_guarded_in_sql_not_by_a_stale_orm_read(env):
     assert response.status_code == 400, response.text
 
     db.expire_all()
-    account = (
-        db.query(CreditAccount).filter(CreditAccount.applicant_id == env["applicant_id"]).one()
-    )
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == env["applicant_id"])
+    ).one()
     assert account.current_credits == 100, "the rejected adjustment was rolled back"
     assert (
-        db.query(CreditTransaction).filter(CreditTransaction.account_id == account.id).count() == 0
+        db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
+            .where(CreditTransaction.account_id == account.id)
+        )
+        == 0
     )
-    assert db.query(AuditLog).filter(AuditLog.action == "admin_credit_adjust").count() == 0
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(AuditLog.action == "admin_credit_adjust")
+        )
+        == 0
+    )

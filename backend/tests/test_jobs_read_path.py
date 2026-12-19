@@ -224,10 +224,10 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
     assert "ORDER BY" not in count_sql.upper()
 
     # EXPLAIN cannot run bound parameters, so compile the route's hot query literally.
-    from sqlalchemy import func
+    from sqlalchemy import func, select
 
     hot_page = (
-        session.query(
+        select(
             Job.id,
             Job.title,
             Employer.company_name.label("company_name"),
@@ -242,13 +242,13 @@ def test_count_does_not_sort_and_the_hot_page_avoids_a_temp_btree(tmp_path):
             Job.expires_at,
         )
         .outerjoin(Employer, Job.employer_id == Employer.id)
-        .filter(*active_job_criteria(utcnow()))
+        .where(*active_job_criteria(utcnow()))
         .order_by(desc(Job.created_at))
         .offset(0)
         .limit(20)
     )
     page_sql = str(
-        hot_page.statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True})
+        hot_page.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True})
     )
     plan = [row[3] for row in session.execute(text("EXPLAIN QUERY PLAN " + page_sql)).all()]
     assert any("ix_jobs_status_created_at" in line for line in plan), plan

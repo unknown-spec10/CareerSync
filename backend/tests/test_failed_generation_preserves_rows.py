@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -100,12 +100,11 @@ def _seed_two_rows(db):
         )
     db.commit()
     db.refresh(applicant)
-    rows = (
-        db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant.id)
+    rows = db.scalars(
+        select(JobRecommendation)
+        .where(JobRecommendation.applicant_id == applicant.id)
         .order_by(JobRecommendation.id)
-        .all()
-    )
+    ).all()
     return user, applicant, [(row.id, row.score) for row in rows]
 
 
@@ -135,9 +134,10 @@ def test_failed_generation_answers_500_and_keeps_the_existing_rows(db, monkeypat
     db.expire_all()
     after = [
         (row.id, row.score)
-        for row in db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant.id)
-        .order_by(JobRecommendation.id)
-        .all()
+        for row in db.scalars(
+            select(JobRecommendation)
+            .where(JobRecommendation.applicant_id == applicant.id)
+            .order_by(JobRecommendation.id)
+        ).all()
     ]
     assert after == before, "a failed generation must leave both rows untouched"

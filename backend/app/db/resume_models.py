@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -46,9 +48,7 @@ class LLMParsedRecord(Base):
     )
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
-        "Applicant", back_populates="parsed_record"
-    )
+    applicant: Mapped[Applicant | None] = relationship("Applicant", back_populates="parsed_record")
 
 
 class ApplicantEmbedding(Base):
@@ -74,7 +74,7 @@ class ApplicantEmbedding(Base):
         DateTime, default=utcnow, onupdate=utcnow
     )
 
-    applicant: Mapped[Optional["Applicant"]] = relationship("Applicant")
+    applicant: Mapped[Applicant | None] = relationship("Applicant")
 
     __table_args__ = (
         # Starts with applicant_id, so applicant-only lookups use it too; the

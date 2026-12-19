@@ -26,7 +26,7 @@ import json
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -251,8 +251,8 @@ def test_patching_the_owning_prompt_module_aborts_the_entry_point(learning_env, 
     with pytest.raises(prompts.ProviderOutputUnavailable):
         generator.generate_learning_path(session.id, db)
 
-    assert db.query(generator.LearningPath).count() == 0
-    account = db.query(CreditAccount).first()
+    assert db.scalar(select(func.count()).select_from(generator.LearningPath)) == 0
+    account = db.scalars(select(CreditAccount)).first()
     assert account.current_credits == 50
 
 

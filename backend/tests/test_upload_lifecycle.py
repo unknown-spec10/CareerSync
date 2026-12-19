@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -96,7 +96,7 @@ def env(monkeypatch, tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -138,7 +138,7 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
     assert body["resume_hash"] == PDF_HASH
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=body["applicant_id"]).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -160,9 +160,12 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
     assert duplicate["existing_created_at"]
 
     db.expire_all()
-    assert db.query(Upload).filter(Upload.applicant_id == applicant.id).count() == 1, (
-        "a duplicate must not create a second uploads row"
-    )
+    assert (
+        db.scalar(
+            select(func.count()).select_from(Upload).where(Upload.applicant_id == applicant.id)
+        )
+        == 1
+    ), "a duplicate must not create a second uploads row"
 
 
 def test_the_same_bytes_from_a_different_applicant_are_stored(env):
@@ -181,14 +184,16 @@ def test_the_same_bytes_from_a_different_applicant_are_stored(env):
     assert second_body["db_id"] != first_body["db_id"]
 
     db = env["db"]
-    rows = db.query(Upload).filter(Upload.file_hash == PDF_HASH).all()
+    rows = db.scalars(select(Upload).where(Upload.file_hash == PDF_HASH)).all()
     assert len(rows) == 2
     assert {row.applicant_id for row in rows} == {
         first_body["db_id"],
         second_body["db_id"],
     }
 
-    second_applicant = db.query(Applicant).filter(Applicant.id == second_body["db_id"]).one()
+    second_applicant = db.scalars(
+        select(Applicant).where(Applicant.id == second_body["db_id"])
+    ).one()
     assert second_applicant.user_id == STUDENT_B
 
     # Both copies exist on disk, one per applicant directory.
@@ -228,7 +233,7 @@ def test_lost_first_upload_race_reuses_the_winning_applicant(env, monkeypatch):
 
     assert applicant.id == winner.id
     assert upload.applicant_id == winner.id
-    assert db.query(Applicant).filter_by(user_id=STUDENT_A).count() == 1
+    assert db.scalar(select(func.count()).select_from(Applicant).filter_by(user_id=STUDENT_A)) == 1
 
 
 def test_repeated_pending_review_parses_update_one_review_row(env):
@@ -240,7 +245,9 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     _as(env, STUDENT_A)
     first = _upload(env)
     assert first.status_code == 200, first.text
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     def pending_result(skills_score):
         return {
@@ -253,7 +260,7 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     uploads.persist_parse_result(applicant, pending_result(0.55), db)
     uploads.persist_parse_result(applicant, pending_result(0.35), db)
 
-    rows = db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).all()
+    rows = db.scalars(select(HumanReview).where(HumanReview.applicant_id == applicant.id)).all()
     assert len(rows) == 1, "one parse-confidence review per applicant, not one per parse"
     assert rows[0].field == "parse_confidence"
     assert json.loads(rows[0].original_value)["low_confidence_sections"] == {"skills": 0.35}
@@ -270,7 +277,12 @@ def test_a_marksheet_upload_stores_both_files(env):
     assert (directory / "cv.pdf").read_bytes() == PDF_BYTES
     assert (directory / "marksheet.pdf").read_bytes() == MARKSHEET_BYTES
     # The marksheet rides along with the resume; only the resume is an uploads row.
-    assert env["db"].query(Upload).filter(Upload.applicant_id == body["db_id"]).count() == 1
+    assert (
+        env["db"].scalar(
+            select(func.count()).select_from(Upload).where(Upload.applicant_id == body["db_id"])
+        )
+        == 1
+    )
 
 
 def test_a_failed_reupload_restores_the_prior_resume_metadata_and_marksheet(env, monkeypatch):
@@ -306,7 +318,7 @@ def test_a_failed_reupload_restores_the_prior_resume_metadata_and_marksheet(env,
     assert (directory / "marksheet.pdf").read_bytes() == MARKSHEET_BYTES
     metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["resume_hash"] == PDF_HASH
-    assert env["db"].query(Upload).count() == 1
+    assert env["db"].scalar(select(func.count()).select_from(Upload)) == 1
 
 
 def test_a_storage_failure_maps_to_the_historical_500(env, monkeypatch):
@@ -623,7 +635,9 @@ def test_store_upload_offloads_prior_upload_and_short_circuits_duplicate(env, mo
     first_body = first.json()
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -727,7 +741,7 @@ def test_reupload_without_location_or_preferences_preserves_saved_values(env):
 
     db = env["db"]
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=applicant_id)).one()
     assert applicant.location_city == "Bengaluru"
     assert applicant.location_state == "Karnataka"
     assert applicant.preferred_locations == ["Bengaluru", "Pune"]
@@ -753,7 +767,7 @@ def test_reupload_with_new_location_updates_only_location_and_keeps_preferences(
 
     db = env["db"]
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=applicant_id)).one()
     assert applicant.location_city == "Hyderabad"
     assert applicant.location_state == "Telangana"
     assert applicant.preferred_locations == ["Bengaluru", "Remote"]
@@ -769,7 +783,9 @@ def test_persist_parse_result_without_location_preserves_saved_location_and_pref
     )
     assert first.status_code == 200, first.text
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     uploads.persist_parse_result(
         applicant,
@@ -785,7 +801,7 @@ def test_persist_parse_result_without_location_preserves_saved_location_and_pref
     )
 
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(id=applicant.id).one()
+    applicant = db.scalars(select(Applicant).filter_by(id=applicant.id)).one()
     assert applicant.display_name == "Priya Sharma"
     assert applicant.location_city == "Bengaluru"
     assert applicant.location_state == "Karnataka"
@@ -798,7 +814,9 @@ def test_reupload_marks_parse_processing_before_returning_and_exposes_parse_upda
     first = _upload_named(env, "v1.pdf", PDF_BYTES)
     assert first.status_code == 200, first.text
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     uploads.persist_parse_result(
         applicant,
@@ -837,10 +855,10 @@ def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(en
     """When ASYNC_PARSE_ENABLED is true, upload marks processing and queues exactly one task."""
     import app.embedding_tasks as embedding_tasks
 
-    queued: list[tuple[str, str]] = []
+    queued: list[str] = []
 
-    def fake_parse_task(applicant_id: str, applicant_dir: str):
-        queued.append((applicant_id, applicant_dir))
+    def fake_parse_task(applicant_id: str):
+        queued.append(applicant_id)
         return {"ok": True, "applicant_id": applicant_id}
 
     monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", True)
@@ -858,3 +876,289 @@ def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(en
     profile_body = profile.json()
     assert profile_body["parse_status"] == "processing"
     assert profile_body["parse_updated_at"] is not None
+
+
+def _multipart_form_properties(openapi_schema: dict, path: str) -> set[str]:
+    schema = openapi_schema["paths"][path]["post"]["requestBody"]["content"]["multipart/form-data"][
+        "schema"
+    ]
+    if "$ref" in schema:
+        schema_name = schema["$ref"].rsplit("/", 1)[-1]
+        schema = openapi_schema["components"]["schemas"][schema_name]
+    return set(schema["properties"].keys())
+
+
+def test_upload_openapi_schema_omits_removed_legacy_form_fields():
+    """OpenAPI schemas for both upload routes must omit the four removed unused form fields."""
+    removed_fields = {
+        "upload_type",
+        "twelfth_percentage",
+        "twelfth_board",
+        "twelfth_subjects",
+    }
+    expected_active_fields = {
+        "resume",
+        "jee_rank",
+        "location",
+        "preferences",
+        "marksheets",
+        "label",
+        "sync_profile",
+        "set_as_primary",
+    }
+    openapi_schema = app.openapi()
+
+    for path in ("/api/upload/resume", "/upload"):
+        props = _multipart_form_properties(openapi_schema, path)
+        assert removed_fields.isdisjoint(props), (
+            f"{path} still advertises removed fields: {removed_fields & props}"
+        )
+        assert expected_active_fields.issubset(props), (
+            f"{path} is missing active fields: {expected_active_fields - props}"
+        )
+
+
+def test_upload_ignores_legacy_form_fields_and_returns_200(env):
+    """Legacy callers still sending the removed multipart fields keep receiving HTTP 200."""
+    legacy_fields = {
+        "upload_type": "marksheet",
+        "twelfth_percentage": "not-a-number",
+        "twelfth_board": "CBSE",
+        "twelfth_subjects": '["Physics", "Mathematics"]',
+    }
+
+    for user_id, path in ((STUDENT_A, "/api/upload/resume"), (STUDENT_B, "/upload")):
+        _as(env, user_id)
+        resp = env["client"].post(
+            path,
+            files=[("resume", ("legacy.pdf", PDF_BYTES, "application/pdf"))],
+            data=legacy_fields,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "ok"
+        assert body["resume_hash"] == PDF_HASH
+
+
+def test_store_upload_releases_db_tx_before_storage_io(env, monkeypatch):
+    """DB transaction must be closed during snapshot, upload, marksheets, and metadata I/O."""
+    db = env["db"]
+    observed: dict[str, list[bool]] = {
+        "_snapshot_objects": [],
+        "upload_fileobj": [],
+        "_store_marksheets": [],
+        "_store_metadata": [],
+    }
+
+    real_snapshot = uploads._snapshot_objects
+    real_store_marksheets = uploads._store_marksheets
+    real_store_metadata = uploads._store_metadata
+    real_storage = LocalFileStorage(str(env["storage_root"]))
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _wrapped_snapshot(*args, **kwargs):
+        observed["_snapshot_objects"].append(db.in_transaction())
+        return real_snapshot(*args, **kwargs)
+
+    def _wrapped_upload_fileobj(*args, **kwargs):
+        observed["upload_fileobj"].append(db.in_transaction())
+        return real_upload_fileobj(*args, **kwargs)
+
+    async def _wrapped_store_marksheets(*args, **kwargs):
+        observed["_store_marksheets"].append(db.in_transaction())
+        return await real_store_marksheets(*args, **kwargs)
+
+    def _wrapped_store_metadata(*args, **kwargs):
+        observed["_store_metadata"].append(db.in_transaction())
+        return real_store_metadata(*args, **kwargs)
+
+    monkeypatch.setattr(uploads, "_snapshot_objects", _wrapped_snapshot)
+    monkeypatch.setattr(uploads, "_store_marksheets", _wrapped_store_marksheets)
+    monkeypatch.setattr(uploads, "_store_metadata", _wrapped_store_metadata)
+    monkeypatch.setattr(real_storage, "upload_fileobj", _wrapped_upload_fileobj)
+    monkeypatch.setattr(storage_module, "get_storage_client", lambda: real_storage)
+
+    # First upload (existing_applicant is None) with a marksheet
+    _as(env, STUDENT_A)
+    first = _upload(env, marksheets=[("m1.pdf", MARKSHEET_BYTES)])
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "ok"
+
+    # Re-upload different bytes with sync_profile=true (existing_applicant is not None)
+    second = env["client"].post(
+        "/api/upload/resume",
+        files=[
+            ("resume", ("cv_v2.pdf", PDF_BYTES + b" v2", "application/pdf")),
+            ("marksheets", ("m2.pdf", MARKSHEET_BYTES, "application/pdf")),
+        ],
+        data={"sync_profile": "true"},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "ok"
+
+    for stage, states in observed.items():
+        assert len(states) >= 2, f"expected {stage} to run for both uploads, got {states}"
+        assert all(in_tx is False for in_tx in states), (
+            f"{stage} executed with an open DB transaction: {states}"
+        )
+
+    # Mark parse accepted and verify duplicate branch still serializes cleanly without
+    # DetachedInstanceError.
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            parse_status="accepted",
+        )
+    )
+    db.commit()
+
+    dup = env["client"].post(
+        "/api/upload/resume",
+        files=[("resume", ("cv_v2_retry.pdf", PDF_BYTES + b" v2", "application/pdf"))],
+    )
+    assert dup.status_code == 200, dup.text
+    dup_body = dup.json()
+    assert dup_body["status"] == "duplicate"
+    assert dup_body["applicant_id"] == first.json()["applicant_id"]
+    assert dup_body["upload_id"] is not None
+    assert dup_body["existing_created_at"] is not None
+
+
+def test_duplicate_upload_releases_db_tx_before_storage_delete(env, monkeypatch):
+    """The duplicate branch must not hold a DB transaction across delete I/O."""
+    db = env["db"]
+    observed: list[bool] = []
+    real_delete = uploads._delete_objects
+
+    def _wrapped_delete(*args, **kwargs):
+        observed.append(db.in_transaction())
+        return real_delete(*args, **kwargs)
+
+    monkeypatch.setattr(uploads, "_delete_objects", _wrapped_delete)
+    _as(env, STUDENT_A)
+    first = _upload_named(env, "cv_dup.pdf", PDF_BYTES)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "ok"
+
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            parse_status="accepted",
+        )
+    )
+    db.commit()
+
+    # Same bytes under a new filename: storage writes a second object, then the
+    # duplicate shortcut deletes that aborted copy.
+    duplicate = _upload_named(env, "cv_dup_retry.pdf", PDF_BYTES)
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["status"] == "duplicate"
+    assert observed, "_delete_objects was not invoked for the duplicate upload"
+    assert all(in_tx is False for in_tx in observed), (
+        f"_delete_objects ran with an open DB transaction: {observed}"
+    )
+
+
+def test_concurrent_store_upload_does_not_exhaust_bounded_pool(tmp_path, monkeypatch):
+    """A 1-connection pool must not time out while another upload performs storage I/O."""
+    from fastapi import UploadFile
+    from sqlalchemy.pool import QueuePool
+
+    db_path = tmp_path / "bounded_upload_pool.db"
+    bounded_engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 10},
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=1.5,
+    )
+    BoundedSession = sessionmaker(autocommit=False, autoflush=False, bind=bounded_engine)
+    Base.metadata.create_all(bind=bounded_engine)
+
+    storage_root = tmp_path / "storage"
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", str(storage_root))
+    monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", False)
+
+    with BoundedSession() as seed_db:
+        for uid, email in ((STUDENT_A, "a_pool@example.com"), (STUDENT_B, "b_pool@example.com")):
+            seed_db.add(
+                User(
+                    id=uid,
+                    email=email,
+                    password_hash="x",
+                    role="student",
+                    name=f"Pool Student {uid}",
+                    is_active=True,
+                    is_verified=True,
+                )
+            )
+        seed_db.commit()
+
+    entered_storage = threading.Event()
+    allow_storage_finish = threading.Event()
+
+    real_storage = LocalFileStorage(str(storage_root))
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _blocking_upload_fileobj(fileobj, key):
+        if key.endswith("/cv_a.pdf"):
+            entered_storage.set()
+            assert allow_storage_finish.wait(timeout=5.0), "timed out waiting for storage gate"
+        return real_upload_fileobj(fileobj, key)
+
+    monkeypatch.setattr(real_storage, "upload_fileobj", _blocking_upload_fileobj)
+    monkeypatch.setattr(storage_module, "get_storage_client", lambda: real_storage)
+
+    errors: list[BaseException] = []
+    results: dict[int, uploads.StoredUpload] = {}
+
+    def _run_upload(user_id: int, filename: str, payload: bytes):
+        with BoundedSession() as db:
+            resume_file = UploadFile(filename=filename, file=io.BytesIO(payload))
+            marksheet_file = UploadFile(filename="ms.pdf", file=io.BytesIO(MARKSHEET_BYTES))
+            return asyncio.run(
+                uploads.store_upload(
+                    db=db,
+                    user_id=user_id,
+                    resume=resume_file,
+                    marksheets=[marksheet_file],
+                    data_root=storage_root,
+                )
+            )
+
+    def _worker_a():
+        try:
+            results[STUDENT_A] = _run_upload(STUDENT_A, "cv_a.pdf", PDF_BYTES)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_worker_a)
+    t1.start()
+    try:
+        assert entered_storage.wait(timeout=5.0)
+        # While Student A is blocked in storage I/O, Student B must complete a full
+        # upload using the sole pooled connection without raising TimeoutError.
+        results[STUDENT_B] = _run_upload(STUDENT_B, "cv_b.pdf", PDF_BYTES + b" b")
+    finally:
+        allow_storage_finish.set()
+        t1.join(timeout=5.0)
+
+    assert not errors, f"Student A upload failed: {errors!r}"
+    assert results[STUDENT_A].duplicate is False
+    assert results[STUDENT_B].duplicate is False
+
+    with BoundedSession() as verify_db:
+        assert verify_db.scalar(select(func.count()).select_from(Applicant)) == 2
+        assert verify_db.scalar(select(func.count()).select_from(Upload)) == 2
+    bounded_engine.dispose()

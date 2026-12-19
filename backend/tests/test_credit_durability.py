@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -173,7 +173,7 @@ def test_concurrent_double_spend_is_prevented():
         assert results["insufficient"] == 1
 
         check_db = FileSession()
-        bal = check_db.query(CreditAccount).filter_by(applicant_id=applicant_id).first()
+        bal = check_db.scalars(select(CreditAccount).filter_by(applicant_id=applicant_id)).first()
         assert bal.current_credits == 2
         check_db.close()
     finally:
@@ -321,7 +321,7 @@ def fixture_authed_client(env):
             pass
 
     def override_user():
-        return env["db"].query(User).filter(User.id == STUDENT_ID).first()
+        return env["db"].scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_user

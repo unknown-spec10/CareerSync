@@ -7,6 +7,19 @@ FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdc
 
 WORKDIR /app
 
+# playwright is a devDependency; downloading browsers inside a build
+# container is pure waste (it is never used here).
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
+# Dependencies first, from the lockfile only, so this layer is reused
+# whenever only application source or VITE_API_URL changes.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+# Source before build-time API URL so both npm ci and source copy stay cached
+# when only VITE_API_URL differs between CI and release builds.
+COPY . .
+
 # The API base URL is baked into the bundle at BUILD time (vite.config.mjs
 # injects it via `define`), so it has to be an env var during `npm run build`
 # and cannot be changed at container start. Pass it with:
@@ -14,17 +27,6 @@ WORKDIR /app
 ARG VITE_API_URL=""
 ENV VITE_API_URL=$VITE_API_URL
 
-# playwright is a devDependency; downloading browsers inside a build
-# container is pure waste (it is never used here).
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-
-# Dependencies first, from the lockfile only, so this layer is reused
-# whenever only application source changes.
-COPY package.json package-lock.json ./
-RUN npm ci
-
-# Source last.
-COPY . .
 RUN npm run build
 
 # =============================================================================

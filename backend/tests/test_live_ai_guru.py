@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -90,7 +90,7 @@ def _ready_session(db, applicant_id: int, *, score, completed_at, status="ready"
 
 
 def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    applicant = db.scalars(select(Applicant).filter_by(user_id=1)).first()
     db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
     db.commit()
 
@@ -113,7 +113,7 @@ def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
     assert result["last_updated"].startswith(utcnow().date().isoformat())
 
     db.expire_all()
-    stored = db.query(Applicant).filter_by(user_id=1).first().candidate_profile
+    stored = db.scalars(select(Applicant).filter_by(user_id=1)).first().candidate_profile
     assert stored["sessions_count"] == 2
     assert stored["generated_from_session_id"] == newest.id
 

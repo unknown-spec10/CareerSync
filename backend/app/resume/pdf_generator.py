@@ -24,6 +24,14 @@ from . import profile_view
 
 VALID_TEMPLATES = ("classic", "technical", "clean_modern")
 DEFAULT_TEMPLATE = "classic"
+VALID_SECTION_KEYS = (
+    "summary",
+    "skills",
+    "experience",
+    "projects",
+    "education",
+    "certifications",
+)
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _BULLET_PREFIX_RE = re.compile(r"^\s*[-•*·▪◦►»]+\s*")
@@ -436,14 +444,41 @@ def _append_section_header(story: list[Any], title: str, styles: dict[str, Any])
     )
 
 
-def generate_resume_pdf(
+def _resolve_section_order(
+    default_order: tuple[str, ...],
+    overrides: Any | None,
+) -> tuple[str, ...]:
+    raw_order = getattr(overrides, "section_order", None) if overrides is not None else None
+    if not raw_order:
+        return default_order
+
+    allowed = set(VALID_SECTION_KEYS)
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for raw_key in raw_order:
+        key = str(raw_key or "").strip().lower()
+        if key not in allowed:
+            raise ValueError(
+                f"Unsupported section '{raw_key}'. Choose from: {', '.join(VALID_SECTION_KEYS)}."
+            )
+        if key not in seen:
+            seen.add(key)
+            resolved.append(key)
+
+    for key in default_order:
+        if key not in seen:
+            resolved.append(key)
+    return tuple(resolved)
+
+
+def generate_resume_pdf_with_meta(
     record: Any,
     *,
     template: str = DEFAULT_TEMPLATE,
     fallback_personal: dict[str, Any] | None = None,
     overrides: Any | None = None,
-) -> bytes:
-    """Render structured profile data into a selectable-text ATS PDF."""
+) -> tuple[bytes, int]:
+    """Render structured profile data into a selectable-text ATS PDF and return ``(pdf_bytes, page_count)``."""
     resolved_template = (template or DEFAULT_TEMPLATE).strip().lower()
     if resolved_template not in VALID_TEMPLATES:
         raise ValueError(
@@ -452,6 +487,7 @@ def generate_resume_pdf(
 
     view = build_resume_view(record, fallback_personal=fallback_personal, overrides=overrides)
     styles = _template_styles(resolved_template)
+    section_order = _resolve_section_order(styles["section_order"], overrides)
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -484,8 +520,8 @@ def generate_resume_pdf(
     if contact_parts:
         story.append(Paragraph(_xml_safe("  |  ".join(contact_parts)), styles["contact"]))
 
-    # Sections in template order
-    for section_key in styles["section_order"]:
+    # Sections in template or custom override order
+    for section_key in section_order:
         if section_key == "summary" and view.summary:
             _append_section_header(story, "Summary", styles)
             story.append(Paragraph(_xml_safe(view.summary), styles["body"]))
@@ -551,9 +587,8 @@ def generate_resume_pdf(
                 meta = "  |  ".join(p for p in (dates, tech_str) if p)
                 if meta:
                     story.append(Paragraph(_xml_safe(meta), styles["item_meta"]))
-                desc = _clean_text(proj.get("description"))
-                if desc:
-                    story.append(Paragraph(f"•  {_xml_safe(desc)}", styles["bullet"]))
+                for bullet in _extract_bullets(proj):
+                    story.append(Paragraph(f"•  {_xml_safe(bullet)}", styles["bullet"]))
 
         elif section_key == "certifications" and view.certifications:
             _append_section_header(story, "Certifications", styles)
@@ -570,4 +605,22 @@ def generate_resume_pdf(
         )
 
     doc.build(story)
-    return buffer.getvalue()
+    page_count = max(1, int(getattr(doc, "page", 1) or 1))
+    return buffer.getvalue(), page_count
+
+
+def generate_resume_pdf(
+    record: Any,
+    *,
+    template: str = DEFAULT_TEMPLATE,
+    fallback_personal: dict[str, Any] | None = None,
+    overrides: Any | None = None,
+) -> bytes:
+    """Render structured profile data into a selectable-text ATS PDF."""
+    pdf_bytes, _ = generate_resume_pdf_with_meta(
+        record,
+        template=template,
+        fallback_personal=fallback_personal,
+        overrides=overrides,
+    )
+    return pdf_bytes

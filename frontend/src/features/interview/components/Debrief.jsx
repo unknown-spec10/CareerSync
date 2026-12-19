@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import Heading from '../../../shared/components/Heading'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import Markdown from './Markdown'
@@ -24,7 +25,8 @@ import {
 } from '../utils/debriefExport'
 import { LANGS, LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
-import { copyTextToClipboard } from '../../../shared/utils/clipboard'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
+import { useCopyStatus } from '../../../shared/hooks/useCopyStatus'
 
 const REFERENCE_LANG_SHORT = {
   python: 'Python',
@@ -70,11 +72,10 @@ export default function Debrief({
   const [openMoment, setOpenMoment] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedTurn, setHighlightedTurn] = useState(null)
-  const [copied, setCopied] = useState(false)
-  const [refCopied, setRefCopied] = useState(false)
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
   const whiteboardSummaryId = useId()
+  const comparisonWhiteboardSummaryId = useId()
 
   const isDiscussion = mode === 'discussion'
   const isBehavioral = mode === 'behavioral'
@@ -102,25 +103,7 @@ export default function Debrief({
   }, [availableRefLangs, debrief.language])
 
   const finalCode = typeof debrief.final_code === 'string' ? debrief.final_code : ''
-  const [refLang, setRefLang] = useState(defaultRefLang)
-  const [compareMode, setCompareMode] = useState(finalCode.trim() ? 'split' : 'reference')
-
-  useEffect(() => {
-    setRefLang(defaultRefLang)
-  }, [defaultRefLang, debrief.session_id])
-
-  useEffect(() => {
-    setCompareMode(finalCode.trim() ? 'split' : 'reference')
-  }, [debrief.session_id, finalCode])
-
-  const transcript = useMemo(
-    () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
-    [debrief.transcript]
-  )
-  const copilotLog = useMemo(
-    () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
-    [debrief.copilot_log]
-  )
+  const hasFinalCode = Boolean(finalCode.trim())
   const whiteboardScene =
     isDiscussion && typeof debrief.whiteboard?.scene_json === 'string'
       ? debrief.whiteboard.scene_json
@@ -136,6 +119,34 @@ export default function Debrief({
     const summary = persistedWhiteboardSummary || summarizeWhiteboardElements(parsed.elements)
     return { hasWhiteboard: true, whiteboardSummary: summary }
   }, [isDiscussion, whiteboardScene, persistedWhiteboardSummary])
+
+  const hasCandidateDesign = hasFinalCode || hasWhiteboard
+  const [refLang, setRefLang] = useState(defaultRefLang)
+  const [compareMode, setCompareMode] = useState(hasCandidateDesign ? 'split' : 'reference')
+  const [designArtifact, setDesignArtifact] = useState('diagram')
+  const [summaryOpen, setSummaryOpen] = useState(false)
+
+  useEffect(() => {
+    setRefLang(defaultRefLang)
+  }, [defaultRefLang, debrief.session_id])
+
+  useEffect(() => {
+    setCompareMode(hasCandidateDesign ? 'split' : 'reference')
+  }, [debrief.session_id, hasCandidateDesign])
+
+  useEffect(() => {
+    setDesignArtifact('diagram')
+    setSummaryOpen(false)
+  }, [debrief.session_id])
+
+  const transcript = useMemo(
+    () => (Array.isArray(debrief.transcript) ? debrief.transcript : []),
+    [debrief.transcript]
+  )
+  const copilotLog = useMemo(
+    () => (Array.isArray(debrief.copilot_log) ? debrief.copilot_log : []),
+    [debrief.copilot_log]
+  )
 
   const keyMomentTurnIndices = useMemo(() => {
     const indices = new Set()
@@ -192,23 +203,24 @@ export default function Debrief({
   const download = () => {
     const markdown = buildDebriefMarkdown({ title, debrief, mode, role })
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `careersync-debrief-${debrief.session_id}.md`
-    a.click()
-    // Defer revocation: revoking synchronously can cancel the download in
-    // browsers that start it asynchronously.
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadBlob(blob, `careersync-debrief-${debrief.session_id}.md`)
   }
+
+  const finalCodeCopy = useCopyStatus({
+    copiedMessage: isNonCoding ? 'Notes copied to clipboard.' : 'Submitted code copied to clipboard.',
+    failedMessage: 'Copy failed. Select and copy the text manually.',
+  })
+  const referenceCopy = useCopyStatus({
+    copiedMessage: isDiscussion
+      ? 'Model guide copied to clipboard.'
+      : 'Reference solution copied to clipboard.',
+    failedMessage: 'Copy failed. Select and copy the text manually.',
+  })
 
   const copyFinalCode = async () => {
     if (!finalCode) return
-    const ok = await copyTextToClipboard(finalCode)
-    if (ok) {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }
+    referenceCopy.reset()
+    await finalCodeCopy.copy(finalCode)
   }
 
   const activeReferenceCode = referenceCodeMap[refLang] || ''
@@ -217,12 +229,11 @@ export default function Debrief({
       ? referenceSolution?.guide_markdown || ''
       : activeReferenceCode
     if (!textToCopy) return
-    const ok = await copyTextToClipboard(textToCopy)
-    if (ok) {
-      setRefCopied(true)
-      setTimeout(() => setRefCopied(false), 1500)
-    }
+    finalCodeCopy.reset()
+    await referenceCopy.copy(textToCopy)
   }
+
+  const copyLiveMessage = finalCodeCopy.liveMessage || referenceCopy.liveMessage
 
   const scored = getScoredRubric(debrief.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
@@ -247,7 +258,11 @@ export default function Debrief({
       : []),
   ]
 
-  const isWideSplit = activeTab === 'reference' && compareMode === 'split'
+  const isWideSplit =
+    activeTab === 'reference' && compareMode === 'split' && (!isDiscussion || hasCandidateDesign)
+  const showArtifactSwitcher = hasWhiteboard && hasFinalCode
+  const activeDesignArtifact =
+    hasWhiteboard && (!hasFinalCode || designArtifact === 'diagram') ? 'diagram' : 'notes'
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body py-12 px-4">
@@ -569,12 +584,20 @@ export default function Debrief({
                   onClick={() => void copyFinalCode()}
                   className="app-btn-secondary app-btn-sm"
                 >
-                  {copied ? (
+                  {finalCodeCopy.copied ? (
                     <Check size={15} aria-hidden="true" />
                   ) : (
                     <Copy size={15} aria-hidden="true" />
                   )}
-                  <span>{copied ? 'Copied' : isNonCoding ? 'Copy notes' : 'Copy code'}</span>
+                  <span>
+                    {finalCodeCopy.failed
+                      ? 'Copy failed'
+                      : finalCodeCopy.copied
+                        ? 'Copied'
+                        : isNonCoding
+                          ? 'Copy notes'
+                          : 'Copy code'}
+                  </span>
                 </button>
               )}
             </div>
@@ -644,7 +667,16 @@ export default function Debrief({
                   </div>
                 }
               >
-                <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
+                <DebriefCodeViewer
+                  language={debrief.language || 'python'}
+                  code={finalCode}
+                  ariaLabel={`Submitted code (${
+                    REFERENCE_LANG_SHORT[debrief.language] ||
+                    LANG_LABEL[debrief.language] ||
+                    debrief.language ||
+                    'Python'
+                  }), read-only`}
+                />
               </Suspense>
             )}
           </TabPanel>
@@ -683,7 +715,7 @@ export default function Debrief({
                   </div>
                 )}
 
-                {(!isDiscussion || finalCode.trim()) && (
+                {(!isDiscussion || hasCandidateDesign) && (
                   <div
                     role="group"
                     aria-label="Comparison view"
@@ -722,13 +754,19 @@ export default function Debrief({
                     onClick={() => void copyReference()}
                     className="app-btn-secondary app-btn-sm"
                   >
-                    {refCopied ? (
+                    {referenceCopy.copied ? (
                       <Check size={15} aria-hidden="true" />
                     ) : (
                       <Copy size={15} aria-hidden="true" />
                     )}
                     <span>
-                      {refCopied ? 'Copied' : isDiscussion ? 'Copy guide' : 'Copy reference'}
+                      {referenceCopy.failed
+                        ? 'Copy failed'
+                        : referenceCopy.copied
+                          ? 'Copied'
+                          : isDiscussion
+                            ? 'Copy guide'
+                            : 'Copy reference'}
                     </span>
                   </button>
                 )}
@@ -766,24 +804,107 @@ export default function Debrief({
 
             {isDiscussion ? (
               <div
-                className={`grid gap-6 ${
-                  compareMode === 'split' && finalCode.trim()
+                className={`grid items-start gap-6 ${
+                  compareMode === 'split' && hasCandidateDesign
                     ? 'grid-cols-1 lg:grid-cols-2'
                     : 'grid-cols-1'
                 }`}
               >
-                {compareMode === 'split' && finalCode.trim() && (
-                  <div className="flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
-                    <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
-                      Your scratchpad notes
-                    </h3>
-                    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
-                      {finalCode}
-                    </pre>
+                {compareMode === 'split' && hasCandidateDesign && (
+                  <div className="lg:sticky lg:top-6 flex flex-col gap-3 rounded-card border border-hairline bg-surface-sunken p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-overline uppercase tracking-[0.12em] text-ink-subtle">
+                        {hasWhiteboard ? 'Your design' : 'Your scratchpad notes'}
+                      </h3>
+                      {showArtifactSwitcher && (
+                        <div
+                          role="group"
+                          aria-label="Design artifact"
+                          className="inline-flex items-center rounded-card border border-hairline bg-canvas p-1"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={activeDesignArtifact === 'diagram'}
+                            onClick={() => setDesignArtifact('diagram')}
+                            className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                              activeDesignArtifact === 'diagram'
+                                ? 'bg-surface-raised text-ink shadow-sm'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            Diagram
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={activeDesignArtifact === 'notes'}
+                            onClick={() => setDesignArtifact('notes')}
+                            className={`rounded px-3 py-1 text-caption font-medium transition-colors ${
+                              activeDesignArtifact === 'notes'
+                                ? 'bg-surface-raised text-ink shadow-sm'
+                                : 'text-ink-muted hover:text-ink'
+                            }`}
+                          >
+                            Notes
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {activeDesignArtifact === 'diagram' ? (
+                      <>
+                        <Suspense
+                          fallback={
+                            <div className="flex h-[380px] items-center justify-center rounded-card border border-hairline bg-canvas font-mono text-caption text-ink-muted">
+                              Loading architecture diagram…
+                            </div>
+                          }
+                        >
+                          <DebriefWhiteboardViewer
+                            sceneJson={whiteboardScene}
+                            describedById={
+                              whiteboardSummary ? comparisonWhiteboardSummaryId : undefined
+                            }
+                            className="relative h-[380px] w-full overflow-hidden rounded-card border border-hairline bg-canvas"
+                          />
+                        </Suspense>
+                        {whiteboardSummary && (
+                          <div className="border-t border-hairline pt-2.5">
+                            <button
+                              type="button"
+                              aria-expanded={summaryOpen}
+                              aria-controls={comparisonWhiteboardSummaryId}
+                              onClick={() => setSummaryOpen((prev) => !prev)}
+                              className="flex w-full items-center justify-between gap-2 py-1 text-left text-caption font-medium text-ink transition-colors hover:text-primary-600 dark:hover:text-primary-400"
+                            >
+                              <span>Diagram text summary</span>
+                              <ChevronDown
+                                size={16}
+                                aria-hidden="true"
+                                className={`shrink-0 text-ink-muted transition-transform ${
+                                  summaryOpen ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </button>
+                            <div className={summaryOpen ? 'pt-2' : 'hidden'}>
+                              <p
+                                id={comparisonWhiteboardSummaryId}
+                                className="whitespace-pre-wrap break-words text-caption leading-relaxed text-ink-muted"
+                              >
+                                {whiteboardSummary}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-ink">
+                        {finalCode}
+                      </pre>
+                    )}
                   </div>
                 )}
                 <div className="rounded-card border border-hairline bg-surface-raised p-5 text-body text-ink">
-                  <Markdown text={referenceSolution.guide_markdown || ''} />
+                  <Markdown text={referenceSolution.guide_markdown || ''} headingOffset={1} />
                 </div>
               </div>
             ) : (
@@ -796,14 +917,14 @@ export default function Debrief({
                   {compareMode === 'split' && (
                     <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
                       <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
-                        <span className="text-caption font-semibold text-ink">
+                        <Heading level={3} className="text-caption font-semibold text-ink">
                           Your submission (
                           {REFERENCE_LANG_SHORT[debrief.language] ||
                             LANG_LABEL[debrief.language] ||
                             debrief.language ||
                             'Python'}
                           )
-                        </span>
+                        </Heading>
                       </div>
                       {finalCode.trim() ? (
                         <Suspense
@@ -816,6 +937,12 @@ export default function Debrief({
                           <DebriefCodeViewer
                             language={debrief.language || 'python'}
                             code={finalCode}
+                            ariaLabel={`Your submission (${
+                              REFERENCE_LANG_SHORT[debrief.language] ||
+                              LANG_LABEL[debrief.language] ||
+                              debrief.language ||
+                              'Python'
+                            }), read-only`}
                             className="h-[420px] w-full overflow-hidden bg-canvas"
                           />
                         </Suspense>
@@ -829,9 +956,9 @@ export default function Debrief({
 
                   <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
                     <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
-                      <span className="text-caption font-semibold text-ink">
+                      <Heading level={3} className="text-caption font-semibold text-ink">
                         Optimal reference ({REFERENCE_LANG_SHORT[refLang] || refLang})
-                      </span>
+                      </Heading>
                       {referenceSolution.time_complexity && (
                         <span className="font-mono text-caption text-primary-600 dark:text-primary-400">
                           {referenceSolution.time_complexity}
@@ -848,6 +975,7 @@ export default function Debrief({
                       <DebriefCodeViewer
                         language={refLang}
                         code={activeReferenceCode}
+                        ariaLabel={`Optimal reference (${REFERENCE_LANG_SHORT[refLang] || LANG_LABEL[refLang] || refLang}), read-only`}
                         className="h-[420px] w-full overflow-hidden bg-canvas"
                       />
                     </Suspense>
@@ -870,7 +998,7 @@ export default function Debrief({
 
                 {referenceSolution.guide_markdown && (
                   <div className="border-t border-hairline pt-5 text-body text-ink">
-                    <Markdown text={referenceSolution.guide_markdown} />
+                    <Markdown text={referenceSolution.guide_markdown} headingOffset={1} />
                   </div>
                 )}
               </>
@@ -937,6 +1065,7 @@ export default function Debrief({
             )}
           </TabPanel>
         </Tabs>
+        <LiveRegion message={copyLiveMessage} />
       </div>
     </div>
   )

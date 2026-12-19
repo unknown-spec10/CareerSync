@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -105,7 +105,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -245,7 +245,7 @@ def test_purge_expired_removes_only_rows_past_the_retention_window(env):
 
     assert purge_expired(db) == 1
 
-    remaining = {path.id for path in db.query(LearningPath).all()}
+    remaining = {path.id for path in db.scalars(select(LearningPath)).all()}
     assert remaining == {env["active_id"], env["recent_id"]}
 
 
@@ -257,7 +257,7 @@ def test_startup_wrapper_purges_through_its_own_session(env, monkeypatch):
     assert background_tasks.purge_expired_learning_paths_async() == 1
 
     env["db"].expire_all()
-    remaining = {path.id for path in env["db"].query(LearningPath).all()}
+    remaining = {path.id for path in env["db"].scalars(select(LearningPath)).all()}
     assert remaining == {env["active_id"], env["recent_id"]}
 
 

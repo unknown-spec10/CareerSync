@@ -22,8 +22,14 @@ from ..core.llm_router import llm_router
 from ..core.role_taxonomy import resolve_role
 from ..core.time import utcnow
 from ..db import Applicant, LiveDebrief, LiveProblem, LiveSession, LiveTurn
-from .adapters import debrief_missing_concepts, debrief_weak_skills
-from .evaluation import parse_json_object
+from .adapters import (
+    RUBRIC_LABELS,
+    STRONG_RUBRIC_FRACTION,
+    WEAK_RUBRIC_FRACTION,
+    debrief_missing_concepts,
+    debrief_weak_skills,
+)
+from .evaluation import parse_json_object, required_rubric
 from .problems import BEHAVIORAL, CODING, DISCUSSION, PROBLEMS, rank_problems, role_skills
 
 logger = logging.getLogger(__name__)
@@ -124,7 +130,7 @@ def _evaluate_with_llm(
 
 @dataclass(frozen=True, slots=True)
 class ScoredSessionSummary:
-    """Scalar projection of a READY scored LiveSession row (omits JSON blobs)."""
+    """Scalar projection of a READY scored LiveSession row (omits session notepad/role_context)."""
 
     id: str
     problem_id: str
@@ -133,6 +139,8 @@ class ScoredSessionSummary:
     completed_at: datetime.datetime | None
     created_at: datetime.datetime
     role_title: str | None
+    problem_title: str | None = None
+    debrief_payload: dict | None = None
 
 
 def fetch_scored_session_summaries(db: DBSession, applicant_id: int) -> list[ScoredSessionSummary]:
@@ -146,7 +154,11 @@ def fetch_scored_session_summaries(db: DBSession, applicant_id: int) -> list[Sco
             LiveSession.completed_at,
             LiveSession.created_at,
             LiveSession.role_title,
+            LiveProblem.title.label("problem_title"),
+            LiveDebrief.payload.label("debrief_payload"),
         )
+        .outerjoin(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+        .outerjoin(LiveDebrief, LiveDebrief.session_id == LiveSession.id)
         .where(
             LiveSession.applicant_id == applicant_id,
             LiveSession.status == "ready",
@@ -163,6 +175,8 @@ def fetch_scored_session_summaries(db: DBSession, applicant_id: int) -> list[Sco
             completed_at=row.completed_at,
             created_at=row.created_at,
             role_title=row.role_title,
+            problem_title=row.problem_title,
+            debrief_payload=row.debrief_payload if isinstance(row.debrief_payload, dict) else None,
         )
         for row in rows
     ]
@@ -516,6 +530,151 @@ def build_session_links(
             }
         )
     return links
+
+
+def _normalize_skill_name(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+
+
+_CANONICAL_RUBRIC_LOOKUP: dict[str, str] = {}
+for _rubric_key, _rubric_label in RUBRIC_LABELS.items():
+    _CANONICAL_RUBRIC_LOOKUP[_rubric_key] = _rubric_key
+    _CANONICAL_RUBRIC_LOOKUP[_normalize_skill_name(_rubric_key)] = _rubric_key
+    _CANONICAL_RUBRIC_LOOKUP[_normalize_skill_name(_rubric_label)] = _rubric_key
+
+
+def _canonical_rubric_key(skill_name: str) -> str | None:
+    raw = (skill_name or "").strip()
+    if not raw:
+        return None
+    lower = raw.lower()
+    if lower in _CANONICAL_RUBRIC_LOOKUP:
+        return _CANONICAL_RUBRIC_LOOKUP[lower]
+    return _CANONICAL_RUBRIC_LOOKUP.get(_normalize_skill_name(raw))
+
+
+def _level_from_score(score: float) -> str:
+    if score >= STRONG_RUBRIC_FRACTION:
+        return "Strong"
+    if score >= 0.7:
+        return "Good"
+    if score >= WEAK_RUBRIC_FRACTION:
+        return "Moderate"
+    return "Needs Work"
+
+
+def _resolve_problem_title(session: ScoredSessionSummary | LiveSession) -> str:
+    title = getattr(session, "problem_title", None)
+    if title:
+        return str(title)
+    catalog = PROBLEMS.get(session.problem_id)
+    if catalog and catalog.get("title"):
+        return str(catalog["title"])
+    return session.problem_id
+
+
+def build_skill_trajectories(
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> dict[str, dict]:
+    """Derive chronological per-rubric-skill score entries from persisted LiveDebrief payloads."""
+    trajectories: dict[str, dict] = {}
+    for session in scored_sessions:
+        payload = getattr(session, "debrief_payload", None)
+        if not isinstance(payload, dict):
+            continue
+        rubric = payload.get("rubric")
+        if not isinstance(rubric, dict):
+            continue
+
+        mode = session.mode or CODING
+        completed = session.completed_at or session.created_at
+        completed_iso = completed.isoformat() if completed else None
+        problem_title = _resolve_problem_title(session)
+        debrief_url = f"/dashboard/interview/results/{session.id}"
+
+        for rubric_key in required_rubric(mode):
+            item = rubric.get(rubric_key)
+            if not isinstance(item, dict):
+                continue
+            raw_score = item.get("score")
+            raw_max = item.get("max", 5)
+            if raw_score is None:
+                continue
+            try:
+                score_val = float(raw_score)
+                max_val = float(5 if raw_max is None else raw_max)
+            except (TypeError, ValueError):
+                continue
+            if max_val <= 0:
+                continue
+            normalized = round(max(0.0, min(1.0, score_val / max_val)), 4)
+
+            bucket = trajectories.setdefault(
+                rubric_key,
+                {
+                    "label": RUBRIC_LABELS.get(rubric_key, rubric_key.replace("_", " ").title()),
+                    "rubric_key": rubric_key,
+                    "modes": [],
+                    "score_history": [],
+                    "entries": [],
+                },
+            )
+            if mode not in bucket["modes"]:
+                bucket["modes"].append(mode)
+            bucket["score_history"].append(normalized)
+            bucket["entries"].append(
+                {
+                    "score": normalized,
+                    "session_id": session.id,
+                    "mode": mode,
+                    "problem_title": problem_title,
+                    "completed_at": completed_iso,
+                    "url": debrief_url,
+                }
+            )
+    return trajectories
+
+
+def enrich_technical_skills(
+    technical_skills: dict | None,
+    scored_sessions: Sequence[ScoredSessionSummary | LiveSession],
+) -> dict:
+    """Ground technical_skills scores and debrief links in persisted debrief rubrics
+    without mutating the input dict. Preserves LLM level and trend_summary."""
+    trajectories = build_skill_trajectories(scored_sessions)
+    enriched: dict[str, dict] = {}
+    consumed: set[str] = set()
+
+    for skill_name, raw_data in (technical_skills or {}).items():
+        skill_data = dict(raw_data) if isinstance(raw_data, dict) else {}
+        rubric_key = _canonical_rubric_key(skill_name)
+        if rubric_key and rubric_key in trajectories and rubric_key not in consumed:
+            traj = trajectories[rubric_key]
+            consumed.add(rubric_key)
+            display_name = traj["label"] if skill_name.lower() == rubric_key else skill_name
+            skill_data["score_history"] = list(traj["score_history"])
+            skill_data["entries"] = [dict(entry) for entry in traj["entries"]]
+            skill_data["rubric_key"] = rubric_key
+            skill_data["modes"] = list(traj["modes"])
+            enriched[display_name] = skill_data
+        else:
+            if isinstance(skill_data.get("score_history"), list):
+                skill_data["score_history"] = list(skill_data["score_history"])
+            enriched[skill_name] = skill_data
+
+    for rubric_key, traj in trajectories.items():
+        if rubric_key in consumed:
+            continue
+        latest_score = traj["score_history"][-1]
+        enriched[traj["label"]] = {
+            "level": _level_from_score(latest_score),
+            "score_history": list(traj["score_history"]),
+            "entries": [dict(entry) for entry in traj["entries"]],
+            "rubric_key": rubric_key,
+            "modes": list(traj["modes"]),
+        }
+
+    return enriched
 
 
 AI_GURU_COACH_SYSTEM = """You are AI Guru, a concise, practical technical interview coach inside CareerSync.
