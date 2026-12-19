@@ -24,7 +24,7 @@ from .extractors import (
     extract_skills,
     extract_summary,
 )
-from .ingest import PdfTextExtractor, ingest_resume
+from .ingest import PdfTextExtractor, PdfTooLargeError, ingest_resume
 from .segmenter import split_sections
 
 _PAGE_FOOTER_RE = re.compile(r"^\s*Page\s+\d+\s+of\s+\d+\s*$", re.IGNORECASE)
@@ -120,6 +120,8 @@ def parse_linkedin_pdf_bytes(pdf_bytes: bytes) -> dict[str, Any]:
         try:
             ingested = ingest_resume(tmp_path)
             raw_text = ingested.raw_text or ""
+        except PdfTooLargeError:
+            raise
         except Exception:
             raw_text = ""
 

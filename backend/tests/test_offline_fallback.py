@@ -25,7 +25,7 @@ def _parse_text(sample_text: str, name: str = "resume.txt") -> dict:
     service = ResumeParserService()
     with tempfile.TemporaryDirectory() as tmpdir:
         Path(tmpdir, name).write_text(sample_text, encoding="utf-8")
-        return asyncio.run(service.run_parse_async(tmpdir, "app_test_123", db_session=None))
+        return asyncio.run(service.run_parse_async(tmpdir, "app_test_123"))
 
 
 @pytest.mark.asyncio
@@ -51,7 +51,6 @@ async def test_offline_fallback_extraction():
         result = await service.run_parse_async(
             applicant_root=tmpdir,
             applicant_id="app_test_123",
-            db_session=None,
         )
 
     assert result["parse_status"] == "pending_review"
@@ -89,7 +88,6 @@ async def test_offline_fallback_on_llm_error_dict():
         result = await service.run_parse_async(
             applicant_root=tmpdir,
             applicant_id="app_test_123",
-            db_session=None,
         )
 
     assert result["parse_status"] == "pending_review"

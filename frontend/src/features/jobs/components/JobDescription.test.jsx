@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render } from '@testing-library/react'
 import * as markdownLite from '../../../shared/utils/markdownLite'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import JobDescription from './JobDescription'
 
 // The shape `generate_job_description` seeds in backend/scripts/seed_database.py:
@@ -61,13 +62,13 @@ describe('JobDescription', () => {
     expect(paragraphs[0].querySelector('strong')).not.toBeNull()
   })
 
-  it('maps `##` to h2 and keeps a wrapped paragraph on one line', () => {
+  it('maps `##` to baseHeadingLevel (default h3) and keeps a wrapped paragraph on one line', () => {
     const { container } = render(
       <JobDescription>{'## About the team\nWe build **payment** rails, and\nwe run them in production.'}</JobDescription>
     )
 
-    expect(container.querySelector('h2')?.textContent).toBe('About the team')
-    expect(container.querySelector('h2')).not.toBeNull()
+    expect(container.querySelector('h3')?.textContent).toBe('About the team')
+    expect(container.querySelector('h2')).toBeNull()
     expect(container.querySelector('p')?.textContent).toBe(
       'We build payment rails, and we run them in production.'
     )
@@ -131,7 +132,7 @@ describe('JobDescription', () => {
       </JobDescription>
     )
 
-    expect(container.querySelector('h2')?.textContent).toBe('Overview')
+    expect(container.querySelector('h3')?.textContent).toBe('Overview')
     const ordered = Array.from(container.querySelectorAll('ol > li')).map((li) => li.textContent)
     expect(ordered).toEqual(['First step', 'Second step'])
     expect(container.querySelector('ol li strong')?.textContent).toBe('step')
@@ -150,7 +151,7 @@ describe('JobDescription', () => {
   it('renders a single clamped preview block in preview mode without multi-block clipping', () => {
     const { container } = render(<JobDescription preview>{SEEDED}</JobDescription>)
 
-    const heading = container.querySelector('h4')
+    const heading = container.querySelector('h3')
     expect(heading?.textContent).toBe('Role Overview')
     expect(heading?.className).toContain('truncate')
 
@@ -165,7 +166,7 @@ describe('JobDescription', () => {
     const { container: noHeadingContainer } = render(
       <JobDescription preview>{'Plain intro with [a link](https://example.com) and **bold**.'}</JobDescription>
     )
-    expect(noHeadingContainer.querySelector('h4')).toBeNull()
+    expect(noHeadingContainer.querySelector('h3')).toBeNull()
     expect(noHeadingContainer.querySelector('p')?.className).toContain('line-clamp-4')
     expect(noHeadingContainer.querySelector('a')).toBeNull()
     expect(noHeadingContainer.textContent).toContain('a link')
@@ -186,7 +187,7 @@ describe('JobDescription', () => {
 
     const { container } = render(<JobDescription preview>{longDescription}</JobDescription>)
 
-    const heading = container.querySelector('h4')
+    const heading = container.querySelector('h3')
     expect(heading?.textContent).toBe('Role Overview')
     expect(heading?.className).toContain('truncate')
 
@@ -216,6 +217,53 @@ describe('JobDescription', () => {
   // utility (also used by interview Statement) so job routes stay free of
   // react-markdown, which is reserved for the lazy-loaded interview chat
   // renderer in features/interview/components/Markdown.jsx.
+  it('respects baseHeadingLevel and clamps nested headings between h1 and h6', () => {
+    const markdown = '# Overview\n\n## Team Context\n\n### Responsibilities\n- Ship features'
+
+    const { container: pageContainer } = render(
+      <div>
+        <h1>Backend Engineer</h1>
+        <h2>Job Description</h2>
+        <JobDescription baseHeadingLevel={3}>{markdown}</JobDescription>
+      </div>
+    )
+    const pageOutline = expectSequentialHeadings(pageContainer)
+    expect(pageOutline.map((h) => [h.tag, h.text])).toEqual([
+      ['h1', 'Backend Engineer'],
+      ['h2', 'Job Description'],
+      ['h3', 'Overview'],
+      ['h3', 'Team Context'],
+      ['h4', 'Responsibilities'],
+    ])
+
+    const { container: modalContainer } = render(
+      <div>
+        <h2>Backend Engineer</h2>
+        <h3>About This Role</h3>
+        <JobDescription baseHeadingLevel={4}>{markdown}</JobDescription>
+      </div>
+    )
+    const modalOutline = expectSequentialHeadings(modalContainer, { requireH1: false })
+    expect(modalOutline.map((h) => [h.tag, h.text])).toEqual([
+      ['h2', 'Backend Engineer'],
+      ['h3', 'About This Role'],
+      ['h4', 'Overview'],
+      ['h4', 'Team Context'],
+      ['h5', 'Responsibilities'],
+    ])
+
+    const { container: clampedHigh } = render(
+      <JobDescription baseHeadingLevel={6}>{markdown}</JobDescription>
+    )
+    const highOutline = expectSequentialHeadings(clampedHigh, { requireH1: false })
+    expect(highOutline.every((h) => h.level === 6)).toBe(true)
+
+    const { container: clampedLow } = render(
+      <JobDescription preview baseHeadingLevel={0}>{SEEDED}</JobDescription>
+    )
+    expect(clampedLow.querySelector('h1')?.textContent).toBe('Role Overview')
+  })
+
   it('keeps the job surfaces on JobDescription', () => {
     const surfaces = [
       'src/features/jobs/components/JobCard.jsx',

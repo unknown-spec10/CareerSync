@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -102,7 +102,7 @@ def test_verify_code_deactivated_user_omits_token(env):
     from app.routers.deps import rate_limiting_storage
 
     rate_limiting_storage.clear()
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     user.is_active = False
     env["db"].commit()
 
@@ -119,7 +119,7 @@ def test_verify_code_expired_and_already_verified_return_uniform_400(env):
     from app.routers.deps import rate_limiting_storage
 
     rate_limiting_storage.clear()
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     user.verification_token_created_at = utcnow() - dt.timedelta(hours=2)
     env["db"].commit()
 
@@ -162,7 +162,7 @@ def test_verify_code_lockout_after_five_failures(env):
     assert r.status_code == 429
 
     # The stored code must have been invalidated by the lockout.
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     env["db"].refresh(user)
     assert user.verification_token is None
 
@@ -346,7 +346,7 @@ def test_reset_password_per_account_lockout_invalidates_code(env):
     )
     assert r.status_code == 429
 
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     env["db"].refresh(user)
     assert user.password_reset_token is None
 
@@ -381,7 +381,7 @@ def test_reset_password_success_with_email(env):
     )
     assert r.status_code == 200
 
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     env["db"].refresh(user)
     assert user.password_reset_token is None
     assert user.password_reset_expires is None
@@ -420,7 +420,7 @@ def test_forgot_password_short_reset_ttl(env):
     r = client.post("/api/auth/forgot-password", json={"email": "codes@example.com"})
     assert r.status_code == 200
 
-    user = env["db"].query(User).filter(User.email == "codes@example.com").first()
+    user = env["db"].scalars(select(User).where(User.email == "codes@example.com")).first()
     env["db"].refresh(user)
     assert user.password_reset_token
     remaining = user.password_reset_expires - utcnow()

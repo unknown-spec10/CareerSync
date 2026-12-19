@@ -632,7 +632,7 @@ describe('InterviewPage (role-first lobby)', () => {
     }
   )
 
-  it('keeps Start the interview enabled when an existing resumable session has status created', async () => {
+  it('shows an informational free-reuse banner and zero-credit Start copy when an existing resumable session has status created', async () => {
     const user = userEvent.setup()
     const state = baseState({
       refreshActive: vi.fn().mockResolvedValue({
@@ -642,16 +642,38 @@ describe('InterviewPage (role-first lobby)', () => {
         role: { title: 'Backend Engineer' },
         mode: 'coding',
       }),
+      join: vi.fn().mockResolvedValue({ status: 'created', session_id: 'sess-created' }),
     })
     useLiveInterview.mockReturnValue(state)
     renderPage()
 
-    await screen.findByRole('status')
+    const banner = await screen.findByRole('status')
+    expect(within(banner).getByText(/Paid session ready: Rate Limiter · Backend Engineer · Coding \(not started yet\)/i)).toBeInTheDocument()
+    expect(
+      within(banner).getByText(/Your 10-credit session has not started yet\. Resume it now, or pick any role or problem below to reuse it at no extra cost\./i)
+    ).toBeInTheDocument()
+    expect(within(banner).getByRole('link', { name: /Resume interview/i })).toHaveAttribute(
+      'href',
+      '/dashboard/interview/sess-created'
+    )
+    expect(within(banner).queryByRole('button', { name: /Abandon & start new/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Abandon & start new/i })).not.toBeInTheDocument()
+    expect(within(banner).queryByText(/not refunded/i)).not.toBeInTheDocument()
+    expect(banner.textContent).not.toMatch(/\bcreated\b/i)
+
     const startBtn = screen.getByRole('button', { name: 'Start the interview' })
     expect(startBtn).toBeEnabled()
+    expect(
+      screen.getByText(/0 extra credits — reuses your unstarted paid session \(turns and coach prompts are free\)\./i)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/10 credits, charged once — turns and coach prompts are free\./i)
+    ).not.toBeInTheDocument()
 
     await user.click(startBtn)
     expect(state.join).toHaveBeenCalledTimes(1)
+    expect(api.post).not.toHaveBeenCalled()
+    expect(await screen.findByText('WORKSPACE_MARKER')).toBeInTheDocument()
   })
 
   it('keeps the abandon modal open with an inline ErrorNotice on failure and allows retry or dismissal', async () => {

@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -105,7 +105,7 @@ def test_dispatch_queues_the_parse_task_on_real_background_tasks():
     assert len(background_tasks.tasks) == 1
     task = background_tasks.tasks[0]
     assert task.func is embedding_tasks.parse_resume_task
-    assert task.args == ("app_queued", "/tmp/app_queued")
+    assert task.args == ("app_queued",)
 
 
 def _stored_text_resume(tmp_path: Path, text: str, name: str = "cv.txt") -> str:
@@ -139,7 +139,7 @@ def test_dispatch_queues_a_small_stored_text_resume(tmp_path):
     assert task_id == "app_stored"
     assert len(background_tasks.tasks) == 1
     assert background_tasks.tasks[0].func is embedding_tasks.parse_resume_task
-    assert background_tasks.tasks[0].args == ("app_stored", applicant_dir)
+    assert background_tasks.tasks[0].args == ("app_stored",)
 
 
 def test_dispatch_follows_the_pointer_past_a_stale_oversized_file(tmp_path):
@@ -233,8 +233,8 @@ def parse_env(monkeypatch, tmp_path):
 
     calls = {"parser": [], "embedding": [], "recommendations": [], "precompute": []}
 
-    async def fake_run_parse_async(self, applicant_root, applicant_id_arg, db_session=None):
-        calls["parser"].append((applicant_root, applicant_id_arg, db_session is not None))
+    async def fake_run_parse_async(self, applicant_root, applicant_id_arg):
+        calls["parser"].append((applicant_root, applicant_id_arg))
         return dict(ACCEPTED_RESULT)
 
     @contextlib.contextmanager
@@ -283,41 +283,38 @@ def parse_env(monkeypatch, tmp_path):
 def test_parse_resume_task_persists_an_accepted_record(parse_env):
     db_applicant_id = parse_env["applicant_db_id"]
 
-    result = embedding_tasks.parse_resume_task(
-        parse_env["applicant_id"], str(parse_env["tmp_path"])
-    )
+    result = embedding_tasks.parse_resume_task(parse_env["applicant_id"])
 
     assert result["ok"] is True, result
     assert result["status"] == "accepted"
     assert result["db_applicant_id"] == db_applicant_id
     assert result["overall_confidence"] == 0.95
 
-    # The async parser was actually awaited with a DB session (two-pass normalisation).
+    # The async parser was actually awaited with the applicant directory and id.
     assert len(parse_env["calls"]["parser"]) == 1
-    _, parser_applicant_id, had_session = parse_env["calls"]["parser"][0]
+    _, parser_applicant_id = parse_env["calls"]["parser"][0]
     assert parser_applicant_id == parse_env["applicant_id"]
-    assert had_session is True
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == db_applicant_id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == db_applicant_id)
+        ).one()
         assert record.parse_status == "accepted"
         assert record.needs_review is False
         assert record.normalized["personal"]["name"] == "Grace Hopper"
         assert record.raw_llm_output["llm_provenance"]["provider"] == "canned-test-double"
 
-        applicant = db.query(Applicant).filter(Applicant.id == db_applicant_id).one()
+        applicant = db.scalars(select(Applicant).where(Applicant.id == db_applicant_id)).one()
         assert applicant.display_name == "Grace Hopper"
         assert applicant.location_city == "Pune"
         assert applicant.location_state == "MH"
 
         # An accepted parse must not leave review or credit side effects behind.
-        assert db.query(HumanReview).count() == 0
-        assert db.query(CreditTransaction).count() == 0
-        assert db.query(CreditAccount).count() == 0
-        assert db.query(CreditUsageStats).count() == 0
+        assert db.scalar(select(func.count()).select_from(HumanReview)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditTransaction)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditAccount)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditUsageStats)) == 0
     finally:
         db.close()
 
@@ -331,7 +328,7 @@ def test_parse_resume_task_persists_an_accepted_record(parse_env):
 
 def test_parse_resume_task_reports_a_missing_applicant(parse_env):
     """The placeholder row is only written for an applicant that exists."""
-    result = embedding_tasks.parse_resume_task("app_does_not_exist", str(parse_env["tmp_path"]))
+    result = embedding_tasks.parse_resume_task("app_does_not_exist")
     assert result == {
         "ok": False,
         "reason": "applicant_not_found",
@@ -339,7 +336,7 @@ def test_parse_resume_task_reports_a_missing_applicant(parse_env):
     }
     db = TestingSessionLocal()
     try:
-        assert db.query(LLMParsedRecord).count() == 0
+        assert db.scalar(select(func.count()).select_from(LLMParsedRecord)) == 0
     finally:
         db.close()
 
@@ -376,10 +373,10 @@ def upload_env(monkeypatch, tmp_path):
     db.commit()
 
     fake_storage = _FakeStorage()
-    queued: list[tuple[str, str]] = []
+    queued: list[str] = []
 
-    def fake_parse_task(applicant_id, applicant_dir):
-        queued.append((applicant_id, applicant_dir))
+    def fake_parse_task(applicant_id):
+        queued.append(applicant_id)
         return {"ok": True, "applicant_id": applicant_id}
 
     monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
@@ -392,7 +389,7 @@ def upload_env(monkeypatch, tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == 1).first()
+        return db.scalars(select(User).where(User.id == 1)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -426,13 +423,16 @@ def test_upload_queues_a_parse_only_when_async_parse_is_enabled(
     if async_enabled:
         # dispatch returns the applicant id as the task id, and the task is queued
         assert body["parse_task_id"] == body["applicant_id"]
-        assert [entry[0] for entry in upload_env["queued"]] == [body["applicant_id"]]
+        assert upload_env["queued"] == [body["applicant_id"]]
     else:
         assert body["parse_task_id"] is None
         assert upload_env["queued"] == []
 
     # The upload itself is persisted in both modes.
     db = upload_env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=body["applicant_id"]).one()
-    assert db.query(Upload).filter_by(applicant_id=applicant.id).count() >= 1
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
+    assert (
+        db.scalar(select(func.count()).select_from(Upload).filter_by(applicant_id=applicant.id))
+        >= 1
+    )
     assert upload_env["storage"].uploaded  # files went through the storage client

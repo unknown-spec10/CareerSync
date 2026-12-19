@@ -39,6 +39,8 @@ export default function LiveRegion({
     }
   }, [announceOnMount, canAnnounce, effectiveMessage])
 
+  const hasChangedSinceMount = effectiveMessage !== initialMessageRef.current
+
   return (
     <div
       role={isAssertive ? 'alert' : 'status'}
@@ -47,7 +49,7 @@ export default function LiveRegion({
       className={className}
       {...rest}
     >
-      {canAnnounce ? effectiveMessage : ''}
+      {canAnnounce || hasChangedSinceMount ? effectiveMessage : ''}
     </div>
   )
 }

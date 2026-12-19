@@ -235,13 +235,14 @@ done
 
 if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "deploy" ]; then
   service="${args[2]}"
+  count_file="${STUB_STATE_DIR}/deploy_count_${service}"
+  count=0
+  if [ -f "$count_file" ]; then
+    count="$(cat "$count_file")"
+  fi
+  count=$((count + 1))
+  printf '%s' "$count" > "$count_file"
   touch "${STUB_STATE_DIR}/deployed_${service}"
-  exit 0
-fi
-
-if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]:-}" = "update" ]; then
-  service="${args[3]}"
-  touch "${STUB_STATE_DIR}/updated_${service}"
   exit 0
 fi
 
@@ -250,7 +251,15 @@ if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]
 fi
 
 if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "revisions" ] && [ "${args[2]:-}" = "describe" ]; then
-  echo "True"
+  case "$format" in
+    *"status.conditions[?type='Ready'].status"*)
+      echo "True"
+      ;;
+    *)
+      echo "unexpected revision describe format: ${format} (${cmd_str})" >&2
+      exit 1
+      ;;
+  esac
   exit 0
 fi
 
@@ -258,11 +267,12 @@ if [ "${args[0]:-}" = "run" ] && [ "${args[1]:-}" = "services" ] && [ "${args[2]
   service="${args[3]}"
   case "$format" in
     *"latestCreatedRevisionName"*)
-      if [ "$service" = "careersync-api" ] && [ -f "${STUB_STATE_DIR}/updated_${service}" ]; then
-        echo "${service}-00002"
-      else
-        echo "${service}-00001"
+      count_file="${STUB_STATE_DIR}/deploy_count_${service}"
+      count=1
+      if [ -f "$count_file" ]; then
+        count="$(cat "$count_file")"
       fi
+      printf '%s-%05d\n' "$service" "$count"
       ;;
     *"status.traffic[?tag="*)
       echo "https://canary-${service}.example.run.app"
@@ -338,11 +348,31 @@ exit 1
             assert f"--project {project}" in call, f"gcloud call missing --project: {call}"
 
         update_calls = [c for c in gcloud_calls if c.startswith("run services update ")]
+        assert not update_calls, f"unexpected ungated run services update calls: {update_calls}"
+
+        revision_describe_calls = [
+            c for c in gcloud_calls if c.startswith("run revisions describe ")
+        ]
+        assert revision_describe_calls, "expected run revisions describe calls"
+        for call in revision_describe_calls:
+            assert "status.conditions[?type='Ready'].status" in call, (
+                f"revision readiness check must filter on type='Ready': {call}"
+            )
+            assert "status.conditions[0]" not in call, (
+                f"revision readiness check must not poll index 0: {call}"
+            )
+
+        api_deploy_calls = [c for c in gcloud_calls if c.startswith("run deploy careersync-api ")]
+        expected_api_deploys = 2 if urls_changed else 1
+        assert len(api_deploy_calls) == expected_api_deploys, (
+            f"expected {expected_api_deploys} gated API deploy call(s), got {api_deploy_calls}"
+        )
+        for call in api_deploy_calls:
+            assert "--no-traffic" in call, f"API deploy call missing --no-traffic: {call}"
+            assert "--max-instances 1" in call, f"API deploy call missing --max-instances 1: {call}"
         if urls_changed:
-            assert len(update_calls) == 1, f"expected 1 env update call, got {update_calls}"
-        else:
-            assert not update_calls, (
-                f"unexpected env update calls when URLs unchanged: {update_calls}"
+            assert "--tag apiurl" in api_deploy_calls[1], (
+                f"URL-change API deploy should use distinct apiurl canary tag: {api_deploy_calls[1]}"
             )
 
         manifest_path = generated_dir / f"release-{tag}.json"

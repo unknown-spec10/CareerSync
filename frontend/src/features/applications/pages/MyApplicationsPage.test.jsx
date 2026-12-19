@@ -756,15 +756,34 @@ describe('MyApplicationsPage — board layout contract', () => {
     )
   })
 
-  it('sorts Upcoming Interviews by soonest interview_date first and formats dates', async () => {
+  it('sorts Upcoming Interviews by soonest interview_date first, excludes past interviews, and formats dates with calendar export', async () => {
+    const now = new Date()
+    const formatYmd = (offsetDays) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays)
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${y}-${m}-${day}`
+    }
+    const formatShort = (offsetDays) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      })
+
+    const pastDate = `${formatYmd(-2)}T00:00:00`
+    const soonerDate = `${formatYmd(2)}T00:00:00`
+    const laterDate = `${formatYmd(4)}T00:00:00`
+
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
           data: {
             applications: [
+              { application_id: 99, job_id: 9, is_external: false, job_title: 'Past Interview Role', company: 'OldCo', status: 'interviewing', interview_date: pastDate },
               { application_id: 1, job_id: 10, is_external: false, job_title: 'Unscheduled Role', company: 'NoDateCo', status: 'interviewing', interview_date: null },
-              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: '2026-12-20T00:00:00' },
-              { application_id: 3, job_id: null, is_external: true, job_title: 'Software Engineer', company: 'Linear', status: 'interviewing', interview_date: '2026-12-18T00:00:00' },
+              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: laterDate },
+              { application_id: 3, job_id: null, is_external: true, job_title: 'Software Engineer', company: 'Linear', status: 'interviewing', interview_date: soonerDate },
             ],
           },
         })
@@ -781,8 +800,79 @@ describe('MyApplicationsPage — board layout contract', () => {
       'Full-Stack Developer',
       'Unscheduled Role',
     ])
-    expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
-    expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
+    expect(within(aside).queryByText('Past Interview Role')).not.toBeInTheDocument()
+    expect(within(aside).getByText(`Linear • ${formatShort(2)}`)).toBeInTheDocument()
+    expect(within(aside).getByText(`CloudScale • ${formatShort(4)}`)).toBeInTheDocument()
+    expect(
+      within(aside).getByRole('link', { name: 'Add Software Engineer interview to Google Calendar' })
+    ).toBeInTheDocument()
+    expect(
+      within(aside).getByRole('button', { name: 'Download .ics file for Software Engineer interview' })
+    ).toBeInTheDocument()
+  })
+
+  it('persists interview date and time with local timezone offset and reloads them in Application Details with calendar export', async () => {
+    let savedInterviewDate = null
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: savedInterviewDate
+              ? [
+                  {
+                    application_id: 120,
+                    job_id: null,
+                    is_external: true,
+                    job_title: 'Frontend Engineer',
+                    company: 'Stripe',
+                    status: 'interviewing',
+                    interview_date: savedInterviewDate,
+                    student_notes: 'Technical screen',
+                  },
+                ]
+              : [],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((_url, payload) => {
+      // Simulate backend normalizing ISO-with-offset into naive UTC isoformat()
+      savedInterviewDate = new Date(payload.interview_date).toISOString().replace(/\.\d{3}Z$/, '')
+      return Promise.resolve({ data: { application_id: 120 } })
+    })
+
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Frontend Engineer' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    fireEvent.change(within(addDialog).getByLabelText('Stage'), { target: { value: 'interviewing' } })
+    fireEvent.change(within(addDialog).getByLabelText('Interview Date'), { target: { value: '2026-12-20' } })
+    fireEvent.change(within(addDialog).getByLabelText(/Interview Time/i), { target: { value: '14:30' } })
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Add Application' }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/applications/external',
+        expect.objectContaining({
+          interview_date: expect.stringMatching(/^2026-12-20T14:30:00[+-]\d{2}:\d{2}$/),
+        })
+      )
+    )
+
+    const interviewingLane = screen.getByRole('region', { name: 'Interviewing' })
+    fireEvent.click(await within(interviewingLane).findByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    expect(within(detailDialog).getByLabelText('Interview Date')).toHaveValue('2026-12-20')
+    expect(within(detailDialog).getByLabelText(/Interview Time/i)).toHaveValue('14:30')
+    expect(
+      within(detailDialog).getByRole('link', { name: 'Add Frontend Engineer interview to Google Calendar' })
+    ).toBeInTheDocument()
+    expect(
+      within(detailDialog).getByRole('button', { name: 'Download .ics file for Frontend Engineer interview' })
+    ).toBeInTheDocument()
   })
 
   it('maintains sequential heading levels with no skipped levels across the board and sidebar', async () => {
@@ -907,5 +997,202 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     const deleteAlert = await within(confirmDialog).findByRole('alert')
     expect(deleteAlert).toHaveTextContent('Could not delete external role.')
+  })
+
+  it('announces blocked closes while external create/detail save/delete are pending and clears them once finished', async () => {
+    let resolvePost
+    let resolvePatch
+    let resolveDelete
+    api.get.mockResolvedValue({
+      data: {
+        applications: [
+          {
+            application_id: 55,
+            is_external: true,
+            job_title: 'Staff Engineer',
+            company: 'Stripe',
+            status: 'interviewing',
+          },
+        ],
+      },
+    })
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        })
+    )
+    api.patch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+    api.delete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve
+        })
+    )
+
+    renderApplications()
+
+    // Add modal: Cancel click while creating stays open and announces the block.
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    const addSubmit = within(addDialog).getByRole('button', { name: 'Add Application' })
+    fireEvent.click(addSubmit)
+    await waitFor(() => expect(addSubmit).toHaveAttribute('aria-busy', 'true'))
+    const addCancel = within(addDialog).getByRole('button', { name: 'Cancel' })
+    addCancel.focus()
+    fireEvent.click(addCancel)
+    expect(addCancel).toHaveFocus()
+    expect(
+      within(addDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Submission in progress. Closing is paused'))
+    ).toBe(true)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    resolvePost({ data: { application_id: 999 } })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /add external job/i })).not.toBeInTheDocument()
+    )
+
+    // Detail modal: Cancel blocked while prompt answer is still pending.
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const detailSave = within(detailDialog).getByRole('button', { name: 'Save Changes' })
+    fireEvent.click(detailSave)
+    await waitFor(() => expect(detailSave).toHaveAttribute('aria-busy', 'true'))
+    const detailCancel = within(detailDialog).getByRole('button', { name: 'Cancel' })
+    fireEvent.click(detailCancel)
+    expect(
+      within(detailDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Saving changes. Closing is paused'))
+    ).toBe(true)
+
+    resolvePatch({ data: {} })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Reopening shows a clean live region (the old blocked notice was cleared).
+    const laneAgain = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(laneAgain).getByRole('button', { name: /details & notes/i }))
+    const reopened = await screen.findByRole('dialog')
+    expect(
+      within(reopened)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Closing is paused'))
+    ).toBe(false)
+
+    // While deleting, submitting the detail form directly is a no-op.
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Delete' }))
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirmDialog = dialogs[dialogs.length - 1]
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1))
+    fireEvent.change(within(reopened).getByLabelText('Job Title'), {
+      target: { value: 'Changed While Deleting' },
+    })
+    fireEvent.submit(reopened.querySelector('form'))
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    resolveDelete({ data: { status: 'success' } })
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps Add Application and Save Changes focusable with aria-disabled/aria-busy and announces progress via LiveRegion without double-submitting', async () => {
+    api.get.mockResolvedValue({
+      data: {
+        applications: [
+          {
+            application_id: 55,
+            is_external: true,
+            job_title: 'Staff Engineer',
+            company: 'Stripe',
+            status: 'interviewing',
+          },
+        ],
+      },
+    })
+    let resolvePost
+    let resolvePatch
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        })
+    )
+    api.patch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+
+    renderApplications()
+
+    // 1. Add External Job modal busy state
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+
+    const addSubmitBtn = within(addDialog).getByRole('button', { name: 'Add Application' })
+    addSubmitBtn.focus()
+    fireEvent.click(addSubmitBtn)
+
+    await waitFor(() => {
+      expect(addSubmitBtn).toHaveAttribute('aria-busy', 'true')
+      expect(addSubmitBtn).toHaveAttribute('aria-disabled', 'true')
+    })
+    expect(addSubmitBtn).not.toBeDisabled()
+    expect(addSubmitBtn).toHaveFocus()
+    expect(
+      within(addDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Adding external application…'))
+    ).toBe(true)
+
+    // Clicking again while in flight does not double-submit.
+    fireEvent.click(addSubmitBtn)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    resolvePost({ data: { application_id: 999 } })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /add external job/i })).not.toBeInTheDocument()
+    })
+
+    // 2. Application Details modal busy state
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const saveBtn = within(detailDialog).getByRole('button', { name: 'Save Changes' })
+    saveBtn.focus()
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(saveBtn).toHaveAttribute('aria-busy', 'true')
+      expect(saveBtn).toHaveAttribute('aria-disabled', 'true')
+    })
+    expect(saveBtn).not.toBeDisabled()
+    expect(saveBtn).toHaveFocus()
+    expect(
+      within(detailDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Saving application details…'))
+    ).toBe(true)
+
+    fireEvent.click(saveBtn)
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    resolvePatch({ data: {} })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
   })
 })

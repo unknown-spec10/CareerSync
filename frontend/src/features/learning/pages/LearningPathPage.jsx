@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import {
   BookOpen,
@@ -7,6 +7,9 @@ import {
   Video,
   Target,
   Check,
+  CheckCircle2,
+  BadgeCheck,
+  CalendarPlus,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
@@ -19,9 +22,16 @@ import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import {
+  STUDY_DAY_OPTIONS,
   buildLearningPathItems,
+  buildMatchedInterviewMap,
+  formatDurationMinutes,
+  formatInterviewMode,
+  formatIsoDate,
   getLearningPathTitle,
+  getPacingStatusMeta,
   getPathStatusMeta,
+  normalizeSkillKey,
 } from '../utils/learningPathUtils'
 
 const LearningPathPage = () => {
@@ -39,12 +49,31 @@ const LearningPathPage = () => {
   const [isEditingTitle, setIsEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [savingTitle, setSavingTitle] = useState(false)
+  const [targetDateDraft, setTargetDateDraft] = useState('')
+  const [weeklyHoursDraft, setWeeklyHoursDraft] = useState('')
+  const [studyDaysDraft, setStudyDaysDraft] = useState([])
+  const [savingSchedule, setSavingSchedule] = useState(false)
+  const [exportingCalendar, setExportingCalendar] = useState(false)
+  const [calendarExported, setCalendarExported] = useState(false)
+  const [showFinishModal, setShowFinishModal] = useState(false)
 
   // Refs guard against duplicate in-flight mutations before disabled state renders.
   const completingRef = useRef(false)
   const pendingItemsRef = useRef(new Set())
   const savingTitleRef = useRef(false)
+  const savingScheduleRef = useRef(false)
+  const exportingCalendarRef = useRef(false)
   const toast = useToast()
+
+  const syncScheduleDrafts = useCallback((data) => {
+    setTargetDateDraft(data?.target_completion_date || '')
+    setWeeklyHoursDraft(
+      data?.weekly_study_hours != null ? String(data.weekly_study_hours) : ''
+    )
+    setStudyDaysDraft(
+      Array.isArray(data?.preferred_study_days) ? data.preferred_study_days : []
+    )
+  }, [])
 
   const fetchLearningPath = useCallback(async () => {
     setLoading(true)
@@ -53,6 +82,7 @@ const LearningPathPage = () => {
     try {
       const response = await api.get(`/api/learning-paths/${pathId}`)
       setLearningPath(response.data)
+      syncScheduleDrafts(response.data)
     } catch (error) {
       console.error('Error fetching learning path:', error)
       if (error?.response?.status === 404) {
@@ -63,7 +93,7 @@ const LearningPathPage = () => {
     } finally {
       setLoading(false)
     }
-  }, [pathId])
+  }, [pathId, syncScheduleDrafts])
 
   useEffect(() => {
     fetchLearningPath()
@@ -76,6 +106,7 @@ const LearningPathPage = () => {
     try {
       const response = await api.post(`/api/learning-paths/${pathId}/complete`)
       setLearningPath(response.data)
+      setShowFinishModal(false)
       toast.success('Congratulations! Learning path marked as completed.')
     } catch (error) {
       console.error('Error completing learning path:', error)
@@ -83,6 +114,84 @@ const LearningPathPage = () => {
     } finally {
       completingRef.current = false
       setCompleting(false)
+    }
+  }
+
+  const toggleStudyDay = (dayId) => {
+    setStudyDaysDraft((prev) =>
+      prev.includes(dayId) ? prev.filter((d) => d !== dayId) : [...prev, dayId]
+    )
+  }
+
+  const handleSaveSchedule = async (e) => {
+    e.preventDefault()
+    if (savingScheduleRef.current) return
+
+    const todayIso = new Date().toISOString().slice(0, 10)
+    if (targetDateDraft && targetDateDraft < todayIso) {
+      toast.error('Target completion date cannot be in the past.')
+      return
+    }
+
+    const hoursTrimmed = weeklyHoursDraft.trim()
+    let parsedHours = null
+    if (hoursTrimmed) {
+      const parsed = Number(hoursTrimmed)
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 60) {
+        toast.error('Weekly study hours must be a whole number between 1 and 60.')
+        return
+      }
+      parsedHours = parsed
+    }
+
+    savingScheduleRef.current = true
+    setSavingSchedule(true)
+    try {
+      const response = await api.patch(`/api/learning-paths/${pathId}/schedule`, {
+        target_completion_date: targetDateDraft || null,
+        weekly_study_hours: parsedHours,
+        preferred_study_days: studyDaysDraft.length > 0 ? studyDaysDraft : null,
+      })
+      setLearningPath(response.data)
+      syncScheduleDrafts(response.data)
+      toast.success('Study pace updated.')
+    } catch (error) {
+      console.error('Error saving learning path schedule:', error)
+      toast.error(getApiError(error, 'Failed to save study schedule.'))
+    } finally {
+      savingScheduleRef.current = false
+      setSavingSchedule(false)
+    }
+  }
+
+  const handleExportCalendar = async () => {
+    if (exportingCalendarRef.current) return
+    exportingCalendarRef.current = true
+    setExportingCalendar(true)
+    try {
+      const response = await api.get(`/api/learning-paths/${pathId}/calendar.ics`, {
+        responseType: 'blob',
+      })
+      const blob =
+        response.data instanceof Blob
+          ? response.data
+          : new Blob([response.data], { type: 'text/calendar;charset=utf-8' })
+      const url = window.URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `careersync-learning-path-${pathId}.ics`
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.URL.revokeObjectURL(url)
+      setCalendarExported(true)
+      window.setTimeout(() => setCalendarExported(false), 2000)
+    } catch (error) {
+      console.error('Error exporting calendar:', error)
+      toast.error(getApiError(error, 'Failed to export calendar file.'))
+    } finally {
+      exportingCalendarRef.current = false
+      setExportingCalendar(false)
     }
   }
 
@@ -208,7 +317,58 @@ const LearningPathPage = () => {
     ? Math.round((completedItemsCount / totalItemsCount) * 100)
     : Math.round(learningPath?.progress_percentage || 0)
   const statusMeta = getPathStatusMeta(learningPath?.status)
-  const firstUncheckedKey = displayItems.find((item) => !completedSet.has(item.key))?.key
+  const pacingMeta = getPacingStatusMeta(learningPath?.pacing_status)
+  const formattedTargetDate = formatIsoDate(learningPath?.target_completion_date, {
+    includeYear: true,
+  })
+  const milestoneDueDates = learningPath?.milestone_due_dates || {}
+  const matchedInterviewMap = buildMatchedInterviewMap(learningPath?.matched_interviews)
+  const uncheckedItems = displayItems.filter((item) => !completedSet.has(item.key))
+  const firstUncheckedKey = uncheckedItems[0]?.key
+
+  const focusAreaCards = (() => {
+    const cards = []
+    const seen = new Set()
+    for (const [skill, level] of skillGapEntries) {
+      const norm = normalizeSkillKey(skill)
+      seen.add(norm)
+      cards.push({
+        skill,
+        level,
+        match: matchedInterviewMap.get(skill.trim().toLowerCase()) || matchedInterviewMap.get(norm) || null,
+      })
+    }
+    if (Array.isArray(learningPath?.matched_interviews)) {
+      for (const match of learningPath.matched_interviews) {
+        const norm = normalizeSkillKey(match.skill)
+        if (!norm || seen.has(norm)) continue
+        seen.add(norm)
+        cards.push({
+          skill: match.skill,
+          level: match.level || null,
+          match,
+        })
+      }
+    }
+    return cards
+  })()
+
+  const handleFinishButtonClick = () => {
+    if (uncheckedItems.length > 0) {
+      setShowFinishModal(true)
+      return
+    }
+    handleMarkCompleted()
+  }
+
+  const handleReturnToNextStep = () => {
+    setShowFinishModal(false)
+    if (!firstUncheckedKey) return
+    const el = document.querySelector(`[data-step-key="${firstUncheckedKey}"]`)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }
 
   const handleToggleItem = async (item) => {
     if (pendingItemsRef.current.has(item.key)) return
@@ -333,16 +493,26 @@ const LearningPathPage = () => {
             Follow this structured learning path to build skills and close knowledge gaps
           </p>
 
-          {/* Compact Raised Progress Summary Bar */}
+          {/* Progress and Study Pace Card */}
           {totalItemsCount > 0 && (
             <div className="mt-6 rounded-card border border-hairline bg-surface-raised px-5 py-4 shadow-soft-xs">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-caption font-semibold ${statusMeta.badgeClass}`}
-                >
-                  <span className={`h-1.5 w-1.5 rounded-pill ${statusMeta.dotClass}`} aria-hidden="true" />
-                  {statusMeta.label}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-caption font-semibold ${statusMeta.badgeClass}`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-pill ${statusMeta.dotClass}`} aria-hidden="true" />
+                    {statusMeta.label}
+                  </span>
+                  {pacingMeta && formattedTargetDate && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-caption font-semibold tabular-nums ${pacingMeta.badgeClass}`}
+                    >
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      {pacingMeta.label} · Target {formattedTargetDate}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-3 text-caption font-medium tabular-nums">
                   <span className="text-ink-muted">
                     {completedItemsCount} of {totalItemsCount} items completed
@@ -363,6 +533,89 @@ const LearningPathPage = () => {
                   style={{ width: `${computedPercent}%` }}
                 />
               </div>
+
+              {/* Compact Study Pacing Toolbar */}
+              <form
+                onSubmit={handleSaveSchedule}
+                className="mt-4 flex flex-col gap-3 border-t border-hairline pt-4"
+              >
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-caption font-medium text-ink-muted">
+                      <span className="whitespace-nowrap">Target Date</span>
+                      <input
+                        type="date"
+                        value={targetDateDraft}
+                        onChange={(e) => setTargetDateDraft(e.target.value)}
+                        aria-label="Target completion date"
+                        min={new Date().toISOString().slice(0, 10)}
+                        disabled={savingSchedule}
+                        className="app-input h-9 w-40 px-2.5 py-1 text-caption tabular-nums"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 text-caption font-medium text-ink-muted">
+                      <span className="whitespace-nowrap">Weekly Study</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        step={1}
+                        placeholder="4"
+                        value={weeklyHoursDraft}
+                        onChange={(e) => setWeeklyHoursDraft(e.target.value)}
+                        aria-label="Weekly study hours"
+                        disabled={savingSchedule}
+                        className="app-input h-9 w-20 px-2.5 py-1 text-caption tabular-nums"
+                      />
+                      <span className="whitespace-nowrap text-ink-subtle">hrs/wk</span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingSchedule}
+                      aria-busy={savingSchedule}
+                      className="app-btn-primary app-btn-sm"
+                    >
+                      {savingSchedule ? 'Saving…' : 'Save Pace'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportCalendar}
+                      disabled={exportingCalendar}
+                      aria-busy={exportingCalendar}
+                      className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
+                    >
+                      <CalendarPlus size={15} aria-hidden="true" />
+                      <span>{calendarExported ? 'Calendar Exported' : 'Export Calendar (.ics)'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-caption font-medium text-ink-muted">Study Days</span>
+                  {STUDY_DAY_OPTIONS.map((day) => {
+                    const selected = studyDaysDraft.includes(day.id)
+                    return (
+                      <button
+                        key={day.id}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={savingSchedule}
+                        onClick={() => toggleStudyDay(day.id)}
+                        className={`rounded-pill border px-2.5 py-0.5 text-caption font-medium transition-colors ${
+                          selected
+                            ? 'border-primary-500/40 bg-primary-500/15 text-primary-700 dark:text-primary-300'
+                            : 'border-hairline bg-surface-sunken text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </form>
             </div>
           )}
         </section>
@@ -429,8 +682,14 @@ const LearningPathPage = () => {
                     ? 'bg-primary-600 text-white shadow-soft-xs dark:bg-primary-500'
                     : 'bg-surface-sunken border border-hairline text-ink-muted'
 
+                const dueDateLabel = formatIsoDate(milestoneDueDates[item.key])
+
                 return (
-                  <li key={item.key} className="relative flex items-start gap-3 md:gap-4">
+                  <li
+                    key={item.key}
+                    data-step-key={item.key}
+                    className="relative flex items-start gap-3 md:gap-4"
+                  >
                     {!isLast && (
                       <span
                         aria-hidden="true"
@@ -457,11 +716,17 @@ const LearningPathPage = () => {
 
                     <div className={`min-w-0 flex-1 pt-0.5 ${isLast ? '' : 'pb-8'}`}>
                       <div className="mb-1 flex flex-wrap items-center gap-2">
-                        <span className="rounded-pill bg-surface-sunken px-2.5 py-0.5 text-caption font-medium text-ink-muted">
-                          {kindLabel}
+                        <span className="inline-flex items-center gap-1.5 rounded-pill bg-surface-sunken px-2.5 py-0.5 text-caption font-medium text-ink-muted tabular-nums">
+                          <span>{kindLabel}</span>
+                          {dueDateLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Due {dueDateLabel}</span>
+                            </>
+                          )}
                         </span>
                         {isUpNext && (
-                          <span className="text-caption font-semibold text-primary-600 dark:text-primary-400">
+                          <span className="rounded-pill bg-primary-500/10 px-2.5 py-0.5 text-caption font-semibold text-primary-600 dark:text-primary-400">
                             Up Next
                           </span>
                         )}
@@ -582,21 +847,88 @@ const LearningPathPage = () => {
         </section>
 
         {/* Focus Areas */}
-        {skillGapEntries.length > 0 && (
-          <div className="surface-card p-6 md:p-8 mb-8">
-            <h2 className="app-section-title mb-5 flex items-center gap-3">
-              <Target size={24} className="text-warning-ink" aria-hidden="true" />
-              Key Focus Areas
-            </h2>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {skillGapEntries.map(([skill, level]) => (
-                <div key={skill} className="rounded-card border border-hairline bg-surface-sunken p-4 text-center">
-                  <p className="text-ink font-semibold capitalize">{skill}</p>
-                  <p className="text-caption text-warning-ink mt-1 capitalize">{level}</p>
-                </div>
-              ))}
+        {focusAreaCards.length > 0 && (
+          <section className="surface-card p-6 md:p-8 mb-8">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="app-section-title flex items-center gap-3">
+                <Target size={24} className="text-warning-ink" aria-hidden="true" />
+                Key Focus Areas
+              </h2>
+              {matchedInterviewMap.size > 0 && (
+                <span className="text-caption text-ink-muted">
+                  Matched to live interview bank
+                </span>
+              )}
             </div>
-          </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {focusAreaCards.map(({ skill, level, match }) => {
+                const isWeak = typeof level === 'string' && ['weak', 'high'].includes(level.toLowerCase())
+                const modeLabel = match ? formatInterviewMode(match.mode) : ''
+                const durationLabel = match ? formatDurationMinutes(match.duration_sec) : ''
+                const interviewUrl = match
+                  ? `/dashboard/interview?problem=${encodeURIComponent(match.problem_slug)}&mode=${encodeURIComponent(match.mode)}`
+                  : null
+
+                return (
+                  <div
+                    key={skill}
+                    className="flex flex-col justify-between rounded-card border border-hairline bg-surface-raised p-4 shadow-soft-xs"
+                  >
+                    <div>
+                      <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-caption font-semibold ${
+                            isWeak
+                              ? 'bg-warning/15 text-warning-ink'
+                              : 'bg-surface-sunken text-ink-muted'
+                          }`}
+                        >
+                          <span className="capitalize">{skill}</span>
+                          {level && <span className="capitalize">({level})</span>}
+                        </span>
+                      </div>
+
+                      {match ? (
+                        <>
+                          <Heading level={3} className="text-title text-ink">
+                            {match.problem_title}
+                          </Heading>
+                          {(modeLabel || durationLabel) && (
+                            <p className="mt-1 text-caption text-ink-muted tabular-nums">
+                              {[modeLabel, durationLabel].filter(Boolean).join(' · ')}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-caption text-ink-muted">
+                          Focus skill in your study plan
+                        </p>
+                      )}
+                    </div>
+
+                    {match && interviewUrl && (
+                      <div className="mt-4 flex flex-col gap-2">
+                        {match.verified && (
+                          <div className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-success/30 bg-success/15 px-3 py-1.5 text-caption font-semibold text-success-ink">
+                            <BadgeCheck size={16} aria-hidden="true" />
+                            <span>Verified Practice</span>
+                          </div>
+                        )}
+                        <Link
+                          to={interviewUrl}
+                          className={`${
+                            match.verified ? 'app-btn-secondary' : 'app-btn-primary'
+                          } app-btn-sm w-full justify-center`}
+                        >
+                          Practice Mock Interview
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
         )}
 
         {/* Progress Tips */}
@@ -640,7 +972,7 @@ const LearningPathPage = () => {
             {learningPath?.status !== 'completed' && (
               <button
                 type="button"
-                onClick={handleMarkCompleted}
+                onClick={handleFinishButtonClick}
                 disabled={completing}
                 aria-busy={completing}
                 className="app-btn-secondary flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
@@ -658,6 +990,58 @@ const LearningPathPage = () => {
             Explore More Opportunities
           </button>
         </footer>
+
+        {/* Finish Confirmation Modal when unchecked items remain */}
+        <Modal
+          isOpen={showFinishModal}
+          onClose={() => {
+            if (!completing) setShowFinishModal(false)
+          }}
+          size="md"
+          title="Finish learning path early?"
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={handleReturnToNextStep}
+                disabled={completing}
+                className="app-btn-secondary app-btn-sm"
+              >
+                Return to Next Step
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkCompleted}
+                disabled={completing}
+                aria-busy={completing}
+                className="app-btn-primary app-btn-sm"
+              >
+                {completing ? 'Finishing…' : 'Finish Now'}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-body text-ink-muted">
+            You still have{' '}
+            <span className="font-semibold text-ink">
+              {uncheckedItems.length} unchecked {uncheckedItems.length === 1 ? 'item' : 'items'}
+            </span>{' '}
+            remaining. Marking this path finished will check off all remaining steps.
+          </p>
+          <ul className="mt-4 space-y-2">
+            {uncheckedItems.map((item) => (
+              <li
+                key={item.key}
+                className="flex items-center justify-between gap-3 rounded-card border border-hairline bg-surface-sunken px-3.5 py-2.5 text-caption"
+              >
+                <span className="font-medium text-ink">{item.title}</span>
+                {item.week && (
+                  <span className="shrink-0 text-ink-muted">{item.week}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Modal>
 
         {/* Full Screen Theater Lightbox — native <dialog> via the shared Modal. */}
         <Modal

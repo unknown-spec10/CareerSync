@@ -14,6 +14,8 @@ import pytest
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from sqlalchemy import delete, select
+
 from app.config import CREDIT_CONFIG, settings
 from app.core.time import utcnow
 from app.db import (
@@ -138,11 +140,11 @@ def test_user_and_applicant(db):
     yield user, applicant
 
     # Cleanup
-    db.query(LearningPath).filter_by(applicant_id=applicant.id).delete()
-    db.query(CreditUsageStats).filter_by(account_id=credit_account.id).delete()
-    db.query(CreditAccount).filter_by(applicant_id=applicant.id).delete()
+    db.execute(delete(LearningPath).filter_by(applicant_id=applicant.id))
+    db.execute(delete(CreditUsageStats).filter_by(account_id=credit_account.id))
+    db.execute(delete(CreditAccount).filter_by(applicant_id=applicant.id))
 
-    sessions = db.query(LiveSession).filter_by(applicant_id=applicant.id).all()
+    sessions = db.scalars(select(LiveSession).filter_by(applicant_id=applicant.id)).all()
     for s in sessions:
         db.delete(s)  # cascades turns/events/debrief at the ORM level
 
@@ -283,7 +285,7 @@ def test_generate_learning_path_orchestrator(
     ]
 
     # 3. Check starting credits
-    acct = db.query(CreditAccount).filter_by(applicant_id=applicant.id).first()
+    acct = db.scalars(select(CreditAccount).filter_by(applicant_id=applicant.id)).first()
     start_credits = acct.current_credits
     assert start_credits >= 10
 
@@ -493,10 +495,10 @@ def test_generate_learning_path_holds_no_transaction_across_network_calls(db, mo
         }, f"open transaction inside a network/provider call: {observed}"
     finally:
         db.rollback()
-        db.query(LearningPath).filter_by(applicant_id=applicant.id).delete()
-        db.query(SystemConfiguration).filter_by(key=youtube_cache_key(cached_query)).delete()
-        db.query(CreditUsageStats).filter_by(account_id=account.id).delete()
-        db.query(CreditAccount).filter_by(applicant_id=applicant.id).delete()
+        db.execute(delete(LearningPath).filter_by(applicant_id=applicant.id))
+        db.execute(delete(SystemConfiguration).filter_by(key=youtube_cache_key(cached_query)))
+        db.execute(delete(CreditUsageStats).filter_by(account_id=account.id))
+        db.execute(delete(CreditAccount).filter_by(applicant_id=applicant.id))
         db.delete(session)  # cascades its debrief row at the ORM level
         db.delete(applicant)
         db.delete(user)

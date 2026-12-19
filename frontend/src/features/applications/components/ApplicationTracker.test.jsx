@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import ApplicationTracker, { mapStatusToColumn } from './ApplicationTracker'
+import ApplicationTracker, { formatInterviewDateTime, mapStatusToColumn } from './ApplicationTracker'
 
 // Same HTTP boundary convention as the rest of the suite: the shared api
 // module is mocked, never anything inside the component. The tracker is
@@ -478,5 +478,94 @@ describe('ApplicationTracker — status-change boundary', () => {
     expect(within(interviewing).getByText('Submitted internal cover letter.')).toBeInTheDocument()
     expect(within(interviewing).getByRole('button', { name: /^copy$/i })).toBeInTheDocument()
     expect(within(interviewing).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+  })
+
+  it('displays formatted interview date/time and keyboard-accessible calendar export actions on scheduled interviewing cards', () => {
+    const timed = [
+      {
+        application_id: 401,
+        job_id: null,
+        is_external: true,
+        job_title: 'Frontend Engineer',
+        company: 'Stripe',
+        status: 'interviewing',
+        interview_date: '2026-12-20T22:30:00',
+      },
+      {
+        application_id: 402,
+        job_id: 55,
+        is_external: false,
+        job_title: 'Unscheduled Role',
+        company: 'Acme',
+        status: 'interviewing',
+        interview_date: null,
+      },
+    ]
+
+    renderTracker({ applications: timed })
+
+    const interviewing = lane('Interviewing')
+    // Naive backend timestamps are UTC; assert against the same local formatter so the test holds in any timezone.
+    const expectedInterviewLabel = `Interviewing • ${formatInterviewDateTime('2026-12-20T22:30:00')}`
+    expect(within(interviewing).getByText(expectedInterviewLabel)).toBeInTheDocument()
+
+    const googleLink = within(interviewing).getByRole('link', {
+      name: 'Add Frontend Engineer interview to Google Calendar',
+    })
+    expect(googleLink).toHaveAttribute('target', '_blank')
+    expect(googleLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(googleLink.getAttribute('href')).toContain('calendar.google.com/calendar/render')
+
+    expect(
+      within(interviewing).getByRole('button', {
+        name: 'Download .ics file for Frontend Engineer interview',
+      })
+    ).toBeInTheDocument()
+
+    // Undated interviewing card does not render calendar export controls.
+    expect(
+      within(interviewing).queryByRole('link', {
+        name: /Add Unscheduled Role interview to Google Calendar/i,
+      })
+    ).toBeNull()
+  })
+
+it('announces cover letter copy success and failure via LiveRegion while keeping focus on Copy', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    renderTracker({
+      applications: [
+        {
+          application_id: 401,
+          job_id: 60,
+          job_title: 'Frontend Engineer',
+          company: 'Vercel',
+          status: 'applied',
+          cover_letter: 'Saved cover letter content.',
+        },
+      ],
+    })
+
+    const applied = lane('Applied')
+    const liveRegion = within(applied).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    const copyBtn = within(applied).getByRole('button', { name: /^copy$/i })
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Cover letter copied to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copied')
+    expect(copyBtn).toHaveFocus()
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copy failed')
+    expect(copyBtn).toHaveFocus()
   })
 })

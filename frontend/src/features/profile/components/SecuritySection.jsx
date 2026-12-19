@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle, Download, Info, Lock, Trash2 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, getApiErrorAsync } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import { logout } from '../../../shared/utils/logout'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support'
@@ -50,6 +51,7 @@ export default function SecuritySection({
   const [emailChangePassword, setEmailChangePassword] = useState('')
   const [verificationCode, setVerificationCode] = useState('')
   const [emailChangeError, setEmailChangeError] = useState('')
+  const [emailChangeFieldErrors, setEmailChangeFieldErrors] = useState({})
   const [requestingEmailChange, setRequestingEmailChange] = useState(false)
   const [confirmingEmailChange, setConfirmingEmailChange] = useState(false)
   const [resendingEmailCode, setResendingEmailCode] = useState(false)
@@ -69,6 +71,7 @@ export default function SecuritySection({
   const [exportingData, setExportingData] = useState(false)
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
+  const [deactivateError, setDeactivateError] = useState('')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
@@ -77,6 +80,10 @@ export default function SecuritySection({
   const [deleteError, setDeleteError] = useState('')
   const [deleteFieldErrors, setDeleteFieldErrors] = useState({})
 
+  const newEmailRef = useRef(null)
+  const emailChangePasswordRef = useRef(null)
+  const verificationCodeRef = useRef(null)
+  const pendingEmailFocusTargetRef = useRef(null)
   const currentPasswordRef = useRef(null)
   const newPasswordRef = useRef(null)
   const confirmPasswordRef = useRef(null)
@@ -96,6 +103,17 @@ export default function SecuritySection({
   useEffect(() => {
     setActivePendingEmail(pendingEmail || '')
   }, [pendingEmail])
+
+  useEffect(() => {
+    const target = pendingEmailFocusTargetRef.current
+    if (!target) return
+    pendingEmailFocusTargetRef.current = null
+    if (target === 'verificationCode' && activePendingEmail) {
+      verificationCodeRef.current?.focus()
+    } else if (target === 'newEmail' && !activePendingEmail) {
+      newEmailRef.current?.focus()
+    }
+  }, [activePendingEmail])
 
   useEffect(() => {
     const linked = searchParams.get('google_linked')
@@ -156,18 +174,29 @@ export default function SecuritySection({
 
   const handleRequestEmailChange = async (e) => {
     e.preventDefault()
-    if (emailChangeActionRef.current) return
+    if (emailChangeActionRef.current || !hasPassword) return
     const trimmedNewEmail = newEmail.trim()
+    const nextErrors = {}
     if (!trimmedNewEmail || !trimmedNewEmail.includes('@')) {
-      setEmailChangeError('Please enter a valid new email address')
-      return
+      nextErrors.newEmail = 'Please enter a valid new email address'
     }
-    if (!hasPassword) return
     if (!emailChangePassword) {
-      setEmailChangeError('Please enter your current password to confirm')
+      nextErrors.password = 'Please enter your current password to confirm'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setEmailChangeFieldErrors(nextErrors)
+      setEmailChangeError('')
+      focusFirstInvalidField(
+        {
+          newEmail: newEmailRef,
+          password: emailChangePasswordRef,
+        },
+        nextErrors
+      )
       return
     }
 
+    setEmailChangeFieldErrors({})
     emailChangeActionRef.current = true
     setRequestingEmailChange(true)
     setEmailChangeError('')
@@ -177,14 +206,19 @@ export default function SecuritySection({
         current_password: emailChangePassword,
       })
       const nextPending = response?.data?.pending_email || trimmedNewEmail.toLowerCase()
+      const message =
+        response?.data?.message ||
+        'If the email address is eligible, a verification code has been sent.'
+      pendingEmailFocusTargetRef.current = 'verificationCode'
       setActivePendingEmail(nextPending)
       setNewEmail('')
       setEmailChangePassword('')
       setVerificationCode('')
+      setEmailChangeFieldErrors({})
       if (typeof triggerRefreshProfile === 'function') {
         void triggerRefreshProfile()
       }
-      toast.success(`Verification code sent to ${nextPending}`)
+      toast.success(message)
     } catch (err) {
       logApiFailure('Error requesting email change:', err)
       setEmailChangeError(getApiError(err, 'Failed to request email change'))
@@ -199,10 +233,14 @@ export default function SecuritySection({
     if (emailChangeActionRef.current) return
     const trimmedCode = verificationCode.trim()
     if (!trimmedCode) {
-      setEmailChangeError('Please enter the 6-digit verification code')
+      const nextErrors = { code: 'Please enter the 6-digit verification code' }
+      setEmailChangeFieldErrors(nextErrors)
+      setEmailChangeError('')
+      focusFirstInvalidField({ code: verificationCodeRef }, nextErrors)
       return
     }
 
+    setEmailChangeFieldErrors({})
     emailChangeActionRef.current = true
     setConfirmingEmailChange(true)
     setEmailChangeError('')
@@ -210,12 +248,21 @@ export default function SecuritySection({
       const response = await api.post('/api/auth/email-change/confirm', {
         code: trimmedCode,
       })
+      const confirmedEmail = response?.data?.email || activePendingEmail
       const message =
         response?.data?.message ||
         'Email address updated. Please sign in again with your new email.'
       setVerificationCode('')
+      try {
+        const remembered = localStorage.getItem('remembered_email')
+        if (remembered && (!userEmail || remembered.toLowerCase() === userEmail.toLowerCase())) {
+          localStorage.removeItem('remembered_email')
+        }
+      } catch {
+        // storage may be unavailable (private mode) — redirect still succeeds
+      }
       logout()
-      navigate('/login', { state: { message } })
+      navigate('/login', { state: { message, email: confirmedEmail } })
     } catch (err) {
       logApiFailure('Error confirming email change:', err)
       setEmailChangeError(getApiError(err, 'Failed to confirm email change'))
@@ -230,9 +277,13 @@ export default function SecuritySection({
     emailChangeActionRef.current = true
     setResendingEmailCode(true)
     setEmailChangeError('')
+    setEmailChangeFieldErrors({})
     try {
-      await api.post('/api/auth/email-change/resend')
-      toast.success(`Verification code resent to ${activePendingEmail}`)
+      const response = await api.post('/api/auth/email-change/resend')
+      const message =
+        response?.data?.message ||
+        'If the email address is eligible, a verification code has been sent.'
+      toast.success(message)
     } catch (err) {
       logApiFailure('Error resending email change code:', err)
       setEmailChangeError(getApiError(err, 'Failed to resend verification code'))
@@ -249,8 +300,10 @@ export default function SecuritySection({
     setEmailChangeError('')
     try {
       await api.delete('/api/auth/email-change')
+      pendingEmailFocusTargetRef.current = 'newEmail'
       setActivePendingEmail('')
       setVerificationCode('')
+      setEmailChangeFieldErrors({})
       if (typeof triggerRefreshProfile === 'function') {
         void triggerRefreshProfile()
       }
@@ -334,18 +387,11 @@ export default function SecuritySection({
           ? response.data
           : new Blob([response.data], { type: 'application/zip' })
       const filename = parseExportFilename(response.headers?.['content-disposition'])
-      const objectUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = objectUrl
-      link.download = filename
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      URL.revokeObjectURL(objectUrl)
+      downloadBlob(blob, filename)
       toast.success('Your data export download has started')
     } catch (err) {
       logApiFailure('Error exporting account data:', err)
-      toast.error(getApiError(err, 'Failed to export your personal data'))
+      toast.error(await getApiErrorAsync(err, 'Failed to export your personal data'))
     } finally {
       exportingDataRef.current = false
       setExportingData(false)
@@ -415,14 +461,27 @@ export default function SecuritySection({
             confirmation_phrase: deletePhrase.trim(),
           }
       const response = await api.delete('/api/auth/account', { data: payload })
+      const cancellationEmailSent = response?.data?.cancellation_email_sent !== false
+      const deletionScheduledFor = response?.data?.deletion_scheduled_for || null
       const message =
         response?.data?.message ||
         'Your account is scheduled for deletion. Check your email for a link to cancel.'
       setDeleteDialogOpen(false)
       logout()
-      navigate('/login', {
-        state: { message },
-      })
+      if (cancellationEmailSent) {
+        navigate('/login', {
+          state: { message },
+        })
+      } else {
+        navigate('/login', {
+          state: {
+            warning:
+              'Your account is scheduled for deletion, but we could not send the cancellation email.',
+            deletionScheduledFor,
+            supportSubject: 'Cancel scheduled account deletion',
+          },
+        })
+      }
     } catch (err) {
       logApiFailure('Error deleting account:', err)
       setDeleteError(getApiError(err, 'Failed to delete account'))
@@ -432,8 +491,20 @@ export default function SecuritySection({
     }
   }
 
+  const openDeactivateDialog = () => {
+    setDeactivateError('')
+    setDeactivateDialogOpen(true)
+  }
+
+  const closeDeactivateDialog = () => {
+    if (deactivating) return
+    setDeactivateDialogOpen(false)
+    setDeactivateError('')
+  }
+
   const performDeactivateAccount = async () => {
     try {
+      setDeactivateError('')
       setDeactivating(true)
       await api.patch('/api/auth/deactivate')
       toast.success('Account deactivated successfully')
@@ -445,7 +516,7 @@ export default function SecuritySection({
       navigate('/login')
     } catch (err) {
       logApiFailure('Error deactivating account:', err)
-      toast.error(getApiError(err, 'Failed to deactivate account'))
+      setDeactivateError(getApiError(err, 'Failed to deactivate account'))
     } finally {
       setDeactivating(false)
     }
@@ -607,7 +678,7 @@ export default function SecuritySection({
                   Email changes are not available for accounts that sign in with Google. Your
                   primary email is managed by your sign-in provider. Contact{' '}
                   <a
-                    href={buildSupportMailto('Change primary email', userEmail)}
+                    href={buildSupportMailto({ subject: 'Change primary email' })}
                     className="font-medium text-primary-600 dark:text-primary-400 hover:underline"
                   >
                     {SUPPORT_EMAIL}
@@ -623,37 +694,39 @@ export default function SecuritySection({
                     aria-hidden="true"
                   />
                   <p className="text-body text-ink">
-                    Verification code sent to{' '}
+                    If{' '}
                     <strong className="font-semibold text-primary-700 dark:text-primary-300">
                       {activePendingEmail}
-                    </strong>
-                    . Enter the 6-digit code within 15 minutes to switch your account email.
+                    </strong>{' '}
+                    is eligible, a verification code has been sent. Enter the 6-digit code within
+                    15 minutes to switch your account email.
                   </p>
                 </div>
 
                 <form onSubmit={handleConfirmEmailChange} noValidate className="space-y-4">
-                  <div className="max-w-sm">
-                    <label
-                      htmlFor="email-change-verification-code"
-                      className="app-label block mb-1.5"
-                    >
-                      Verification Code
-                    </label>
-                    <input
-                      id="email-change-verification-code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="Enter 6-digit code"
-                      value={verificationCode}
-                      onChange={(e) => {
-                        setVerificationCode(e.target.value)
-                        if (emailChangeError) setEmailChangeError('')
-                      }}
-                      className={fieldClass}
-                    />
-                  </div>
+                  <FormField
+                    ref={verificationCodeRef}
+                    id="email-change-verification-code"
+                    label="Verification Code"
+                    labelClassName="app-label block mb-1.5"
+                    wrapperClassName="max-w-sm"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    aria-required="true"
+                    placeholder="Enter 6-digit code"
+                    value={verificationCode}
+                    onChange={(e) => {
+                      setVerificationCode(e.target.value)
+                      if (emailChangeFieldErrors.code) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, code: '' }))
+                      }
+                      if (emailChangeError) setEmailChangeError('')
+                    }}
+                    error={emailChangeFieldErrors.code}
+                    className={fieldClass}
+                  />
 
                   {emailChangeError && (
                     <p
@@ -664,39 +737,41 @@ export default function SecuritySection({
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <button
-                      type="submit"
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={confirmingEmailChange}
-                      className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
-                    >
-                      {confirmingEmailChange ? 'Confirming…' : 'Confirm Email Change'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResendEmailCode}
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={resendingEmailCode}
-                      className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {resendingEmailCode ? 'Sending…' : 'Resend Code'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCancelEmailChange}
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={cancellingEmailChange}
-                      className="px-3 py-2.5 rounded-card text-body font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-500/10 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {cancellingEmailChange ? 'Cancelling…' : 'Cancel Request'}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={confirmingEmailChange}
+                        className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+                      >
+                        {confirmingEmailChange ? 'Confirming…' : 'Confirm Email Change'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResendEmailCode}
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={resendingEmailCode}
+                        className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {resendingEmailCode ? 'Sending…' : 'Resend Code'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelEmailChange}
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={cancellingEmailChange}
+                        className="px-3 py-2.5 rounded-card text-body font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-500/10 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {cancellingEmailChange ? 'Cancelling…' : 'Cancel Request'}
+                      </button>
+                    </div>
                   </div>
                 </form>
               </div>
@@ -709,34 +784,44 @@ export default function SecuritySection({
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="new-email-address" className="app-label block mb-1.5">
-                      New Email Address
-                    </label>
-                    <input
-                      id="new-email-address"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="Enter new email address"
-                      value={newEmail}
-                      onChange={(e) => {
-                        setNewEmail(e.target.value)
-                        if (emailChangeError) setEmailChangeError('')
-                      }}
-                      className={fieldClass}
-                    />
-                  </div>
+                  <FormField
+                    ref={newEmailRef}
+                    id="new-email-address"
+                    label="New Email Address"
+                    labelClassName="app-label block mb-1.5"
+                    type="email"
+                    autoComplete="email"
+                    aria-required="true"
+                    placeholder="Enter new email address"
+                    value={newEmail}
+                    onChange={(e) => {
+                      setNewEmail(e.target.value)
+                      if (emailChangeFieldErrors.newEmail) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, newEmail: '' }))
+                      }
+                      if (emailChangeError) setEmailChangeError('')
+                    }}
+                    error={emailChangeFieldErrors.newEmail}
+                    className={fieldClass}
+                  />
 
                   <PasswordInput
+                    ref={emailChangePasswordRef}
                     id="email-change-account-password"
                     label="Account Password"
+                    labelClassName="app-label block mb-1.5"
                     autoComplete="current-password"
+                    aria-required="true"
                     placeholder="Enter current password"
                     value={emailChangePassword}
                     onChange={(e) => {
                       setEmailChangePassword(e.target.value)
+                      if (emailChangeFieldErrors.password) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, password: '' }))
+                      }
                       if (emailChangeError) setEmailChangeError('')
                     }}
+                    error={emailChangeFieldErrors.password}
                     className={`${fieldClass} pr-10`}
                     showLabel="Show account password"
                     hideLabel="Hide account password"
@@ -884,7 +969,7 @@ export default function SecuritySection({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setDeactivateDialogOpen(true)}
+                onClick={openDeactivateDialog}
                 disabled={!accountActive}
                 className={
                   accountActive
@@ -911,11 +996,12 @@ export default function SecuritySection({
         isOpen={deactivateDialogOpen}
         title="Deactivate your account?"
         message="Your account will be deactivated and you will be signed out. You will need to contact support to reactivate it."
+        error={deactivateError}
         confirmLabel="Deactivate Account"
         destructive
         loading={deactivating}
         onConfirm={performDeactivateAccount}
-        onClose={() => !deactivating && setDeactivateDialogOpen(false)}
+        onClose={closeDeactivateDialog}
       >
         <p className="text-caption text-ink-muted">
           Need help or want to reactivate later?{' '}

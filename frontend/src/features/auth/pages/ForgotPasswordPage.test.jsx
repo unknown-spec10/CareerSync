@@ -11,6 +11,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import ForgotPasswordPage from './ForgotPasswordPage'
 
 function forgotRoutes() {
@@ -77,12 +78,16 @@ describe('ForgotPasswordPage — reset-code request contract', () => {
   it('replaces the form with a check-your-email state and redirects to /reset-password', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({ data: {} })
-    renderForgot()
+    const { container } = renderForgot()
+    expectSequentialHeadings(container)
 
     await user.type(emailField(), 'student@example.com')
     await user.click(submitButton())
 
-    expect(await screen.findByRole('heading', { name: /check your email/i })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /check your email/i })
+    ).toBeInTheDocument()
+    expectSequentialHeadings(container)
     expect(screen.getByText(/we've sent a 6-digit reset code/i)).toBeInTheDocument()
     expect(screen.getByText('student@example.com')).toBeInTheDocument()
     expect(screen.getByText(/redirecting to password reset page/i)).toBeInTheDocument()

@@ -55,6 +55,7 @@ from .extractors import (
 )
 from .ingest import (
     IngestResult,
+    PdfTooLargeError,
     ResumeTextTooLarge,
     ingest_resume,
     read_text_resume_capped,
@@ -155,6 +156,11 @@ class RuleBasedParserService:
             ingested = ingest_resume(resume_path)
         except ResumeTextTooLarge as exc:
             return self._fail_oversized(result, exc.chars)
+        except PdfTooLargeError as exc:
+            result["flags"].append(f"pdf_too_large:{exc}")
+            result["parse_status"] = PARSE_STATUS_FAILED
+            logger.warning("rule_parser: refusing oversized PDF resume: %s", exc)
+            return result
         result["resume_type"] = ingested.resume_type.value
         result["flags"].extend(ingested.flags)
 

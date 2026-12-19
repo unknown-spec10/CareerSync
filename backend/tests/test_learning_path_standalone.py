@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -266,7 +266,7 @@ def test_manual_learning_path_generation_without_mock_interview(env):
     assert set(path.skill_gaps.keys()) == {"Dynamic Programming", "SQL", "System Design"}
     assert len(path.topics_outline) == 3
 
-    account = db.query(CreditAccount).filter_by(applicant_id=env["applicant"].id).first()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=env["applicant"].id)).first()
     assert account.current_credits == 50  # 60 - 10
 
 
@@ -299,7 +299,9 @@ def test_job_learning_path_computes_missing_skills_and_is_idempotent(env):
         assert path.job_id == job.id
         assert path.source_session_id is None
 
-        account = db.query(CreditAccount).filter_by(applicant_id=env["applicant"].id).first()
+        account = db.scalars(
+            select(CreditAccount).filter_by(applicant_id=env["applicant"].id)
+        ).first()
         assert account.current_credits == 50
 
         # Even if the student now has 0 credits, repeat click returns existing path for free
@@ -389,7 +391,7 @@ def test_validation_and_error_status_codes(env):
 
     # Insufficient credits -> 402
     db = env["db"]
-    account = db.query(CreditAccount).filter_by(applicant_id=env["applicant"].id).first()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=env["applicant"].id)).first()
     account.current_credits = 5
     db.commit()
     r_402 = client.post(
@@ -420,7 +422,14 @@ def test_credit_deduction_failure_rolls_back_learning_path_row(env):
     assert res.status_code == 402
     db = env["db"]
     db.expire_all()
-    assert db.query(LearningPath).filter_by(applicant_id=env["applicant"].id).count() == 0
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(LearningPath)
+            .filter_by(applicant_id=env["applicant"].id)
+        )
+        == 0
+    )
 
 
 def test_manual_learning_path_retry_is_idempotent(env):
@@ -457,8 +466,15 @@ def test_manual_learning_path_retry_is_idempotent(env):
 
     db = env["db"]
     db.expire_all()
-    assert db.query(LearningPath).filter_by(applicant_id=env["applicant"].id).count() == 1
-    account = db.query(CreditAccount).filter_by(applicant_id=env["applicant"].id).first()
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(LearningPath)
+            .filter_by(applicant_id=env["applicant"].id)
+        )
+        == 1
+    )
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=env["applicant"].id)).first()
     assert account.current_credits == 50
 
 

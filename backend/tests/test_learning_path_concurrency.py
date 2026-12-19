@@ -19,7 +19,7 @@ from __future__ import annotations
 import datetime
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -209,7 +209,12 @@ def test_idempotency_reads_the_column_not_the_skill_gaps_json(db, monkeypatch):
     }
     db.refresh(account)
     assert account.current_credits == 50
-    assert db.query(CreditTransaction).filter_by(transaction_type="spend").count() == 0
+    assert (
+        db.scalar(
+            select(func.count()).select_from(CreditTransaction).filter_by(transaction_type="spend")
+        )
+        == 0
+    )
 
 
 def test_lost_insert_race_returns_the_winner_without_a_second_charge(db, monkeypatch):
@@ -247,11 +252,11 @@ def test_lost_insert_race_returns_the_winner_without_a_second_charge(db, monkeyp
     assert result["already_exists"] is True
     assert result["id"] == winner["path"].id
     assert result["path"]["applicant_id"] == applicant.id
-    assert db.query(LearningPath).count() == 1
+    assert db.scalar(select(func.count()).select_from(LearningPath)) == 1
 
     db.refresh(account)
     assert account.current_credits == 40, "exactly one 10-credit charge must land"
-    spends = db.query(CreditTransaction).filter_by(transaction_type="spend").all()
+    spends = db.scalars(select(CreditTransaction).filter_by(transaction_type="spend")).all()
     assert len(spends) == 1
     assert spends[0].reference_id == winner["path"].id
 

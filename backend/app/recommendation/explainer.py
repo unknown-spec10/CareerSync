@@ -193,12 +193,11 @@ def _try_opencode_once(
 # ---------------------------------------------------------------------------
 
 
-def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
+def _offline_explanation_with_embeddings(applicant, job) -> str:
     """Build an offline explanation from the skill overlap.
 
     Fully offline — no provider, no embedding call, and no database read: the stored
-    applicant vectors are a ranking cache, not explanation input. ``db`` is kept in the
-    signature because the caller has one.
+    applicant vectors are a ranking cache, not explanation input.
     """
     # Step 1: collect job skills
     job_skills = profile_view.skill_names(job.required_skills)
@@ -230,10 +229,10 @@ def _offline_explanation_with_embeddings(applicant, job, db=None) -> str:
     return f"{sentence1} {sentence2}"
 
 
-def _safe_offline_explanation(applicant, job, db=None) -> tuple[str, str]:
+def _safe_offline_explanation(applicant, job) -> tuple[str, str]:
     """Run deterministic offline explanation with a safe last-resort sentence."""
     try:
-        explanation = _offline_explanation_with_embeddings(applicant, job, db=db)
+        explanation = _offline_explanation_with_embeddings(applicant, job)
         return explanation, "offline_fallback"
     except Exception as e:
         logger.error(f"Offline fallback explainer crashed: {e}")
@@ -298,7 +297,7 @@ def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None
         logger.warning(f"{adapter.name} explanation failed once — moving on immediately")
 
     # 2. Offline fallback — fires immediately, no further LLM attempts
-    return _safe_offline_explanation(applicant, job, db=db)
+    return _safe_offline_explanation(applicant, job)
 
 
 def generate_explanations_batch(
@@ -347,7 +346,7 @@ def generate_explanations_batch(
 
     for job, _breakdown in items:
         if job.id not in results:
-            results[job.id] = _safe_offline_explanation(applicant, job, db=db)
+            results[job.id] = _safe_offline_explanation(applicant, job)
 
     return results
 
@@ -393,7 +392,7 @@ def generate_combined_match_explanations(
         explanation = raw_explanation.strip().strip('"')
         explanation_source = "opencode"
     else:
-        explanation, explanation_source = _safe_offline_explanation(applicant, job, db=db)
+        explanation, explanation_source = _safe_offline_explanation(applicant, job)
 
     raw_reasons = parsed.get("employer_reasons") if parsed else None
     raw_gaps = parsed.get("employer_gaps") if parsed else None

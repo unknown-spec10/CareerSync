@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -186,11 +186,10 @@ def test_login_ip_rate_limit_blocks_password_spraying(client, env):
     assert "Rate limit exceeded" in throttled.json()["detail"]
 
     # The 11th request was rejected before any DB lookup or attempt recording.
-    recorded = (
-        env["db"]
-        .query(SecurityAttempt)
-        .filter(SecurityAttempt.attempt_key == "login:spray-11@example.com")
-        .count()
+    recorded = env["db"].scalar(
+        select(func.count())
+        .select_from(SecurityAttempt)
+        .where(SecurityAttempt.attempt_key == "login:spray-11@example.com")
     )
     assert recorded == 0
 
@@ -587,7 +586,10 @@ def test_register_reports_verification_email_sent_false_on_smtp_failure(client, 
     body = response.json()
     assert body["email"] == "failed-smtp@example.com"
     assert body["verification_email_sent"] is False
-    assert env["db"].query(User).filter(User.email == "failed-smtp@example.com").first() is not None
+    assert (
+        env["db"].scalars(select(User).where(User.email == "failed-smtp@example.com")).first()
+        is not None
+    )
 
 
 def test_register_reports_verification_email_sent_false_on_smtp_exception(client, env, monkeypatch):
@@ -612,5 +614,6 @@ def test_register_reports_verification_email_sent_false_on_smtp_exception(client
     assert body["email"] == "exception-smtp@example.com"
     assert body["verification_email_sent"] is False
     assert (
-        env["db"].query(User).filter(User.email == "exception-smtp@example.com").first() is not None
+        env["db"].scalars(select(User).where(User.email == "exception-smtp@example.com")).first()
+        is not None
     )

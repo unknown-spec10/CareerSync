@@ -7,6 +7,7 @@ import {
   Loader2
 } from 'lucide-react'
 import Modal from '../../../shared/components/Modal'
+import Heading from '../../../shared/components/Heading'
 import StatusBanner from '../../../shared/components/StatusBanner'
 
 // Cooldown countdown shared by the header refresh button and the bypass modal.
@@ -173,7 +174,7 @@ export default function BypassModal({
           >
             <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <h4 className="text-caption font-bold text-error-ink">Insufficient Credits</h4>
+              <Heading level={3} className="text-caption font-bold text-error-ink">Insufficient Credits</Heading>
               <p className="text-[11px] text-ink-muted mt-0.5 leading-normal">
                 You need at least {bypassCost} credits to refresh early. Wait for your free refresh or weekly credit refill.
               </p>

@@ -18,6 +18,7 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 import { __resetAuthTokenForTests } from '../../../shared/utils/authToken'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import RegisterPage from './RegisterPage'
 
 function LoginMarker() {
@@ -356,5 +357,21 @@ describe('RegisterPage — account creation contract', () => {
     expect(emailField()).toHaveValue('typo@example.com')
     expect(passwordField()).toHaveValue(values.password)
     expect(phoneField()).toHaveValue(values.phone)
+  })
+
+  it('maintains sequential heading levels across registration and verification states', async () => {
+    const user = userEvent.setup()
+    api.post.mockResolvedValueOnce({ data: { verification_email_sent: true } })
+    const { container } = renderRegister()
+
+    const formOutline = expectSequentialHeadings(container)
+    expect(formOutline.some((h) => h.level === 2 && h.text === 'Offline resume parsing')).toBe(true)
+    expect(formOutline.some((h) => h.level === 2 && h.text === 'Create Account')).toBe(true)
+
+    await fillRegistration(user)
+    await user.click(submitButton())
+    await screen.findByRole('heading', { level: 2, name: /check your email/i })
+
+    expectSequentialHeadings(container)
   })
 })

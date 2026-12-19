@@ -17,6 +17,7 @@ jobs:
   repo-hygiene:
     name: Repo hygiene and Cloud Run shell checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -74,6 +75,7 @@ jobs:
   backend-container:
     name: Backend Docker build and health check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,6 +131,7 @@ jobs:
   frontend-container:
     name: Frontend Docker build and health check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

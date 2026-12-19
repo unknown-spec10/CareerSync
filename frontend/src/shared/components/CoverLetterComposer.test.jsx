@@ -130,4 +130,72 @@ describe('CoverLetterComposer', () => {
       )
     })
   })
+
+  it('keeps focus on Generate button with aria-disabled/aria-busy, sets textareas readOnly, and announces drafting and copy via LiveRegion', async () => {
+    let resolveGenerate
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGenerate = resolve
+        })
+    )
+
+    render(
+      <ControlledComposer
+        showJobDescriptionInput
+        jobTitle="Staff Engineer"
+        companyName="Acme"
+        initialValue="Existing draft."
+      />
+    )
+
+    const liveRegion = screen.getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    const generateBtn = screen.getByRole('button', { name: /regenerate/i })
+    const coverTextarea = screen.getByLabelText(/cover letter \(optional\)/i)
+    const jobDescTextarea = screen.getByLabelText(/job description/i)
+
+    generateBtn.focus()
+    await userEvent.click(generateBtn)
+
+    // Button stays focusable and retains focus while busy; textareas become readOnly.
+    expect(generateBtn).not.toBeDisabled()
+    expect(generateBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(generateBtn).toHaveAttribute('aria-busy', 'true')
+    expect(generateBtn).toHaveFocus()
+    expect(coverTextarea).toHaveAttribute('readonly')
+    expect(coverTextarea).not.toBeDisabled()
+    expect(jobDescTextarea).toHaveAttribute('readonly')
+    expect(liveRegion).toHaveTextContent('Drafting cover letter with AI…')
+
+    // Duplicate click while busy is ignored.
+    await userEvent.click(generateBtn)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    resolveGenerate({ data: { cover_letter: 'Freshly drafted letter.' } })
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Cover letter draft ready.')
+    })
+    expect(generateBtn).not.toHaveAttribute('aria-busy')
+    expect(generateBtn).not.toHaveAttribute('aria-disabled')
+
+    // Copy success announces via LiveRegion while keeping focus on Copy button.
+    const copyBtn = screen.getByRole('button', { name: /^copy$/i })
+    await userEvent.click(copyBtn)
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Cover letter copied to clipboard.')
+    })
+    expect(copyBtn).toHaveFocus()
+
+    // Copy failure announces via LiveRegion without losing focus.
+    navigator.clipboard.writeText.mockRejectedValueOnce(new Error('Denied'))
+    await userEvent.click(copyBtn)
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
+    })
+    expect(copyBtn).toHaveTextContent('Copy failed')
+    expect(copyBtn).toHaveFocus()
+  })
 })
