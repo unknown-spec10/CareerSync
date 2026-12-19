@@ -193,7 +193,10 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
 9. **Release manifest** — writes `release-<tag>.json` and its `release-<tag>.json.sha256`
    checksum under `deploy/cloudrun/.generated/` (gitignored) recording the release tag, UTC
    timestamp, git commit, deployed `@sha256` image digests, and Cloud Run revision names. No
-   secrets or `.env` values are written to the manifest. Verify a manifest locally with:
+   secrets or `.env` values are written to the manifest. In CI, `deploy-cloudrun` uploads both
+   files as the `cloudrun-release-manifest-${GITHUB_SHA}` workflow artifact so operators can
+   download and verify the exact deployed revisions after the runner exits. Verify a manifest
+   locally with:
 
    ```bash
    (cd deploy/cloudrun/.generated && sha256sum -c release-<tag>.json.sha256)

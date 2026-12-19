@@ -424,3 +424,12 @@ jobs:
           EMBEDDING_MODEL: ${{ vars.EMBEDDING_MODEL }}
           MAX_RECOMMENDATIONS: ${{ vars.MAX_RECOMMENDATIONS }}
         run: bash deploy/cloudrun/deploy.sh --deploy-only
+
+      - name: Upload Cloud Run release manifest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudrun-release-manifest-${{ github.sha }}
+          path: |
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json.sha256
+          if-no-files-found: error
