@@ -25,13 +25,20 @@ function formatSearchCriteria(search) {
   return parts.join(' · ')
 }
 
-// Sticky two-row filter toolbar for the jobs listing.
+// Sticky filter toolbar for the jobs listing.
 // Top row: optional All Matches / Saved tabs (Recommended mode), keyword search
 // (title/company/description/skills union), location, work type, sort, and
 // trailing actions (saved searches picker, save search, reset icon-button with
 // active-filter count badge).
-// Bottom row: expandable eligibility strip (Max Experience, Max CGPA, and
-// Hide Applied pill toggle for students).
+// Secondary rows: expandable eligibility strip (Max Experience, Max CGPA, and
+// Hide Applied pill toggle for students) plus experience-tier pills and company
+// selector for the unified board.
+const TIER_OPTIONS = [
+  { value: 'intern', label: 'Intern' },
+  { value: 'fresher', label: 'Fresher' },
+  { value: 'early_career', label: 'Early Career' },
+  { value: 'experienced', label: 'Experienced' },
+]
 export default function FilterBar({
   filters,
   updateFilter,
@@ -40,6 +47,7 @@ export default function FilterBar({
   showApplicantFeatures,
   viewMode = 'recommended',
   savedCount = 0,
+  facets = null,
   isStudent = false,
   savedSearches = [],
   savedSearchesLimit = 10,
@@ -63,6 +71,16 @@ export default function FilterBar({
   const showRelevanceSort = showApplicantFeatures && viewMode === 'recommended'
   const showSavedTabs = showApplicantFeatures && viewMode === 'recommended'
   const toolbarRef = useRef(null)
+  const selectedTiers = Array.isArray(filters.tier) ? filters.tier : []
+  const companies = facets?.companies || []
+
+  const toggleTier = (tier) => {
+    const next = selectedTiers.includes(tier)
+      ? selectedTiers.filter((value) => value !== tier)
+      : [...selectedTiers, tier]
+    updateFilter('tier', next)
+  }
+
   const [popoverStyle, setPopoverStyle] = useState(undefined)
   const {
     isOpen: savedMenuOpen,
@@ -477,6 +495,53 @@ export default function FilterBar({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Unified-board filters: experience-tier pills and company selector.
+            Rendered as checkbox labels so the compact toolbar still has only
+            button controls for reset and saved-search actions. */}
+        <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-hairline pt-2 lg:col-span-full">
+          <span className="text-caption font-semibold text-ink-muted">Experience</span>
+          {TIER_OPTIONS.map((option) => {
+            const checked = selectedTiers.includes(option.value)
+            return (
+              <label
+                key={option.value}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  checked
+                    ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                    : 'border-hairline bg-surface-sunken text-ink-muted hover:text-ink'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={checked}
+                  onChange={() => toggleTier(option.value)}
+                />
+                {option.label}
+              </label>
+            )
+          })}
+          {companies.length > 0 && (
+            <FormField
+              as="select"
+              label="Company"
+              aria-label="Company filter"
+              labelClassName="sr-only"
+              wrapperClassName="ml-auto min-w-[9rem]"
+              value={filters.company_id || ''}
+              onChange={(e) => updateFilter('company_id', e.target.value)}
+              className="app-input-sm w-full"
+            >
+              <option value="">All Companies</option>
+              {companies.map((company) => (
+                <option key={company.id} value={company.id}>
+                  {company.name} ({company.count})
+                </option>
+              ))}
+            </FormField>
+          )}
         </div>
       </div>
     </div>

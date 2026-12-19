@@ -11,6 +11,7 @@ import {
   Send,
   Check,
   Bookmark,
+  ExternalLink,
   Lock,
   X
 } from 'lucide-react'
@@ -34,6 +35,33 @@ function getMatchScoreTierClass(score) {
   if (score >= 90) return 'border-success/25 bg-success/10 text-success-ink'
   if (score >= 75) return 'border-primary-500/25 bg-primary-500/10 text-primary-700 dark:text-primary-300'
   return 'border-warning/25 bg-warning/10 text-warning-ink'
+}
+
+const TIER_LABELS = {
+  intern: 'Intern',
+  fresher: 'Fresher',
+  early_career: 'Early Career',
+  experienced: 'Experienced',
+  unknown: 'Role',
+}
+
+const STATUS_LABELS = {
+  saved: 'Saved',
+  in_progress: 'In Progress',
+  clicked: 'In Progress',
+  applied: 'Applied',
+  interviewing: 'Interviewing',
+  offered: 'Offer',
+  rejected: 'Rejected',
+  withdrawn: 'Withdrawn',
+}
+
+function isNewJob(job) {
+  const raw = job.first_seen_at || job.created_at
+  if (!raw) return false
+  const seen = new Date(raw).getTime()
+  if (!Number.isFinite(seen)) return false
+  return Date.now() - seen <= 48 * 60 * 60 * 1000
 }
 
 const JobCard = React.memo(({
@@ -66,6 +94,11 @@ const JobCard = React.memo(({
   const matchScore = normalizedScore !== null ? Math.round(normalizedScore) : null
   const showTopMatch = Boolean(showApplicantFeatures && rec && !rec.is_fallback)
   const showTriageActions = Boolean(showApplicantFeatures && (onToggleSave || onDismiss))
+  const isExternal = job.source_type === 'external'
+  const locationLabel = job.locations?.[0] || job.location_city || 'Remote'
+  const tierLabel = TIER_LABELS[String(job.experience_tier || 'unknown').toLowerCase()]
+  const statusLabel = STATUS_LABELS[String(job.user_status || '').toLowerCase()]
+  const newBadge = isNewJob(job)
 
   return (
     <div
@@ -139,12 +172,34 @@ const JobCard = React.memo(({
             </Link>
           </Heading>
           <p className="text-caption font-semibold text-ink-muted truncate">{job.company}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {isExternal && (
+              <span className="rounded-pill border border-primary-500/25 bg-primary-500/10 px-2 py-0.5 text-[10px] font-semibold text-primary-700 dark:text-primary-300">
+                External
+              </span>
+            )}
+            {tierLabel && (
+              <span className="rounded-pill border border-hairline bg-surface-sunken px-2 py-0.5 text-[10px] font-semibold text-ink-muted">
+                {tierLabel}
+              </span>
+            )}
+            {newBadge && (
+              <span className="rounded-pill border border-success/25 bg-success/10 px-2 py-0.5 text-[10px] font-semibold text-success-ink">
+                New
+              </span>
+            )}
+            {statusLabel && !(isApplied && !isExternal) && (
+              <span className="rounded-pill border border-primary-500/25 bg-primary-500/10 px-2 py-0.5 text-[10px] font-semibold text-primary-700 dark:text-primary-300">
+                {statusLabel}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
       {(() => {
         const userCity = (candidateCity || '').toLowerCase().trim()
-        const jobCity = (job.location_city || '').toLowerCase().trim()
+        const jobCity = (job.location_city || job.locations?.[0] || '').toLowerCase().trim()
         const workType = (job.work_type || '').toLowerCase().trim()
         const isCityMatched = userCity && jobCity && (userCity.includes(jobCity) || jobCity.includes(userCity))
 
@@ -169,11 +224,11 @@ const JobCard = React.memo(({
                 <>
                   <div className={`${CHIP_BASE} ${showLocGreen ? CHIP_ON : CHIP_OFF}`}>
                     <MapPin className={`w-3.5 h-3.5 ${showLocGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
-                    <span>{job.location_city || 'Remote'}{job.location_state ? `, ${job.location_state}` : ''}</span>
+                    <span>{locationLabel}{job.location_state ? `, ${job.location_state}` : ''}</span>
                   </div>
                   <div className={`${CHIP_BASE} capitalize ${showWorkTypeGreen ? CHIP_ON : CHIP_OFF}`}>
                     <Clock className={`w-3.5 h-3.5 ${showWorkTypeGreen ? 'text-success-ink' : 'text-ink-subtle'}`} />
-                    <span>{job.work_type || 'Full-time'}</span>
+                    <span>{job.work_type || job.workplace_type || 'Full-time'}</span>
                   </div>
                 </>
               )}
@@ -274,8 +329,10 @@ const JobCard = React.memo(({
           >
             {isApplying
               ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-              : <Send className="h-4 w-4 shrink-0" />}
-            <span>Easy Apply</span>
+              : isExternal
+                ? <ExternalLink className="h-4 w-4 shrink-0" />
+                : <Send className="h-4 w-4 shrink-0" />}
+            <span>{isExternal ? 'Apply on Company Site' : 'Easy Apply'}</span>
           </button>
         )}
       </div>

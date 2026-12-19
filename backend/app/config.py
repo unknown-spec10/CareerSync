@@ -275,6 +275,10 @@ class Settings(BaseSettings):
     # ============================================================================
     MAX_RECOMMENDATIONS: int = 10  # Maximum recommendations to return
 
+    # External ATS ingestion: store only India-eligible postings by default so the
+    # demo database stays lean; fetched counts still include the whole board.
+    STORE_NON_INDIA_JOBS: bool = False
+
     # Async parsing pipeline
     ASYNC_PARSE_ENABLED: bool = True
 

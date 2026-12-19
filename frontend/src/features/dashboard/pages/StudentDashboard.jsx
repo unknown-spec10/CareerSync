@@ -15,6 +15,7 @@ import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import Heading from '../../../shared/components/Heading'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { isInProgressStatus } from '../../../shared/utils/applicationStatus'
 import {
   loadApplications,
   loadDashboardRecommendations,
@@ -192,7 +193,7 @@ export default function StudentDashboard() {
   // never renders for a failure.
   const applicantLoaded = applicantQuery.data !== undefined && !applicantQuery.error
   const studentProfile = profileQuery.data ?? null
-  const jobApplications = applicationsQuery.data ?? []
+  const jobApplications = (applicationsQuery.data ?? []).filter((app) => !isInProgressStatus(app.status))
   const scorecard = scorecardQuery.data ?? null
   const recommendations = recommendationsQuery.data?.recommended ?? []
   const moreTotal = recommendationsQuery.data?.moreTotal ?? 0

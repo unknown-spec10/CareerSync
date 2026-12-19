@@ -1604,7 +1604,8 @@ describe('JobsPage — job listing & application contract', () => {
           return Promise.resolve({ data: { current_credits: 50 } })
         }
         if (url === '/api/jobs') {
-          return Promise.resolve({ data: { jobs: [job], total: 1 } })
+          // The unified server catalog reflects the newly unlocked personalized listing.
+          return Promise.resolve({ data: { jobs: [hasResume ? personalizedJob : job], total: 1 } })
         }
         if (url.startsWith('/api/recommendations/42')) {
           return Promise.resolve({ data: { recommended: [personalizedRec], more_matches: [], total: 1 } })
