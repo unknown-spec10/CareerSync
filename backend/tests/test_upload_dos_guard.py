@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -95,7 +95,7 @@ def env(monkeypatch, tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -113,8 +113,12 @@ def env(monkeypatch, tmp_path):
 
 def _assert_nothing_was_saved(env) -> None:
     db = env["db"]
-    assert db.query(Upload).count() == 0, "a rejected upload wrote an uploads row"
-    assert db.query(Applicant).count() == 0, "a rejected upload created an applicant"
+    assert db.scalar(select(func.count()).select_from(Upload)) == 0, (
+        "a rejected upload wrote an uploads row"
+    )
+    assert db.scalar(select(func.count()).select_from(Applicant)) == 0, (
+        "a rejected upload created an applicant"
+    )
     root: Path = env["storage_root"]
     assert not root.exists() or not any(root.rglob("*")), "a rejected upload stored bytes"
     assert env["queued"] == [], "a rejected upload still dispatched a parse"
@@ -143,7 +147,7 @@ def test_a_resume_exactly_at_the_character_cap_is_accepted(env):
 
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ok"
-    assert env["db"].query(Upload).count() == 1
+    assert env["db"].scalar(select(func.count()).select_from(Upload)) == 1
     assert len(env["queued"]) == 1
 
 
@@ -258,7 +262,7 @@ def test_missing_marksheet_filename_is_rejected_before_storage(env):
         headers={},
         url=SimpleNamespace(path="/api/upload/resume"),
     )
-    user = env["db"].query(User).filter(User.id == STUDENT_ID).first()
+    user = env["db"].scalars(select(User).where(User.id == STUDENT_ID)).first()
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(
             resume_router.upload_resume(
@@ -325,5 +329,5 @@ def test_marksheet_count_at_cap_and_uppercase_extension_are_accepted(env):
 
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "ok"
-    assert env["db"].query(Upload).count() == 1
+    assert env["db"].scalar(select(func.count()).select_from(Upload)) == 1
     assert len(env["queued"]) == 1

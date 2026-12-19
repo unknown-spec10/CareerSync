@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -114,7 +114,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[interview_get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -145,7 +145,7 @@ def _ready_session(env, session_id: str, *, score: float = 0.5) -> LiveSession:
     if db.get(LiveProblem, "rate-limiter") is None:
         db.add(LiveProblem(id="rate-limiter", title="Rate Limiter", statement="s"))
         db.flush()
-    applicant = db.query(Applicant).filter(Applicant.user_id == SEEDED_STUDENT_ID).first()
+    applicant = db.scalars(select(Applicant).where(Applicant.user_id == SEEDED_STUDENT_ID)).first()
     row = LiveSession(
         id=session_id,
         applicant_id=applicant.id,

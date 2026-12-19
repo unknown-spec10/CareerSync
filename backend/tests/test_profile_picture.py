@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 # Ensure package is importable
@@ -59,7 +59,7 @@ def fixture_client(db_session):
             pass
 
     def override_get_current_user():
-        user = db_session.query(User).filter(User.id == 999).first()
+        user = db_session.scalars(select(User).where(User.id == 999)).first()
         return user
 
     app.dependency_overrides[get_db] = override_get_db
@@ -99,7 +99,7 @@ def test_upload_profile_picture_success(mock_get_storage, client, db_session):
 
         # Verify database updated: the row stores the storage object key,
         # never the public URL (see the upload handler's comment).
-        user = db_session.query(User).filter(User.id == 999).first()
+        user = db_session.scalars(select(User).where(User.id == 999)).first()
         assert user.profile_picture_url == "avatars/999/test_avatar.png"
 
         # Verify storage client upload was called
@@ -137,7 +137,7 @@ def test_upload_replaces_old_avatar_after_a_successful_upload(mock_get_storage, 
     """The old object is deleted last: a failed delete is only a warning."""
     storage = MagicMock()
     mock_get_storage.return_value = storage
-    user = db_session.query(User).filter(User.id == 999).first()
+    user = db_session.scalars(select(User).where(User.id == 999)).first()
     user.profile_picture_url = "avatars/999/old.png"
     db_session.commit()
     storage.delete_file.side_effect = OSError("bucket unavailable")
@@ -162,7 +162,7 @@ def test_failed_upload_keeps_the_existing_avatar(mock_get_storage, client, db_se
     """A rejected replacement must leave the old image in place and referenced."""
     storage = MagicMock()
     mock_get_storage.return_value = storage
-    user = db_session.query(User).filter(User.id == 999).first()
+    user = db_session.scalars(select(User).where(User.id == 999)).first()
     user.profile_picture_url = "avatars/999/old.png"
     db_session.commit()
     storage.upload_fileobj.side_effect = OSError("write failed")
@@ -185,7 +185,7 @@ def test_delete_profile_picture_success(mock_get_storage, client, db_session):
     mock_get_storage.return_value = mock_storage
 
     # Set user's profile picture first
-    user = db_session.query(User).filter(User.id == 999).first()
+    user = db_session.scalars(select(User).where(User.id == 999)).first()
     user.profile_picture_url = "/static/avatars/999/test_avatar.png"
     db_session.commit()
 
@@ -195,7 +195,7 @@ def test_delete_profile_picture_success(mock_get_storage, client, db_session):
     assert response.json()["status"] == "success"
 
     # Verify database updated to None
-    user = db_session.query(User).filter(User.id == 999).first()
+    user = db_session.scalars(select(User).where(User.id == 999)).first()
     assert user.profile_picture_url is None
 
     # Verify storage client delete was called

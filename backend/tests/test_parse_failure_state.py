@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -115,9 +115,9 @@ def test_a_parser_exception_marks_the_parse_failed(applicant, monkeypatch):
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).first()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).first()
         assert record is not None, "the processing placeholder should still exist"
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
@@ -162,9 +162,9 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_FAILED
         assert record.needs_review is True
     finally:
@@ -184,9 +184,9 @@ def test_a_missing_applicant_dir_marks_the_parse_failed_and_a_retry_succeeds(
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_PENDING_REVIEW
         assert record.normalized["personal"]["name"] == "Ada Lovelace"
     finally:
@@ -234,9 +234,9 @@ def test_a_failing_recommendation_chain_keeps_the_accepted_parse(applicant, monk
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert record.parse_status == PARSE_STATUS_ACCEPTED
         assert record.needs_review is False
         assert record.normalized["personal"]["name"] == "Grace Hopper"

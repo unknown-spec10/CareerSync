@@ -25,7 +25,7 @@ import sys
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, event, func
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -192,9 +192,9 @@ def test_pipeline_runs_against_real_sql(db, monkeypatch):
         assert entry["match_breakdown"]
         assert entry["explanation"] == OFFLINE_EXPLANATION
 
-    persisted = (
-        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).all()
-    )
+    persisted = db.scalars(
+        select(JobRecommendation).where(JobRecommendation.applicant_id == applicant.id)
+    ).all()
     assert {row.job_id for row in persisted} == expected_ids
     assert len(persisted) == 3
     assert all(row.engine_version == "v2" for row in persisted)
@@ -236,10 +236,10 @@ def test_on_demand_single_job_writer_does_not_reset_the_cooldown(db, monkeypatch
     db.refresh(rec)
 
     assert rec.computed_at is None, "a one-job precompute must not start the cooldown"
-    cooldown_clock = (
-        db.query(func.max(JobRecommendation.computed_at))
-        .filter(JobRecommendation.applicant_id == applicant.id)
-        .scalar()
+    cooldown_clock = db.scalar(
+        select(func.max(JobRecommendation.computed_at)).where(
+            JobRecommendation.applicant_id == applicant.id
+        )
     )
     assert cooldown_clock == t0
 

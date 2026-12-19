@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -187,7 +187,7 @@ def fixture_client(env):
     from app.auth import get_current_user
 
     def override_user():
-        return env["db"].query(User).filter(User.id == 71).first()
+        return env["db"].scalars(select(User).where(User.id == 71)).first()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_user
@@ -532,7 +532,7 @@ def fixture_preview_client(env, tmp_path):
     pdf = tmp_path / "resume.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake resume content")
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(user_id=71).first()
+    applicant = db.scalars(select(Applicant).filter_by(user_id=71)).first()
     db.add(
         Upload(
             applicant_id=applicant.id,
@@ -557,7 +557,7 @@ def fixture_preview_client(env, tmp_path):
     from app.db import User as UserModel
 
     def override_user():
-        return db.query(UserModel).filter(UserModel.id == 71).first()
+        return db.scalars(select(UserModel).where(UserModel.id == 71)).first()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_user
@@ -574,7 +574,7 @@ def test_preview_rejects_session_jwt_in_url(env, preview_client):
     from app.db import User as UserModel
 
     db = env["db"]
-    logged_in = lambda: db.query(UserModel).filter(UserModel.id == 71).first()  # noqa: E731
+    logged_in = lambda: db.scalars(select(UserModel).where(UserModel.id == 71)).first()  # noqa: E731
 
     # Simulate "no Authorization header" so only ?token= is evaluated.
     anonymous = lambda: None  # noqa: E731
@@ -612,6 +612,6 @@ def test_preview_token_grant_flow(env, preview_client):
         assert resp.status_code == 200
     finally:
         db = env["db"]
-        logged_in = lambda: db.query(UserModel).filter(UserModel.id == 71).first()  # noqa: E731
+        logged_in = lambda: db.scalars(select(UserModel).where(UserModel.id == 71)).first()  # noqa: E731
         app.dependency_overrides[get_current_user_optional] = logged_in
         app.dependency_overrides[get_current_user_allow_preview] = logged_in

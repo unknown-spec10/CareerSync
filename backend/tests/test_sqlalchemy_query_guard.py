@@ -1,14 +1,14 @@
-"""Guard: no legacy SQLAlchemy 1.x ``Session.query()`` calls under ``backend/app/`` or ``backend/scripts/``.
+"""Guard: no legacy SQLAlchemy 1.x ``Session.query()`` calls under ``backend/app/``, ``backend/scripts/``, or ``backend/tests/``.
 
-All production ORM queries under ``backend/app/`` and utility scripts under
-``backend/scripts/`` have been migrated to the SQLAlchemy 2.0 API
-(``select()``, ``update()``, ``delete()`` executed via ``Session.scalars()``,
-``Session.scalar()``, or ``Session.execute()``).
+All production ORM queries under ``backend/app/``, utility scripts under
+``backend/scripts/``, and tests under ``backend/tests/`` have been migrated to
+the SQLAlchemy 2.0 API (``select()``, ``update()``, ``delete()`` executed via
+``Session.scalars()``, ``Session.scalar()``, or ``Session.execute()``).
 
 This AST-based regression guard runs in the backend pytest suite (and CI) using
 only the Python standard library so any reintroduced ``.query(...)`` call under
-``backend/app/`` or ``backend/scripts/`` fails CI immediately with exact
-``file:line`` diagnostics.
+``backend/app/``, ``backend/scripts/``, or ``backend/tests/`` fails CI
+immediately with exact ``file:line`` diagnostics.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1] / "scripts"
+TESTS_ROOT = Path(__file__).resolve().parents[1] / "tests"
 
 
 def legacy_session_queries(source: str) -> list[tuple[int, str]]:
@@ -59,6 +60,16 @@ def test_no_legacy_session_query_in_scripts():
     offenders = scan_tree(SCRIPTS_ROOT)
     assert not offenders, (
         "Legacy SQLAlchemy 1.x Session.query() call(s) found under backend/scripts/. "
+        "Use SQLAlchemy 2.0 select()/update()/delete() with Session.scalars(), "
+        "Session.scalar(), or Session.execute() instead:\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_no_legacy_session_query_in_tests():
+    """Tests under ``backend/tests/`` must use SQLAlchemy 2.0 statements, not ``.query()``."""
+    offenders = scan_tree(TESTS_ROOT)
+    assert not offenders, (
+        "Legacy SQLAlchemy 1.x Session.query() call(s) found under backend/tests/. "
         "Use SQLAlchemy 2.0 select()/update()/delete() with Session.scalars(), "
         "Session.scalar(), or Session.execute() instead:\n  " + "\n  ".join(offenders)
     )

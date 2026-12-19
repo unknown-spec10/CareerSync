@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -96,7 +96,7 @@ def env(monkeypatch, tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -138,7 +138,7 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
     assert body["resume_hash"] == PDF_HASH
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=body["applicant_id"]).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -160,9 +160,12 @@ def test_an_accepted_duplicate_answers_duplicate_and_writes_no_second_row(env):
     assert duplicate["existing_created_at"]
 
     db.expire_all()
-    assert db.query(Upload).filter(Upload.applicant_id == applicant.id).count() == 1, (
-        "a duplicate must not create a second uploads row"
-    )
+    assert (
+        db.scalar(
+            select(func.count()).select_from(Upload).where(Upload.applicant_id == applicant.id)
+        )
+        == 1
+    ), "a duplicate must not create a second uploads row"
 
 
 def test_the_same_bytes_from_a_different_applicant_are_stored(env):
@@ -181,14 +184,16 @@ def test_the_same_bytes_from_a_different_applicant_are_stored(env):
     assert second_body["db_id"] != first_body["db_id"]
 
     db = env["db"]
-    rows = db.query(Upload).filter(Upload.file_hash == PDF_HASH).all()
+    rows = db.scalars(select(Upload).where(Upload.file_hash == PDF_HASH)).all()
     assert len(rows) == 2
     assert {row.applicant_id for row in rows} == {
         first_body["db_id"],
         second_body["db_id"],
     }
 
-    second_applicant = db.query(Applicant).filter(Applicant.id == second_body["db_id"]).one()
+    second_applicant = db.scalars(
+        select(Applicant).where(Applicant.id == second_body["db_id"])
+    ).one()
     assert second_applicant.user_id == STUDENT_B
 
     # Both copies exist on disk, one per applicant directory.
@@ -228,7 +233,7 @@ def test_lost_first_upload_race_reuses_the_winning_applicant(env, monkeypatch):
 
     assert applicant.id == winner.id
     assert upload.applicant_id == winner.id
-    assert db.query(Applicant).filter_by(user_id=STUDENT_A).count() == 1
+    assert db.scalar(select(func.count()).select_from(Applicant).filter_by(user_id=STUDENT_A)) == 1
 
 
 def test_repeated_pending_review_parses_update_one_review_row(env):
@@ -240,7 +245,9 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     _as(env, STUDENT_A)
     first = _upload(env)
     assert first.status_code == 200, first.text
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     def pending_result(skills_score):
         return {
@@ -253,7 +260,7 @@ def test_repeated_pending_review_parses_update_one_review_row(env):
     uploads.persist_parse_result(applicant, pending_result(0.55), db)
     uploads.persist_parse_result(applicant, pending_result(0.35), db)
 
-    rows = db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).all()
+    rows = db.scalars(select(HumanReview).where(HumanReview.applicant_id == applicant.id)).all()
     assert len(rows) == 1, "one parse-confidence review per applicant, not one per parse"
     assert rows[0].field == "parse_confidence"
     assert json.loads(rows[0].original_value)["low_confidence_sections"] == {"skills": 0.35}
@@ -270,7 +277,12 @@ def test_a_marksheet_upload_stores_both_files(env):
     assert (directory / "cv.pdf").read_bytes() == PDF_BYTES
     assert (directory / "marksheet.pdf").read_bytes() == MARKSHEET_BYTES
     # The marksheet rides along with the resume; only the resume is an uploads row.
-    assert env["db"].query(Upload).filter(Upload.applicant_id == body["db_id"]).count() == 1
+    assert (
+        env["db"].scalar(
+            select(func.count()).select_from(Upload).where(Upload.applicant_id == body["db_id"])
+        )
+        == 1
+    )
 
 
 def test_a_failed_reupload_restores_the_prior_resume_metadata_and_marksheet(env, monkeypatch):
@@ -306,7 +318,7 @@ def test_a_failed_reupload_restores_the_prior_resume_metadata_and_marksheet(env,
     assert (directory / "marksheet.pdf").read_bytes() == MARKSHEET_BYTES
     metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["resume_hash"] == PDF_HASH
-    assert env["db"].query(Upload).count() == 1
+    assert env["db"].scalar(select(func.count()).select_from(Upload)) == 1
 
 
 def test_a_storage_failure_maps_to_the_historical_500(env, monkeypatch):
@@ -623,7 +635,9 @@ def test_store_upload_offloads_prior_upload_and_short_circuits_duplicate(env, mo
     first_body = first.json()
 
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first_body["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first_body["applicant_id"])
+    ).one()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -727,7 +741,7 @@ def test_reupload_without_location_or_preferences_preserves_saved_values(env):
 
     db = env["db"]
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=applicant_id)).one()
     assert applicant.location_city == "Bengaluru"
     assert applicant.location_state == "Karnataka"
     assert applicant.preferred_locations == ["Bengaluru", "Pune"]
@@ -753,7 +767,7 @@ def test_reupload_with_new_location_updates_only_location_and_keeps_preferences(
 
     db = env["db"]
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(applicant_id=applicant_id).one()
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=applicant_id)).one()
     assert applicant.location_city == "Hyderabad"
     assert applicant.location_state == "Telangana"
     assert applicant.preferred_locations == ["Bengaluru", "Remote"]
@@ -769,7 +783,9 @@ def test_persist_parse_result_without_location_preserves_saved_location_and_pref
     )
     assert first.status_code == 200, first.text
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     uploads.persist_parse_result(
         applicant,
@@ -785,7 +801,7 @@ def test_persist_parse_result_without_location_preserves_saved_location_and_pref
     )
 
     db.expire_all()
-    applicant = db.query(Applicant).filter_by(id=applicant.id).one()
+    applicant = db.scalars(select(Applicant).filter_by(id=applicant.id)).one()
     assert applicant.display_name == "Priya Sharma"
     assert applicant.location_city == "Bengaluru"
     assert applicant.location_state == "Karnataka"
@@ -798,7 +814,9 @@ def test_reupload_marks_parse_processing_before_returning_and_exposes_parse_upda
     first = _upload_named(env, "v1.pdf", PDF_BYTES)
     assert first.status_code == 200, first.text
     db = env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
 
     uploads.persist_parse_result(
         applicant,

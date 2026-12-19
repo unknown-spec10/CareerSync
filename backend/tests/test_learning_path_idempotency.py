@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -141,7 +141,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -188,7 +188,12 @@ def _add_path(db, applicant, session, *, trashed: bool = False) -> LearningPath:
 def _assert_no_charge(db, account):
     db.refresh(account)
     assert account.current_credits == 0
-    assert db.query(CreditTransaction).filter_by(transaction_type="spend").count() == 0
+    assert (
+        db.scalar(
+            select(func.count()).select_from(CreditTransaction).filter_by(transaction_type="spend")
+        )
+        == 0
+    )
 
 
 def test_zero_credit_student_gets_an_existing_path_back(env):
