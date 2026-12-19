@@ -8,6 +8,7 @@ import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Heading from '../../../shared/components/Heading'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { LANGS } from '../utils/interviewConfig'
@@ -589,6 +590,9 @@ export default function Lobby({
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
         <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
+          <Heading level={2} id="setup-heading" className="sr-only">
+            Interview setup
+          </Heading>
           {/* 1. Role */}
           <div className="mb-6">
             <div className="flex flex-wrap items-start justify-between gap-3">

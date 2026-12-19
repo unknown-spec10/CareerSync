@@ -3,6 +3,7 @@ import { Link, useInRouterContext } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, ArrowRight, Ban, Clock, RefreshCw } from 'lucide-react'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { LIVE_BASE } from '../utils/interviewConfig'
 
@@ -201,9 +202,9 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
           <Clock size={32} className="text-primary-600 dark:text-primary-400" aria-hidden="true" />
-          <p className="font-display text-title text-ink">
+          <Heading level={1} variant="card">
             {isCreated ? 'Interview not started yet' : 'Interview still in progress'}
-          </p>
+          </Heading>
           <p className="font-body text-body text-ink-muted text-pretty">
             This session has not been ended yet, so evaluation has not started. Resume the
             interview to finish and receive your debrief.
@@ -225,7 +226,7 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
           <Ban size={32} className="text-ink-muted" aria-hidden="true" />
-          <p className="font-display text-title text-ink">Interview abandoned</p>
+          <Heading level={1} variant="card">Interview abandoned</Heading>
           <p className="font-body text-body text-ink-muted text-pretty">
             This session was abandoned before evaluation, so no debrief was generated.
           </p>
@@ -241,7 +242,7 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
           <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">{copy.title}</p>
+          <Heading level={1} variant="card">{copy.title}</Heading>
           <p className="font-body text-body text-ink-muted text-pretty">{copy.body}</p>
           <BackToLobbyLink variant="primary" />
         </div>
@@ -254,9 +255,9 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div className="flex flex-col items-center gap-lg text-center max-w-md">
           <Clock size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">
+          <Heading level={1} variant="card">
             Evaluation is taking longer than expected
-          </p>
+          </Heading>
           <p className="font-body text-body text-ink-muted text-pretty">
             We paused automatic checking after 3 minutes. Your transcript and code are safe — check
             again now or come back from Interview Prep in a moment.
@@ -282,7 +283,7 @@ export default function Evaluating({ sid, onReady }) {
       <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
         <div role="alert" className="flex flex-col items-center gap-lg text-center max-w-md">
           <AlertTriangle size={32} className="text-warning-ink" aria-hidden="true" />
-          <p className="font-display text-title text-ink">Evaluation failed</p>
+          <Heading level={1} variant="card">Evaluation failed</Heading>
           <p className="font-body text-body text-ink-muted text-pretty">
             {message} You can retry — your transcript and code are preserved.
           </p>
@@ -306,6 +307,7 @@ export default function Evaluating({ sid, onReady }) {
   return (
     <main className="min-h-screen flex items-center justify-center p-xl bg-canvas">
       <div className="flex flex-col items-center gap-lg max-w-md w-full">
+        <Heading level={1} className="sr-only">Evaluating interview</Heading>
         <div role="status" className="flex flex-col items-center gap-lg text-center">
           <div className="w-10 h-10 rounded-full border-2 border-hairline-strong border-t-primary eval-spinner" aria-hidden="true" />
           <p className="font-body text-body text-ink-muted text-pretty">

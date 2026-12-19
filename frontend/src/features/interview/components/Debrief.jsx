@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import Heading from '../../../shared/components/Heading'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { DEBOUNCE_DELAYS } from '../../../shared/constants/constants'
 import Markdown from './Markdown'
@@ -644,7 +645,16 @@ export default function Debrief({
                   </div>
                 }
               >
-                <DebriefCodeViewer language={debrief.language || 'python'} code={finalCode} />
+                <DebriefCodeViewer
+                  language={debrief.language || 'python'}
+                  code={finalCode}
+                  ariaLabel={`Submitted code (${
+                    REFERENCE_LANG_SHORT[debrief.language] ||
+                    LANG_LABEL[debrief.language] ||
+                    debrief.language ||
+                    'Python'
+                  }), read-only`}
+                />
               </Suspense>
             )}
           </TabPanel>
@@ -783,7 +793,7 @@ export default function Debrief({
                   </div>
                 )}
                 <div className="rounded-card border border-hairline bg-surface-raised p-5 text-body text-ink">
-                  <Markdown text={referenceSolution.guide_markdown || ''} />
+                  <Markdown text={referenceSolution.guide_markdown || ''} headingOffset={1} />
                 </div>
               </div>
             ) : (
@@ -796,14 +806,14 @@ export default function Debrief({
                   {compareMode === 'split' && (
                     <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
                       <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
-                        <span className="text-caption font-semibold text-ink">
+                        <Heading level={3} className="text-caption font-semibold text-ink">
                           Your submission (
                           {REFERENCE_LANG_SHORT[debrief.language] ||
                             LANG_LABEL[debrief.language] ||
                             debrief.language ||
                             'Python'}
                           )
-                        </span>
+                        </Heading>
                       </div>
                       {finalCode.trim() ? (
                         <Suspense
@@ -816,6 +826,12 @@ export default function Debrief({
                           <DebriefCodeViewer
                             language={debrief.language || 'python'}
                             code={finalCode}
+                            ariaLabel={`Your submission (${
+                              REFERENCE_LANG_SHORT[debrief.language] ||
+                              LANG_LABEL[debrief.language] ||
+                              debrief.language ||
+                              'Python'
+                            }), read-only`}
                             className="h-[420px] w-full overflow-hidden bg-canvas"
                           />
                         </Suspense>
@@ -829,9 +845,9 @@ export default function Debrief({
 
                   <div className="flex flex-col overflow-hidden rounded-card border border-hairline bg-surface-sunken">
                     <div className="flex items-center justify-between gap-2 border-b border-hairline bg-surface-raised px-4 py-2.5">
-                      <span className="text-caption font-semibold text-ink">
+                      <Heading level={3} className="text-caption font-semibold text-ink">
                         Optimal reference ({REFERENCE_LANG_SHORT[refLang] || refLang})
-                      </span>
+                      </Heading>
                       {referenceSolution.time_complexity && (
                         <span className="font-mono text-caption text-primary-600 dark:text-primary-400">
                           {referenceSolution.time_complexity}
@@ -848,6 +864,7 @@ export default function Debrief({
                       <DebriefCodeViewer
                         language={refLang}
                         code={activeReferenceCode}
+                        ariaLabel={`Optimal reference (${REFERENCE_LANG_SHORT[refLang] || LANG_LABEL[refLang] || refLang}), read-only`}
                         className="h-[420px] w-full overflow-hidden bg-canvas"
                       />
                     </Suspense>
@@ -870,7 +887,7 @@ export default function Debrief({
 
                 {referenceSolution.guide_markdown && (
                   <div className="border-t border-hairline pt-5 text-body text-ink">
-                    <Markdown text={referenceSolution.guide_markdown} />
+                    <Markdown text={referenceSolution.guide_markdown} headingOffset={1} />
                   </div>
                 )}
               </>

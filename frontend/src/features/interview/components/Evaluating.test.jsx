@@ -7,6 +7,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import Evaluating from './Evaluating'
 
 function deferred() {
@@ -377,3 +378,102 @@ describe('Evaluating sequential polling', () => {
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
   })
 })
+
+describe('Evaluating heading hierarchy (WCAG 2.2 SC 1.3.1)', () => {
+  it('renders an sr-only h1 in the pending state', () => {
+    const pending = deferred()
+    api.get.mockImplementationOnce(() => pending.promise)
+
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-pending-h1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].element).toHaveClass('sr-only')
+  })
+
+  it.each([
+    [
+      'not_ended (active)',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-1' },
+        }),
+      'Interview still in progress',
+    ],
+    [
+      'not_ended (created)',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'NOT_ENDED', session_status: 'created', session_id: 'sess-1' },
+        }),
+      'Interview not started yet',
+    ],
+    [
+      'abandoned',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'ABANDONED', session_id: 'sess-1' },
+        }),
+      'Interview abandoned',
+    ],
+    [
+      'unavailable (404)',
+      () =>
+        api.get.mockRejectedValueOnce({
+          response: { status: 404, data: { detail: 'Not found' } },
+        }),
+      'Interview session not found',
+    ],
+    [
+      'error',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'ERROR', session_id: 'sess-1', message: 'Provider error.' },
+        }),
+      'Evaluation failed',
+    ],
+  ])('renders a single h1 with card variant styling in %s state', async (_label, setupMock, expectedTitle) => {
+    setupMock()
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].text).toBe(expectedTitle)
+    expect(outline[0].element).toHaveClass('font-display', 'text-title', 'text-ink')
+  })
+
+  it('renders a single h1 with card variant styling in timeout state', async () => {
+    api.get.mockResolvedValue({ data: { status: 'PENDING', session_id: 'sess-timeout-h1' } })
+
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-timeout-h1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000)
+    })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].text).toBe('Evaluation is taking longer than expected')
+    expect(outline[0].element).toHaveClass('font-display', 'text-title', 'text-ink')
+  })
+})
+
