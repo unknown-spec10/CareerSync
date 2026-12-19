@@ -20,15 +20,24 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import SecuritySection from './SecuritySection'
 
-const toast = { success: vi.fn(), error: vi.fn() }
+const toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 
-// The sign-in screen renders the reason a password change sent the user there.
+// The sign-in screen renders the reason a password change, email change, or
+// account deletion sent the user there.
 function LoginRoute() {
   const location = useLocation()
   return (
     <div>
       LOGIN_ROUTE
       {location.state?.message && <p>{location.state.message}</p>}
+      {location.state?.warning && <p data-testid="login-warning">{location.state.warning}</p>}
+      {location.state?.email && <p data-testid="login-email">{location.state.email}</p>}
+      {location.state?.deletionScheduledFor && (
+        <p data-testid="login-deletion-date">{location.state.deletionScheduledFor}</p>
+      )}
+      {location.state?.supportSubject && (
+        <p data-testid="login-support-subject">{location.state.supportSubject}</p>
+      )}
     </div>
   )
 }
@@ -253,6 +262,26 @@ describe('SecuritySection — data export and permanent account deletion', () =>
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Too many requests'))
   })
 
+  it('decodes a 429 JSON Blob error payload into the export toast', async () => {
+    const user = userEvent.setup()
+    const blob = new Blob(
+      [JSON.stringify({ detail: 'Export rate limit exceeded. Maximum 5 exports per hour.' })],
+      { type: 'application/json' }
+    )
+    api.get.mockRejectedValueOnce({
+      response: { status: 429, data: blob },
+    })
+
+    renderSection()
+    await user.click(screen.getByRole('button', { name: /download my data/i }))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'Export rate limit exceeded. Maximum 5 exports per hour.'
+      )
+    )
+  })
+
   it('verifies password, schedules deletion, logs out, and navigates to /login', async () => {
     const user = userEvent.setup()
     api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
@@ -272,6 +301,37 @@ describe('SecuritySection — data export and permanent account deletion', () =>
       await screen.findByText('Your account is scheduled for deletion. Check your email for a link to cancel.')
     ).toBeInTheDocument()
     expect(screen.getByText('LOGIN_ROUTE')).toBeInTheDocument()
+  })
+
+  it('passes warning recovery state and scheduled date to /login when cancellation_email_sent is false', async () => {
+    const user = userEvent.setup()
+    api.delete.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        message: 'Your account has been deactivated and is scheduled for permanent deletion on 2026-12-26. Check your email for a link to cancel.',
+        deletion_scheduled_for: '2026-12-26T08:00:00+00:00',
+        cancellation_email_sent: false,
+      },
+    })
+
+    renderSection({ hasPassword: true, userEmail: 'student@example.com' })
+
+    await user.click(screen.getByRole('button', { name: /^delete account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText(/^current password$/i), 'MyPassword123!')
+    await user.click(within(dialog).getByRole('button', { name: /schedule account deletion/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('LOGIN_ROUTE')).toBeInTheDocument()
+    expect(screen.getByTestId('login-warning')).toHaveTextContent(
+      /could not send the cancellation email/i
+    )
+    expect(screen.getByTestId('login-deletion-date')).toHaveTextContent(
+      '2026-12-26T08:00:00+00:00'
+    )
+    expect(screen.getByTestId('login-support-subject')).toHaveTextContent(
+      'Cancel scheduled account deletion'
+    )
   })
 
   it('renders inline error inside delete dialog on wrong password without calling toast.error', async () => {
@@ -497,5 +557,114 @@ describe('SecuritySection — verified primary email change', () => {
     expect(alert).toHaveTextContent('Invalid or expired verification code')
     expect(toast.error).not.toHaveBeenCalled()
     expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
+  it('gates Change Password for Google OAuth accounts and encodes Change primary email in the support link', () => {
+    renderSection({
+      userEmail: 'alex.rivera@gmail.com',
+      hasPassword: false,
+    })
+
+    // No password inputs or submit button rendered for OAuth accounts
+    expect(screen.queryByLabelText(/^current password$/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^new password$/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/^confirm new password$/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /update password/i })).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/you sign in with google\. password changes are managed through your google account\./i)
+    ).toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
+
+    // Support mailto link encodes subject=Change%20primary%20email
+    const supportLink = screen.getByRole('link', { name: /support@careersync\.com/i })
+    expect(supportLink.getAttribute('href')).toContain(
+      'mailto:support@careersync.com?subject=Change%20primary%20email&body='
+    )
+  })
+
+  it('shows warning toast and amber delivery-failure banner when verification_email_sent is false on request and resend', async () => {
+    const user = userEvent.setup()
+    api.post
+      .mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          pending_email: 'alex.new@university.edu',
+          verification_email_sent: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          pending_email: 'alex.new@university.edu',
+          verification_email_sent: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          pending_email: 'alex.new@university.edu',
+          verification_email_sent: true,
+        },
+      })
+
+    renderSection({
+      userEmail: 'alex.rivera@example.com',
+      hasPassword: true,
+    })
+
+    await user.type(screen.getByLabelText(/new email address/i), 'alex.new@university.edu')
+    await user.type(screen.getByLabelText(/^account password$/i), 'CurrentPass123!')
+    await user.click(screen.getByRole('button', { name: /send verification code/i }))
+
+    const warningBanner = await screen.findByRole('alert')
+    expect(warningBanner).toHaveTextContent(
+      /we could not send the verification code to alex\.new@university\.edu/i
+    )
+    expect(screen.queryByText(/verification code sent to/i)).not.toBeInTheDocument()
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('link', { name: /contact support@careersync\.com/i })
+    ).toBeInTheDocument()
+
+    // Resend also failing keeps the warning banner and emits toast.warning
+    await user.click(screen.getByRole('button', { name: /resend code/i }))
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('alert')).toHaveTextContent(/we could not send the verification code/i)
+
+    // Subsequent resend succeeding switches back to the sent banner and emits toast.success
+    await user.click(screen.getByRole('button', { name: /resend code/i }))
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        'Verification code resent to alex.new@university.edu'
+      )
+    )
+    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+  })
+
+  it('passes the newly confirmed email to /login and clears stale remembered_email from localStorage', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('remembered_email', 'old@university.edu')
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        message: 'Email address updated. Please sign in again with your new email.',
+        email: 'new@university.edu',
+      },
+    })
+
+    renderSection({
+      userEmail: 'old@university.edu',
+      pendingEmail: 'new@university.edu',
+      hasPassword: true,
+    })
+
+    await user.type(screen.getByLabelText(/verification code/i), '654321')
+    await user.click(screen.getByRole('button', { name: /confirm email change/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('LOGIN_ROUTE')).toBeInTheDocument()
+    expect(screen.getByTestId('login-email')).toHaveTextContent('new@university.edu')
+    expect(localStorage.getItem('remembered_email')).toBeNull()
   })
 })
