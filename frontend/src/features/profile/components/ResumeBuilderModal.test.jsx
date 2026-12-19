@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ResumeBuilderModal from './ResumeBuilderModal'
+import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 
 describe('ResumeBuilderModal', () => {
   it('renders ATS Resume Template options as native radio inputs in a fieldset and supports arrow-key navigation', async () => {
@@ -251,5 +252,62 @@ describe('ResumeBuilderModal', () => {
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL
     }
+  })
+
+  it('auto-expands tailoring and shows a blank-summary preview when profileSummary is empty', () => {
+    render(
+      <ResumeBuilderModal
+        isOpen
+        profileSummary=""
+        onClose={vi.fn()}
+        onGenerate={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/summary in pdf:/i)).toBeInTheDocument()
+    expect(screen.getByText(/no summary set/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Tailored Summary')).toBeVisible()
+    expect(screen.getByRole('button', { name: /^summary$/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+  })
+
+  it('auto-expands tailoring with a starter draft badge when profileSummary matches a starter template', () => {
+    const starterSummary = STARTER_ROLE_TEMPLATES[0].summary
+    render(
+      <ResumeBuilderModal
+        isOpen
+        profileSummary={starterSummary}
+        onClose={vi.fn()}
+        onGenerate={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Starter draft')).toBeInTheDocument()
+    expect(screen.getByLabelText('Tailored Summary')).toHaveValue(starterSummary)
+    expect(screen.getByRole('button', { name: /^summary$/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+  })
+
+  it('keeps tailoring collapsed and previews the custom summary when profileSummary is customized', () => {
+    const customSummary = 'Full-stack engineer shipping distributed Python and React services.'
+    render(
+      <ResumeBuilderModal
+        isOpen
+        profileSummary={customSummary}
+        onClose={vi.fn()}
+        onGenerate={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(customSummary)).toBeInTheDocument()
+    expect(screen.queryByText('Starter draft')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^summary$/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
   })
 })

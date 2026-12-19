@@ -19,7 +19,7 @@ import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/
 import Modal from '../../../shared/components/Modal'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
-import { PDF_TEMPLATES, RESUME_SECTION_META } from '../utils/resumeTemplates'
+import { PDF_TEMPLATES, RESUME_SECTION_META, isStarterTemplateSummary } from '../utils/resumeTemplates'
 import {
   buildResumePayload,
   createInitialTailoringState,
@@ -158,7 +158,10 @@ export default function ResumeBuilderModal({
       setLabel(defaultLabel || 'Classic ATS Resume')
       setSetAsPrimary(true)
       setTailoring(initial)
+      const hasStarterSummary =
+        !String(profileSummary || '').trim() || isStarterTemplateSummary(profileSummary)
       setExpandedSections({
+        summary: hasStarterSummary,
         experience: initial.experienceItems.length > 0,
       })
       setSubmitError('')
@@ -207,6 +210,9 @@ export default function ResumeBuilderModal({
     },
     [markPreviewDirty]
   )
+
+  const trimmedSummaryDraft = summaryDraft.trim()
+  const isStarterDraft = isStarterTemplateSummary(summaryDraft)
 
   const handleTemplateSelect = (nextTemplateId) => {
     setTemplate(nextTemplateId)
@@ -1004,6 +1010,21 @@ export default function ResumeBuilderModal({
                             </div>
                           </div>
                         </div>
+
+                        {sectionKey === 'summary' && (
+                          <div className="flex items-start justify-between gap-2 border-b border-hairline px-3.5 py-2 text-[11px] leading-snug text-ink-muted">
+                            <p className="min-w-0 line-clamp-2">
+                              <span className="font-semibold text-ink">Summary in PDF: </span>
+                              {tailoring.summaryDraft.trim() ||
+                                'No summary set - add one below before exporting.'}
+                            </p>
+                            {isStarterTemplateSummary(tailoring.summaryDraft) && (
+                              <span className="shrink-0 rounded-pill border border-warning/30 bg-warning/10 px-2 py-0.5 font-semibold text-warning-ink">
+                                Starter draft
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         <DisclosurePanel>{renderSectionBody(sectionKey)}</DisclosurePanel>
                       </Disclosure>

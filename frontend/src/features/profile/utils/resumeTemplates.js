@@ -112,6 +112,12 @@ export const STARTER_ROLE_TEMPLATES = [
   },
 ]
 
+export function isStarterTemplateSummary(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return false
+  return STARTER_ROLE_TEMPLATES.some((tpl) => tpl.summary.trim() === trimmed)
+}
+
 export function getSuggestionTarget(suggestionText) {
   const lower = String(suggestionText || '').toLowerCase()
   if (lower.includes('skill') || lower.includes('keyword')) {
