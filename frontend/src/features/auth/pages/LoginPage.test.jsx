@@ -151,12 +151,13 @@ describe('LoginPage — credential login contract', () => {
     await user.type(screen.getByPlaceholderText('Enter your password'), 'pw')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
-    // No employer portal exists, so the user is told that explicitly rather
-    // than being routed into a student dashboard their role cannot open.
+    // No employer portal exists, so the user is told that in plain language
+    // rather than being routed into a student dashboard their role cannot open.
     expect(
-      await screen.findByRole('heading', { name: /no portal for this role/i })
+      await screen.findByRole('heading', { name: /employer portal is not available yet/i })
     ).toBeInTheDocument()
-    expect(screen.getByText(/no employer portal/i)).toBeInTheDocument()
+    expect(screen.getByText(/employer tools/i)).toBeInTheDocument()
+    expect(screen.queryByText(/\bdemo\b|\bapi\b/i)).not.toBeInTheDocument()
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
   })
 

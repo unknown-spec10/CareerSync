@@ -842,30 +842,47 @@ export default function DashboardLayout({ children }) {
               </div>
 
               {/* Profile Avatar Trigger */}
-              {user && (
-                <button
-                  type="button"
-                  aria-label={user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'}
-                  className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
-                  onClick={() => navigate(user.role === 'admin' ? '/admin/dashboard' : '/student/profile')}
-                >
-                  {user.profile_picture_url ? (
-                    <img
-                      src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
-                      alt="User Avatar"
-                      loading="lazy"
-                      decoding="async"
-                      width="32"
-                      height="32"
-                      className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
-                      {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
-                    </div>
-                  )}
-                </button>
-              )}
+              {user && (() => {
+                const avatarVisual = user.profile_picture_url ? (
+                  <img
+                    src={user.profile_picture_url.startsWith("http") ? user.profile_picture_url : `${api.defaults.baseURL || ""}${user.profile_picture_url}`}
+                    alt="User Avatar"
+                    loading="lazy"
+                    decoding="async"
+                    width="32"
+                    height="32"
+                    className="w-8 h-8 rounded-card object-cover shadow-soft-xs ring-1 ring-hairline group-hover:ring-hairline-strong transition-all"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-card bg-surface-sunken border border-hairline text-ink flex items-center justify-center font-display font-bold text-xs uppercase shadow-soft-xs group-hover:border-hairline-strong transition-all">
+                    {user.name ? user.name[0] : (user.email ? user.email[0] : 'U')}
+                  </div>
+                )
+
+                if (user.role === 'student' || user.role === 'admin') {
+                  const targetPath = user.role === 'admin' ? '/admin/dashboard' : '/student/profile'
+                  const ariaLabel = user.role === 'admin' ? 'Open admin dashboard' : 'Open profile settings'
+                  return (
+                    <button
+                      type="button"
+                      aria-label={ariaLabel}
+                      className="flex cursor-pointer select-none items-center gap-xs rounded-card group"
+                      onClick={() => navigate(targetPath)}
+                    >
+                      {avatarVisual}
+                    </button>
+                  )
+                }
+
+                return (
+                  <div
+                    aria-label={user.name || user.email || 'Account'}
+                    className="flex select-none items-center gap-xs rounded-card"
+                  >
+                    {avatarVisual}
+                  </div>
+                )
+              })()}
             </div>
 
           </div>

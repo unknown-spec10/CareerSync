@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Briefcase, MapPin, Clock, TrendingUp, Award, Building2, ExternalLink,
-  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, X, RotateCcw, BookOpen
+  Check, AlertCircle, Loader2, CheckCircle, Send, Mic, Bookmark, Lock, X, RotateCcw, BookOpen
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
@@ -497,10 +497,11 @@ export default function JobDetailsPage() {
   
   const totalCount = job?.required_skills?.length || 0
 
-  const isAuthenticated = !!sessionUser
+  const isDashboardUser = sessionUser?.role === 'student' || sessionUser?.role === 'admin'
+  const canApply = !sessionUser || isStudentSession
 
   return (
-    <div className={`min-h-screen bg-canvas pb-12 ${isAuthenticated ? '' : 'pt-24'}`}>
+    <div className={`min-h-screen bg-canvas pb-12 ${isDashboardUser ? '' : 'pt-24'}`}>
       <div className="container mx-auto px-4 sm:px-6 lg:px-8">
         <div
           className="mb-8"
@@ -564,7 +565,12 @@ export default function JobDetailsPage() {
 
               {/* Primary Apply & Student Triage Actions — kept above the fold in the sticky rail */}
               <div className="mt-5 pt-4 border-t border-hairline">
-                {hasApplied ? (
+                {!canApply ? (
+                  <div className="inline-flex h-11 w-full cursor-default select-none items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken px-4 text-sm font-medium text-ink-muted">
+                    <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Student accounts only</span>
+                  </div>
+                ) : hasApplied ? (
                   <button
                     type="button"
                     disabled
