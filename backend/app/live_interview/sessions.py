@@ -39,6 +39,7 @@ from .ai_guru import (
     answer_ai_guru_question,
     build_practice_links,
     build_session_links,
+    enrich_technical_skills,
     fetch_scored_session_summaries,
     generate_live_ai_guru_profile,
 )
@@ -1189,13 +1190,15 @@ def _call_generate_live_ai_guru_profile(
 def _enrich_ai_guru_profile(
     profile: dict, scored_sessions: Sequence[ScoredSessionSummary | LiveSession]
 ) -> dict:
-    """Attach deterministic practice_links and session_links without mutating
-    the stored profile JSON or reshaping minimal test fixtures."""
+    """Attach deterministic practice_links, session_links, and rubric-backed
+    per-skill trajectory entries without mutating the stored profile JSON or
+    reshaping minimal test fixtures."""
     out = dict(profile)
     if out.get("weaknesses"):
         out["practice_links"] = build_practice_links(out["weaknesses"])
     if out.get("technical_skills") and scored_sessions:
         out["session_links"] = build_session_links(scored_sessions)
+        out["technical_skills"] = enrich_technical_skills(out["technical_skills"], scored_sessions)
     return out
 
 

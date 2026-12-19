@@ -9,6 +9,7 @@ for every caller — stayed green. These tests pin the payload and the ownership
 
 from __future__ import annotations
 
+import datetime
 import sys
 from pathlib import Path
 
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.api_deps import get_db as interview_get_db  # noqa: E402
 from app.auth import get_current_user  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
-from app.db import Applicant, Base, LiveProblem, LiveSession, User  # noqa: E402
+from app.db import Applicant, Base, LiveDebrief, LiveProblem, LiveSession, User  # noqa: E402
 from app.live_interview import sessions as live_sessions_module  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -424,4 +425,264 @@ def test_coach_endpoint_returns_grounded_answer_and_enforces_rate_limit(env, mon
     # Rapid second coach question hits per-user rate limit.
     resp2 = env["client"].post(f"{URL}/coach", json={"question": "Another question?"})
     assert resp2.status_code == 429
+    reset_ai_guru_limits()
+
+
+# ------------------------------------------------------------------ multi-mode per-skill trajectories
+
+
+def _seed_multimode_sessions(env):
+    """Create one coding, one discussion, and one behavioral READY session with persisted debriefs."""
+    db = env["db"]
+    applicant = env["applicants"][SEEDED_STUDENT_ID]
+    base = utcnow() - datetime.timedelta(days=6)
+
+    problems = [
+        ("rate-limiter", "Rate Limiter"),
+        ("url-shortener", "URL Shortener"),
+        ("conflict-resolution", "Conflict Resolution"),
+    ]
+    for pid, title in problems:
+        if db.get(LiveProblem, pid) is None:
+            db.add(LiveProblem(id=pid, title=title, statement=f"Solve {title}"))
+    db.flush()
+
+    coding = LiveSession(
+        id="sess-mm-coding",
+        applicant_id=applicant.id,
+        problem_id="rate-limiter",
+        mode="coding",
+        status="ready",
+        overall_score=0.8,
+        created_at=base,
+        completed_at=base,
+    )
+    discussion = LiveSession(
+        id="sess-mm-discussion",
+        applicant_id=applicant.id,
+        problem_id="url-shortener",
+        mode="discussion",
+        status="ready",
+        overall_score=0.75,
+        created_at=base + datetime.timedelta(days=2),
+        completed_at=base + datetime.timedelta(days=2),
+    )
+    behavioral = LiveSession(
+        id="sess-mm-behavioral",
+        applicant_id=applicant.id,
+        problem_id="conflict-resolution",
+        mode="behavioral",
+        status="ready",
+        overall_score=0.72,
+        created_at=base + datetime.timedelta(days=4),
+        completed_at=base + datetime.timedelta(days=4),
+    )
+    db.add_all([coding, discussion, behavioral])
+    db.flush()
+
+    db.add_all(
+        [
+            LiveDebrief(
+                session_id=coding.id,
+                payload={
+                    "executive_summary": "Clean rate limiter.",
+                    "rubric": {
+                        "problem_solving": {"score": 4.0, "max": 5, "summary": "Good"},
+                        "code_quality": {"score": 4.25, "max": 5, "summary": "Modular"},
+                        "communication": {"score": 3.6, "max": 5, "summary": "Clear"},
+                        "ai_collaboration": {"score": 4.0, "max": 5, "summary": "Effective"},
+                    },
+                },
+            ),
+            LiveDebrief(
+                session_id=discussion.id,
+                payload={
+                    "executive_summary": "Solid URL shortener design.",
+                    "rubric": {
+                        "problem_framing": {"score": 3.5, "max": 5, "summary": "Clear scope"},
+                        "architecture_depth": {"score": 3.75, "max": 5, "summary": "Good caching"},
+                        "tradeoffs_edge_cases": {"score": 3.5, "max": 5, "summary": "Covered TTL"},
+                        "communication": {"score": 4.0, "max": 5, "summary": "Structured"},
+                    },
+                },
+            ),
+            LiveDebrief(
+                session_id=behavioral.id,
+                payload={
+                    "executive_summary": "Thoughtful conflict story.",
+                    "rubric": {
+                        "story_structure_star": {"score": 3.4, "max": 5, "summary": "Clear STAR"},
+                        "ownership_impact": {"score": 3.8, "max": 5, "summary": "Owned outcome"},
+                        "reflection_growth": {"score": 3.5, "max": 5, "summary": "Honest"},
+                        "communication": {"score": 4.4, "max": 5, "summary": "Concise"},
+                    },
+                },
+            ),
+        ]
+    )
+    db.commit()
+    return coding, discussion, behavioral
+
+
+def test_multimode_get_derives_per_skill_entries_without_mutating_stored_profile(env):
+    coding, discussion, behavioral = _seed_multimode_sessions(env)
+    seeded = env["applicants"][SEEDED_STUDENT_ID]
+    stored_profile = {
+        "summary": "Balanced multi-mode candidate.",
+        "sessions_count": 3,
+        "generated_from_session_id": behavioral.id,
+        "technical_skills": {
+            "Code Quality": {
+                "level": "Strong",
+                "score_history": [0.5],  # drifted LLM value must be grounded from rubric
+                "trend_summary": "Cleaner modular decomposition across coding rounds.",
+            },
+            "STAR Story Structure": {
+                "level": "Moderate",
+                "score_history": [0.68],
+                "trend_summary": "Clear situation framing; sharpen measurable impact.",
+            },
+            "Communication": {
+                "level": "Strong",
+                "score_history": [0.7, 0.8, 0.9],
+                "trend_summary": "Steady improvement across all interview formats.",
+            },
+            "Legacy Custom Skill": {
+                "level": "Good",
+                "score_history": [0.65],
+                "trend_summary": "Mentioned in an older profile.",
+            },
+        },
+    }
+    seeded.candidate_profile = stored_profile
+    env["db"].commit()
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].get(URL)
+    assert resp.status_code == 200
+    body = resp.json()
+
+    # Backwards-compatible flat session_links remains intact in chronological order.
+    assert [link["session_id"] for link in body["session_links"]] == [
+        coding.id,
+        discussion.id,
+        behavioral.id,
+    ]
+
+    skills = body["technical_skills"]
+
+    # Code Quality links only to the coding session, preserving LLM level & trend_summary.
+    cq = skills["Code Quality"]
+    assert cq["level"] == "Strong"
+    assert cq["trend_summary"] == "Cleaner modular decomposition across coding rounds."
+    assert cq["score_history"] == [0.85]
+    assert cq["modes"] == ["coding"]
+    assert len(cq["entries"]) == 1
+    assert cq["entries"][0]["session_id"] == coding.id
+    assert cq["entries"][0]["mode"] == "coding"
+    assert cq["entries"][0]["problem_title"] == "Rate Limiter"
+    assert cq["entries"][0]["score"] == 0.85
+    assert cq["entries"][0]["completed_at"] == coding.completed_at.isoformat()
+    assert cq["entries"][0]["url"] == f"/dashboard/interview/results/{coding.id}"
+
+    # STAR Story Structure links only to the behavioral session.
+    star = skills["STAR Story Structure"]
+    assert star["level"] == "Moderate"
+    assert star["score_history"] == [0.68]
+    assert star["modes"] == ["behavioral"]
+    assert [e["session_id"] for e in star["entries"]] == [behavioral.id]
+    assert star["entries"][0]["problem_title"] == "Conflict Resolution"
+    assert star["entries"][0]["url"] == f"/dashboard/interview/results/{behavioral.id}"
+
+    # Discussion rubric skills present in debriefs are surfaced even if omitted by the LLM.
+    arch = skills["Architecture & Domain Depth"]
+    assert arch["score_history"] == [0.75]
+    assert arch["modes"] == ["discussion"]
+    assert [e["session_id"] for e in arch["entries"]] == [discussion.id]
+    assert arch["entries"][0]["problem_title"] == "URL Shortener"
+    assert arch["entries"][0]["url"] == f"/dashboard/interview/results/{discussion.id}"
+
+    # Communication lists all 3 sessions in chronological completion order.
+    comm = skills["Communication"]
+    assert comm["level"] == "Strong"
+    assert comm["trend_summary"] == "Steady improvement across all interview formats."
+    assert comm["modes"] == ["coding", "discussion", "behavioral"]
+    assert comm["score_history"] == [0.72, 0.8, 0.88]
+    assert [e["session_id"] for e in comm["entries"]] == [
+        coding.id,
+        discussion.id,
+        behavioral.id,
+    ]
+    assert [e["mode"] for e in comm["entries"]] == ["coding", "discussion", "behavioral"]
+    assert [e["problem_title"] for e in comm["entries"]] == [
+        "Rate Limiter",
+        "URL Shortener",
+        "Conflict Resolution",
+    ]
+    assert [e["url"] for e in comm["entries"]] == [
+        f"/dashboard/interview/results/{coding.id}",
+        f"/dashboard/interview/results/{discussion.id}",
+        f"/dashboard/interview/results/{behavioral.id}",
+    ]
+
+    # Legacy/custom skill without rubric match has no fabricated entries or URLs.
+    legacy = skills["Legacy Custom Skill"]
+    assert legacy["score_history"] == [0.65]
+    assert "entries" not in legacy
+
+    # Read enrichment must never mutate the stored Applicant.candidate_profile JSON.
+    env["db"].expire_all()
+    persisted = env["db"].query(Applicant).filter(Applicant.user_id == SEEDED_STUDENT_ID).first()
+    assert persisted.candidate_profile["technical_skills"]["Code Quality"]["score_history"] == [0.5]
+    assert "entries" not in persisted.candidate_profile["technical_skills"]["Code Quality"]
+
+
+def test_multimode_refresh_attaches_per_skill_entries(env, monkeypatch):
+    from app.live_interview.limiter import reset_ai_guru_limits
+
+    reset_ai_guru_limits()
+    coding, discussion, behavioral = _seed_multimode_sessions(env)
+    monkeypatch.setattr(
+        live_sessions_module,
+        "generate_live_ai_guru_profile",
+        lambda applicant_id, db, latest_session_id=None, scored_sessions=None: {
+            "summary": "Refreshed multi-mode profile.",
+            "sessions_count": 3,
+            "generated_from_session_id": latest_session_id,
+            "technical_skills": {
+                "Code Quality": {
+                    "level": "Strong",
+                    "score_history": [0.85],
+                    "trend_summary": "Solid code structure.",
+                },
+                "STAR Story Structure": {
+                    "level": "Moderate",
+                    "score_history": [0.68],
+                    "trend_summary": "Clear STAR framing.",
+                },
+                "Communication": {
+                    "level": "Strong",
+                    "score_history": [0.72, 0.8, 0.88],
+                    "trend_summary": "Consistent pacing.",
+                },
+            },
+        },
+    )
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].post(f"{URL}/refresh")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert [e["session_id"] for e in body["technical_skills"]["Code Quality"]["entries"]] == [
+        coding.id
+    ]
+    assert [
+        e["session_id"] for e in body["technical_skills"]["STAR Story Structure"]["entries"]
+    ] == [behavioral.id]
+    assert [e["session_id"] for e in body["technical_skills"]["Communication"]["entries"]] == [
+        coding.id,
+        discussion.id,
+        behavioral.id,
+    ]
     reset_ai_guru_limits()
