@@ -2,11 +2,42 @@ import { memo, useEffect, useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, act, fireEvent } from '@testing-library/react'
 
-const { reactMarkdownSpy, statementRenderSpy, interviewRenderSpy } = vi.hoisted(() => ({
+const {
+  reactMarkdownSpy,
+  statementRenderSpy,
+  interviewRenderSpy,
+  excalidrawPropsRef,
+  excalidrawRenderSpy,
+  serializeWhiteboardSpy,
+} = vi.hoisted(() => ({
   reactMarkdownSpy: vi.fn(),
   statementRenderSpy: vi.fn(),
   interviewRenderSpy: vi.fn(),
+  excalidrawPropsRef: { current: null },
+  excalidrawRenderSpy: vi.fn(),
+  serializeWhiteboardSpy: vi.fn(),
 }))
+
+vi.mock('@excalidraw/excalidraw', () => ({
+  Excalidraw: (props) => {
+    excalidrawPropsRef.current = props
+    excalidrawRenderSpy()
+    return <div data-testid="mock-excalidraw" />
+  },
+}))
+
+vi.mock('@excalidraw/excalidraw/index.css', () => ({}))
+
+vi.mock('../utils/whiteboardScene', async () => {
+  const actual = await vi.importActual('../utils/whiteboardScene')
+  return {
+    ...actual,
+    serializeWhiteboardScene: (...args) => {
+      serializeWhiteboardSpy(...args)
+      return actual.serializeWhiteboardScene(...args)
+    },
+  }
+})
 
 vi.mock('react-markdown', async () => {
   const actual = await vi.importActual('react-markdown')
@@ -1129,5 +1160,140 @@ describe('Frame-batched streaming store and block-level Markdown', () => {
     expect(casesTab).toHaveAttribute('aria-controls', 'interview-drawer-cases-panel')
     expect(consoleTab).not.toHaveAttribute('aria-controls')
     assertNoDanglingAriaControls()
+  })
+})
+
+describe('Whiteboard ref store, version-gated debounced serialization, and tab-switch flush', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    excalidrawPropsRef.current = null
+    serializeWhiteboardSpy.mockClear()
+    window.localStorage.removeItem('careersync:live-draft:sess-perf')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    window.localStorage.removeItem('careersync:live-draft:sess-perf')
+  })
+
+  it('benchmark: 60 pointer-drag frames trigger 0 Interview renders, <=1 serializeWhiteboardScene call, 1 debounced localStorage write, and preserve elements across tab switch', async () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+    const harnessRenderSpy = vi.fn()
+    try {
+      render(
+        <LiveInterviewHarness
+          initialState={makeActiveState(30, {
+            mode: 'discussion',
+            language: 'notes',
+            initial_code: {},
+            code: 'architecture notes',
+            whiteboard: { scene_json: '', summary: '', element_count: 0 },
+          })}
+          onRender={harnessRenderSpy}
+        />
+      )
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      // Switch to Whiteboard tab and let lazy WhiteboardPane mount
+      fireEvent.click(screen.getByRole('tab', { name: 'Whiteboard' }))
+      await screen.findByTestId('mock-excalidraw')
+
+      vi.useFakeTimers()
+
+      // Seed one edit so saveStatus transitions 'saved' -> 'idle' before measuring continuous drag
+      act(() => {
+        excalidrawPropsRef.current.onChange([
+          { id: 'seed', type: 'rectangle', x: 10, y: 10, version: 1, versionNonce: 1 },
+        ])
+        vi.advanceTimersByTime(600)
+      })
+
+      const rendersBeforeDrag = harnessRenderSpy.mock.calls.length
+      const interviewRendersBeforeDrag = interviewRenderSpy.mock.calls.length
+      const whiteboardRendersBeforeDrag = excalidrawRenderSpy.mock.calls.length
+      serializeWhiteboardSpy.mockClear()
+      setItemSpy.mockClear()
+      reactMarkdownSpy.mockClear()
+
+      // Pure pan/zoom/selection events with unchanged element version/versionNonce
+      for (let i = 0; i < 20; i += 1) {
+        act(() => {
+          excalidrawPropsRef.current.onChange(
+            [{ id: 'seed', type: 'rectangle', x: 10, y: 10, version: 1, versionNonce: 1 }],
+            { scrollX: i * 15, scrollY: i * 8 }
+          )
+        })
+      }
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(serializeWhiteboardSpy).toHaveBeenCalledTimes(0)
+      expect(setItemSpy).toHaveBeenCalledTimes(0)
+      expect(interviewRenderSpy.mock.calls.length).toBe(interviewRendersBeforeDrag)
+
+      // 60 consecutive pointer-drag frames (~16ms each)
+      for (let frame = 1; frame <= 60; frame += 1) {
+        act(() => {
+          excalidrawPropsRef.current.onChange([
+            {
+              id: 'seed',
+              type: 'rectangle',
+              x: 10 + frame * 5,
+              y: 10 + frame * 2,
+              version: 1 + frame,
+              versionNonce: 100 + frame,
+            },
+          ])
+          vi.advanceTimersByTime(16)
+        })
+      }
+
+      // During continuous drag: 0 serializations, 0 localStorage writes, 0 Interview or WhiteboardPane renders
+      expect(serializeWhiteboardSpy).toHaveBeenCalledTimes(0)
+      expect(setItemSpy).toHaveBeenCalledTimes(0)
+      expect(harnessRenderSpy.mock.calls.length).toBe(rendersBeforeDrag)
+      expect(interviewRenderSpy.mock.calls.length).toBe(interviewRendersBeforeDrag)
+      expect(excalidrawRenderSpy.mock.calls.length).toBe(whiteboardRendersBeforeDrag)
+      expect(reactMarkdownSpy).toHaveBeenCalledTimes(0)
+
+      // After 250ms debounce window: exactly 1 serializeWhiteboardScene call, still 0 Interview or WhiteboardPane renders
+      act(() => {
+        vi.advanceTimersByTime(250)
+      })
+      expect(serializeWhiteboardSpy).toHaveBeenCalledTimes(1)
+      expect(setItemSpy).toHaveBeenCalledTimes(0)
+      expect(interviewRenderSpy.mock.calls.length).toBe(interviewRendersBeforeDrag)
+      expect(excalidrawRenderSpy.mock.calls.length).toBe(whiteboardRendersBeforeDrag)
+
+      // After 300ms DRAFT_DEBOUNCE_MS: exactly 1 localStorage.setItem call
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      expect(setItemSpy.mock.calls[0][0]).toBe('careersync:live-draft:sess-perf')
+      const persistedDraft = JSON.parse(setItemSpy.mock.calls[0][1])
+      expect(persistedDraft.whiteboardScene).toContain('"x":310')
+
+      // Draw another shape and immediately switch tabs within the 250ms debounce window
+      act(() => {
+        excalidrawPropsRef.current.onChange([
+          { id: 'seed', type: 'rectangle', x: 310, y: 130, version: 61, versionNonce: 160 },
+          { id: 'new-box', type: 'rectangle', x: 400, y: 200, version: 1, versionNonce: 777 },
+        ])
+      })
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Scratchpad' }))
+      expect(screen.queryByTestId('mock-excalidraw')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Whiteboard' }))
+      expect(screen.getByTestId('mock-excalidraw')).toBeInTheDocument()
+      expect(excalidrawPropsRef.current.initialData.elements).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 'new-box', x: 400, y: 200 })])
+      )
+    } finally {
+      setItemSpy.mockRestore()
+    }
   })
 })

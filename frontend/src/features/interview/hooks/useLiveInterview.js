@@ -79,7 +79,6 @@ export default function useLiveInterview() {
   const [presence, setPresence] = useState('listening')
   const [transcript, setTranscript] = useState([])
   const [copilot, setCopilot] = useState([])
-  const [whiteboardScene, setWhiteboardScene] = useState('')
   const [language, setLanguage] = useState('python')
   const [runResult, setRunResult] = useState(null)
   const [running, setRunning] = useState(false)
@@ -158,6 +157,7 @@ export default function useLiveInterview() {
   const whiteboardSceneRef = useRef('')
   const whiteboardSummaryRef = useRef('')
   const whiteboardElementCountRef = useRef(0)
+  const whiteboardFlushRef = useRef(null)
   const modeRef = useRef('coding')
   const streamingRef = useRef(false)
   const copilotBusyRef = useRef(false)
@@ -217,6 +217,21 @@ export default function useLiveInterview() {
   const getCode = useCallback((lang) => {
     const key = lang ?? languageRef.current
     return codeByLangRef.current[key] ?? ''
+  }, [])
+
+  const getWhiteboardScene = useCallback(() => whiteboardSceneRef.current, [])
+
+  const registerWhiteboardFlush = useCallback((fn) => {
+    whiteboardFlushRef.current = fn
+    return () => {
+      if (whiteboardFlushRef.current === fn) {
+        whiteboardFlushRef.current = null
+      }
+    }
+  }, [])
+
+  const flushWhiteboard = useCallback(() => {
+    whiteboardFlushRef.current?.()
   }, [])
 
   const notifyDraft = useCallback(() => {
@@ -355,6 +370,7 @@ export default function useLiveInterview() {
 
 
   const flushSnapshot = useCallback(async () => {
+    flushWhiteboard()
     clearSnapshotTimer()
     const sid = sessionRef.current
     const sendCode = dirtyRef.current
@@ -411,7 +427,7 @@ export default function useLiveInterview() {
       }
       return false
     }
-  }, [clearDraftWriteTimer, clearSnapshotTimer, updateSaveStatus])
+  }, [clearDraftWriteTimer, clearSnapshotTimer, flushWhiteboard, updateSaveStatus])
   flushSnapshotRef.current = flushSnapshot
 
   const scheduleSnapshot = useCallback(() => {
@@ -427,6 +443,7 @@ export default function useLiveInterview() {
   const enterWrapUp = useCallback(
     (reason) => {
       if (endedRef.current || wrapUpRef.current) return
+      flushWhiteboard()
       wrapUpRef.current = true
       setWrapUp(true)
       setWrapUpReason(reason)
@@ -442,7 +459,7 @@ export default function useLiveInterview() {
         void flushSnapshotRef.current?.()
       }
     },
-    [stopVoiceCapture]
+    [flushWhiteboard, stopVoiceCapture]
   )
 
   const reconcileClock = useCallback(() => {
@@ -906,7 +923,6 @@ export default function useLiveInterview() {
       whiteboardElementCountRef.current = resumedWhiteboardCount
       lastWhiteboardSnapshotRef.current = serverWhiteboardScene
       whiteboardDirtyRef.current = hasLocalWhiteboardDraft
-      setWhiteboardScene(resumedWhiteboardScene)
       const hasAnyLocalDraft = hasLocalDraft || hasLocalWhiteboardDraft
       updateSaveStatus(hasAnyLocalDraft ? 'idle' : 'saved')
       setLastSavedAt(hasAnyLocalDraft ? null : Date.now())
@@ -991,6 +1007,7 @@ export default function useLiveInterview() {
     setPauseBusy(true)
     setPauseError('')
     try {
+      flushWhiteboard()
       flushLocalDraft()
       if (dirtyRef.current || whiteboardDirtyRef.current) {
         await flushSnapshotRef.current?.()
@@ -1027,7 +1044,7 @@ export default function useLiveInterview() {
       pauseBusyRef.current = false
       setPauseBusy(false)
     }
-  }, [clearSnapshotTimer, ensureTTS, flushLocalDraft, setClockRemaining, stopVoiceCapture])
+  }, [clearSnapshotTimer, ensureTTS, flushLocalDraft, flushWhiteboard, setClockRemaining, stopVoiceCapture])
 
   const resumeSession = useCallback(async () => {
     const sid = sessionRef.current
@@ -1400,19 +1417,15 @@ export default function useLiveInterview() {
       whiteboardSceneRef.current = sceneJson
       whiteboardSummaryRef.current = summary
       whiteboardElementCountRef.current = elementCount
-      setWhiteboardScene(sceneJson)
       whiteboardDirtyRef.current = true
       updateSaveStatus('idle')
-      scheduleLocalDraft(sessionRef.current, buildLocalDraftPayload())
-      flushLocalDraft()
+      persistLocalDraft(sessionRef.current)
       scheduleSnapshot()
       activity()
     },
     [
       activity,
-      buildLocalDraftPayload,
-      flushLocalDraft,
-      scheduleLocalDraft,
+      persistLocalDraft,
       scheduleSnapshot,
       updateSaveStatus,
     ]
@@ -1454,6 +1467,7 @@ export default function useLiveInterview() {
 
   const endInterview = useCallback(async () => {
     if (endedRef.current) return
+    flushWhiteboard()
     endedRef.current = true
     setEnded(true)
     flushLocalDraft()
@@ -1492,7 +1506,7 @@ export default function useLiveInterview() {
       }
     }
     return sid
-  }, [clearDraftWriteTimer, clearSnapshotTimer, ensureTTS, flushLocalDraft, stopVoiceCapture])
+  }, [clearDraftWriteTimer, clearSnapshotTimer, ensureTTS, flushLocalDraft, flushWhiteboard, stopVoiceCapture])
 
   const reset = useCallback(() => {
     resetEpochRef.current += 1
@@ -1524,7 +1538,6 @@ export default function useLiveInterview() {
     stopVoiceCapture()
     ensureTTS().stop()
     setSession(null)
-    setWhiteboardScene('')
     setMode('coding')
     setRole(null)
     setEnded(false)
@@ -1644,6 +1657,7 @@ export default function useLiveInterview() {
     }
 
     const onPageHide = () => {
+      flushWhiteboard()
       flushLocalDraft()
       const sid = sessionRef.current
       const sendCode = dirtyRef.current
@@ -1681,13 +1695,14 @@ export default function useLiveInterview() {
     window.addEventListener('pagehide', onPageHide)
     return () => {
       stopVisibleTimers()
+      flushWhiteboard()
       flushLocalDraft()
       clearSnapshotTimer()
       document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('beforeunload', onBeforeUnload)
       window.removeEventListener('pagehide', onPageHide)
     }
-  }, [session, reconcileClock, clearSnapshotTimer, flushLocalDraft])
+  }, [session, reconcileClock, clearSnapshotTimer, flushLocalDraft, flushWhiteboard])
 
   const lockReason = paused ? 'paused' : wrapUp ? 'wrap_up' : null
   const interactionLocked = Boolean(paused || wrapUp || ended)
@@ -1711,7 +1726,11 @@ export default function useLiveInterview() {
     },
     subscribeCode,
     getCode,
-    whiteboardScene,
+    get whiteboardScene() {
+      return whiteboardSceneRef.current
+    },
+    getWhiteboardScene,
+    registerWhiteboardFlush,
     language,
     runResult,
     running,
