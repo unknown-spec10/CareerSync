@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -24,7 +25,11 @@ from app.db import (  # noqa: E402
     User,
 )
 from app.main import app  # noqa: E402
-from app.routers.jobs import MAX_SAVED_SEARCHES_PER_USER  # noqa: E402
+from app.routers.jobs import (  # noqa: E402
+    MAX_SAVED_SEARCHES_PER_USER,
+    SavedSearchCreate,
+    SavedSearchUpdate,
+)
 
 STUDENT_1_ID = 101
 STUDENT_2_ID = 102
@@ -493,3 +498,91 @@ def test_approval_succeeds_even_if_alert_dispatch_fails(env, monkeypatch):
     assert refreshed is not None
     assert refreshed.status == "approved"
     assert db.scalars(select(JobAlertNotification)).all() == []
+
+
+def test_saved_search_create_validators():
+    # Whitespace trimming on name and optional text fields
+    created = SavedSearchCreate(
+        name="  Remote React  ",
+        q="  React  ",
+        location="  Bengaluru  ",
+        work_type="  remote  ",
+    )
+    assert created.name == "Remote React"
+    assert created.q == "React"
+    assert created.location == "Bengaluru"
+    assert created.work_type == "remote"
+    assert created.sort == "recent"
+    assert created.alerts_enabled is True
+
+    # Blank / whitespace-only optional fields collapse to None before Literal/max_length checks
+    blank_optionals = SavedSearchCreate(
+        name="Any",
+        q="   ",
+        location=" " * 150,
+        work_type="   ",
+    )
+    assert blank_optionals.q is None
+    assert blank_optionals.location is None
+    assert blank_optionals.work_type is None
+
+    # Explicit None optional fields remain None
+    none_optionals = SavedSearchCreate(name="Any", q=None, location=None, work_type=None)
+    assert none_optionals.q is None
+    assert none_optionals.location is None
+    assert none_optionals.work_type is None
+
+    # Blank / whitespace-only name rejected with custom error message
+    with pytest.raises(ValidationError, match="Saved search name cannot be blank"):
+        SavedSearchCreate(name="   ")
+
+    # None name rejected by str type check before _clean_name runs
+    with pytest.raises(ValidationError):
+        SavedSearchCreate(name=None)  # type: ignore[arg-type]
+
+    # Invalid work_type rejected
+    with pytest.raises(ValidationError):
+        SavedSearchCreate(name="Any", work_type="contract")  # type: ignore[arg-type]
+
+    # Extra fields forbidden
+    with pytest.raises(ValidationError):
+        SavedSearchCreate(name="Any", unexpected="value")  # type: ignore[call-arg]
+
+
+def test_saved_search_update_validators():
+    # Whitespace trimming and partial-update model_fields_set semantics
+    updated = SavedSearchUpdate(
+        name="  Updated Name  ",
+        q="  Python  ",
+        location="  Hyderabad  ",
+        work_type="  hybrid  ",
+    )
+    assert updated.name == "Updated Name"
+    assert updated.q == "Python"
+    assert updated.location == "Hyderabad"
+    assert updated.work_type == "hybrid"
+    assert updated.model_fields_set == {"name", "q", "location", "work_type"}
+
+    # Omitted fields stay unset; explicit None name and blank optional fields normalize to None
+    cleared = SavedSearchUpdate(name=None, q="   ", location="", work_type="   ")
+    assert cleared.name is None
+    assert cleared.q is None
+    assert cleared.location is None
+    assert cleared.work_type is None
+    assert cleared.model_fields_set == {"name", "q", "location", "work_type"}
+
+    # Empty payload leaves all fields unset
+    empty = SavedSearchUpdate()
+    assert empty.model_fields_set == set()
+
+    # Blank / whitespace-only name rejected with custom error message
+    with pytest.raises(ValidationError, match="Saved search name cannot be blank"):
+        SavedSearchUpdate(name="   ")
+
+    # Invalid work_type rejected
+    with pytest.raises(ValidationError):
+        SavedSearchUpdate(work_type="freelance")  # type: ignore[arg-type]
+
+    # Extra fields forbidden
+    with pytest.raises(ValidationError):
+        SavedSearchUpdate(unexpected="value")  # type: ignore[call-arg]
