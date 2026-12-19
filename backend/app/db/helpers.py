@@ -2,13 +2,14 @@ import logging
 import os
 from collections.abc import Iterable
 
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, exists, func, or_, select
 from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..config import IS_SUPABASE, settings
 from .base import Base
 from .core import Applicant, Upload
+from .external import ExternalJobSource
 from .jobs import Job
 from .schema_version import SCHEMA_HEAD
 
@@ -432,13 +433,26 @@ def primary_active_resume_for_applicant(db: Session, applicant_id: int) -> Uploa
 def active_job_criteria(now):
     """Return SQLAlchemy filter clauses for publicly visible jobs.
 
-    Dedupe of five identical ``status == 'approved'`` + ``expires_at`` blocks
-    previously repeated in ``routers/jobs.py``, ``recommendation/engine.py``
-    (x3) and ``resume/ats_scorer.py``. Zero behavior change — same predicates.
+    Internal listings are visible when approved/unexpired. External listings get
+    one extra source-aware gate: they must be flagged India-eligible on their
+    ``external_job_sources`` row. It is expressed as an EXISTS so callers that do
+    not join the external table never drop internal jobs or duplicate rows.
     """
     return [
         Job.status == "approved",
         ((Job.expires_at.is_(None)) | (Job.expires_at > now)),
+        or_(
+            Job.source_type == "internal",
+            exists(
+                select(ExternalJobSource.job_id)
+                .where(
+                    ExternalJobSource.job_id == Job.id,
+                    ExternalJobSource.is_active.is_(True),
+                    ExternalJobSource.is_india_eligible.is_(True),
+                )
+                .correlate(Job)
+            ),
+        ),
     ]
 
 

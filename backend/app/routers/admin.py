@@ -31,6 +31,8 @@ from ..db import (
     CreditAccount,
     CreditTransaction,
     CreditUsageStats,
+    Employer,
+    ExternalJobSource,
     HumanReview,
     InterviewSession,
     Job,
@@ -43,6 +45,7 @@ from ..db import (
     SavedSearch,
     SecurityAttempt,
     SystemConfiguration,
+    TrackedCompany,
     Upload,
     User,
     UserFeedback,
@@ -53,6 +56,11 @@ from ..db.helpers import (
 from ..db.helpers import (
     latest_applicant_for_user,
     latest_applicant_ids_for_users,
+)
+from ..external_jobs.sync import (
+    SyncInProgressError,
+    make_session_factory,
+    sync_all_companies,
 )
 from ..schemas import AdminCreditAdjustment
 from ..services.job_alerts import dispatch_job_alerts_for_approved_job
@@ -76,6 +84,18 @@ class JobRejectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str | None = Field(default=None, max_length=500)
+
+
+class TrackedCompanyUpsert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    company_id: int | None = None
+    name: str | None = Field(default=None, max_length=255)
+    ats_type: str | None = Field(default=None, max_length=20)
+    board_token: str | None = Field(default=None, max_length=255)
+    region_hint: str | None = Field(default=None, max_length=20)
+    careers_url: str | None = Field(default=None, max_length=512)
+    is_active: bool | None = None
 
 
 def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
@@ -129,16 +149,14 @@ def _dependent_row_counts(db: Session, user: User) -> dict[str, int]:
     """
     counts = {key: 0 for key, _, _ in _DEPENDENT_ROW_LABELS}
     applicant = getattr(user, "applicant", None)
+    app_filters = [JobApplication.user_id == user.id]
+    if applicant is not None:
+        app_filters.append(JobApplication.applicant_id == applicant.id)
+    counts["applications"] = (
+        db.scalar(select(func.count()).select_from(JobApplication).where(or_(*app_filters))) or 0
+    )
     if applicant is not None:
         applicant_id = applicant.id
-        counts["applications"] = (
-            db.scalar(
-                select(func.count())
-                .select_from(JobApplication)
-                .where(JobApplication.applicant_id == applicant_id)
-            )
-            or 0
-        )
         counts["recommendations"] = (
             db.scalar(
                 select(func.count())
@@ -577,6 +595,9 @@ def admin_delete_user(
         )
 
     if force:
+        # Saved searches and job alerts have no ORM cascade from User; remove
+        # them explicitly. Application rows (including account-scoped bookmarks
+        # and external tracking) are deleted by delete_user_rows_and_commit.
         for model in (JobAlertNotification, SavedSearch):
             db.execute(
                 delete(model)
@@ -639,7 +660,7 @@ def admin_list_jobs(
     skip, limit = _clamp_pagination(skip, limit)
     # joinedload: the response reads job.employer for every row; lazy loading
     # costs one round trip per row (~160 ms each → ~3.2 s for 20 rows).
-    base = select(Job).where(Job.status == status_filter)
+    base = select(Job).where(Job.status == status_filter, Job.source_type == "internal")
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     jobs = db.scalars(
         base.options(joinedload(Job.employer))
@@ -667,6 +688,171 @@ def admin_list_jobs(
     return {"jobs": out, "total": total}
 
 
+@router.post("/api/admin/jobs/sync")
+async def admin_sync_external_jobs(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("admin"))],
+    company_id: Annotated[int | None, Query(ge=1)] = None,
+):
+    """Run the external ATS sync synchronously and return per-company counts.
+
+    Each company commits in its own short session after all HTTP fetches finish;
+    no request-scoped transaction stays open across network I/O.
+    """
+    bind = db.get_bind()
+    if db.in_transaction():
+        db.rollback()
+    factory = make_session_factory(bind)
+    try:
+        results = await sync_all_companies(factory, company_id=company_id)
+    except SyncInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {
+        "results": [result.to_dict() for result in results],
+        "total": len(results),
+        "companies_synced": sum(1 for r in results if r.status == "ok"),
+        "companies_failed": sum(1 for r in results if r.status == "error"),
+    }
+
+
+def _serialize_tracked_company(company: TrackedCompany, active_count: int = 0) -> dict:
+    return {
+        "id": company.id,
+        "name": company.name,
+        "ats_type": company.ats_type,
+        "board_token": company.board_token,
+        "region_hint": company.region_hint,
+        "careers_url": company.careers_url,
+        "employer_id": company.employer_id,
+        "is_active": bool(company.is_active),
+        "last_synced_at": company.last_synced_at.isoformat() if company.last_synced_at else None,
+        "last_sync_status": company.last_sync_status,
+        "last_error": company.last_error,
+        "consecutive_failures": int(company.consecutive_failures or 0),
+        "active_job_count": int(active_count or 0),
+    }
+
+
+@router.get("/api/admin/companies")
+def admin_list_tracked_companies(
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("admin"))],
+):
+    """List tracked ATS boards with sync health and active external job counts."""
+    companies = list(db.scalars(select(TrackedCompany).order_by(TrackedCompany.name.asc())).all())
+    counts = dict(
+        db.execute(
+            select(ExternalJobSource.company_id, func.count(ExternalJobSource.job_id))
+            .where(ExternalJobSource.is_active.is_(True))
+            .group_by(ExternalJobSource.company_id)
+        ).all()
+    )
+    return {
+        "companies": [
+            _serialize_tracked_company(company, counts.get(company.id, 0)) for company in companies
+        ],
+        "total": len(companies),
+    }
+
+
+@router.post("/api/admin/companies")
+def admin_upsert_tracked_company(
+    payload: TrackedCompanyUpsert,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("admin"))],
+):
+    """Add a tracked company or toggle/update an existing one.
+
+    Existing records are resolved by ``company_id`` when supplied, otherwise by
+    ``(ats_type, board_token)``. Creating a new record also creates its own
+    system ``Employer`` row (``user_id=NULL``) so company display and employer
+    diversity remain isolated per tracked company.
+    """
+    valid_ats = {"greenhouse", "lever", "ashby"}
+    company = None
+    if payload.company_id is not None:
+        company = db.get(TrackedCompany, payload.company_id)
+        if company is None:
+            raise HTTPException(status_code=404, detail="Tracked company not found")
+    elif payload.ats_type and payload.board_token:
+        company = db.scalars(
+            select(TrackedCompany).where(
+                TrackedCompany.ats_type == payload.ats_type.strip().lower(),
+                TrackedCompany.board_token == payload.board_token.strip(),
+            )
+        ).first()
+
+    if company is not None:
+        if payload.name is not None:
+            company.name = payload.name.strip()
+        if payload.region_hint is not None:
+            company.region_hint = payload.region_hint.strip() or None
+        if payload.careers_url is not None:
+            company.careers_url = payload.careers_url.strip() or None
+        if payload.is_active is not None:
+            company.is_active = bool(payload.is_active)
+        action = "admin_tracked_company_update"
+    else:
+        name = (payload.name or "").strip()
+        ats_type = (payload.ats_type or "").strip().lower()
+        board_token = (payload.board_token or "").strip()
+        if not name or ats_type not in valid_ats or not board_token:
+            raise HTTPException(
+                status_code=422,
+                detail="name, ats_type (greenhouse|lever|ashby), and board_token are required",
+            )
+        system_employer = Employer(
+            user_id=None,
+            company_name=name,
+            website=payload.careers_url,
+            description=f"External ATS board ({ats_type})",
+        )
+        db.add(system_employer)
+        db.flush()
+        company = TrackedCompany(
+            name=name,
+            ats_type=ats_type,
+            board_token=board_token,
+            region_hint=(payload.region_hint or "").strip() or None,
+            careers_url=(payload.careers_url or "").strip() or None,
+            employer_id=system_employer.id,
+            is_active=True if payload.is_active is None else bool(payload.is_active),
+        )
+        db.add(company)
+        action = "admin_tracked_company_create"
+    try:
+        db.flush()
+        _write_audit(
+            db,
+            action=action,
+            target_type="TrackedCompany",
+            target_id=company.id,
+            user_id=current_user.id,
+            details={"ats_type": company.ats_type, "board_token": company.board_token},
+            commit=False,
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="A tracked company with this ATS type and board token already exists",
+        )
+    db.refresh(company)
+    active_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(ExternalJobSource)
+            .where(
+                ExternalJobSource.company_id == company.id,
+                ExternalJobSource.is_active.is_(True),
+            )
+        )
+        or 0
+    )
+    return _serialize_tracked_company(company, active_count)
+
+
 @router.get("/api/admin/jobs/{job_id}", dependencies=[Depends(require_role("admin"))])
 def admin_get_job_detail(
     job_id: int,
@@ -676,7 +862,7 @@ def admin_get_job_detail(
     job = db.scalars(
         select(Job)
         .options(joinedload(Job.employer), joinedload(Job.reviewer))
-        .where(Job.id == job_id)
+        .where(Job.id == job_id, Job.source_type == "internal")
     ).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
