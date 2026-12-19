@@ -41,12 +41,24 @@ _HOURLY_EMAIL_CHANGE_SEND_LIMIT = 3
 _GENERIC_EMAIL_UNAVAILABLE_DETAIL = (
     "Unable to use that email address. Please try a different email."
 )
+_UNIFORM_EMAIL_CHANGE_SENT_MESSAGE = (
+    "If the email address is eligible, a verification code has been sent."
+)
 _GENERIC_INVALID_CODE_DETAIL = "Invalid or expired verification code"
 _LOCKOUT_DETAIL = "Too many incorrect attempts. Request a new verification code."
 
 
 def _email_change_ttl_minutes() -> int:
     return max(1, int(settings.EMAIL_CHANGE_CODE_TTL_MINUTES or 15))
+
+
+def _email_change_pending_response(pending_email: str, ttl: int) -> dict[str, object]:
+    return {
+        "status": "success",
+        "message": _UNIFORM_EMAIL_CHANGE_SENT_MESSAGE,
+        "pending_email": pending_email,
+        "expires_in_minutes": ttl,
+    }
 
 
 _OAUTH_ONLY_EMAIL_CHANGE_DETAIL = (
@@ -68,37 +80,22 @@ def _clear_pending_email_fields(user) -> None:
     user.pending_email_created_at = None
 
 
-def _ensure_email_available(
-    db: Session,
-    user,
-    target_email: str,
-    *,
-    clear_pending_on_conflict: bool = False,
-) -> None:
-    from ...db import User
-
-    existing = db.scalars(
-        select(User).where(User.email == target_email, User.id != user.id)
-    ).first()
-    if existing is not None:
-        if clear_pending_on_conflict:
-            _clear_pending_email_fields(user)
-            db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_GENERIC_EMAIL_UNAVAILABLE_DETAIL,
-        )
-
-
 def _issue_email_change_code(
     db: Session,
     user,
     target_email: str,
     *,
     set_pending_email: bool,
-    clear_pending_on_conflict: bool,
     notice_current_email: str | None = None,
 ) -> tuple[int, bool, bool]:
+    """Issue or uniformly absorb a pending email-change request.
+
+    Collisions take the same observable path as an ordinary request: the same
+    throttle buckets are charged, the current inbox receives the same security
+    notice, and an inert pending_email (no token/created_at) is stored so
+    ``/me``, resend and confirm cannot act as an existence oracle.
+    """
+    from ...db import User
     from ...email_verification import (
         generate_verification_code,
         send_email_change_code_email,
@@ -116,12 +113,33 @@ def _issue_email_change_code(
             detail="Too many email change requests. Please try again later.",
         )
 
-    _ensure_email_available(
-        db,
-        user,
-        target_email,
-        clear_pending_on_conflict=clear_pending_on_conflict,
-    )
+    existing = db.scalars(
+        select(User).where(User.email == target_email, User.id != user.id)
+    ).first()
+    if existing is not None:
+        if set_pending_email:
+            user.pending_email = target_email
+        user.pending_email_token = None
+        user.pending_email_created_at = None
+        db.commit()
+        _clear_code_attempts(db, f"email-change-confirm:{user.id}")
+        notice_sent = False
+        if notice_current_email is not None:
+            user_name = getattr(user, "name", None) or "User"
+            notice_sent = bool(
+                send_email_change_notice_email(
+                    to_email=notice_current_email,
+                    new_email=target_email,
+                    user_name=user_name,
+                )
+            )
+        _record_failed_code_attempt(
+            db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
+        _record_failed_code_attempt(
+            db, email_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
+        )
+        return _email_change_ttl_minutes(), False, notice_sent
 
     ttl = _email_change_ttl_minutes()
     code = generate_verification_code(length=6, digits_only=True)
@@ -214,24 +232,16 @@ def request_email_change(
 
     _clear_code_attempts(db, auth_attempt_key)
 
-    ttl, code_sent, notice_sent = _issue_email_change_code(
+    ttl, _, _ = _issue_email_change_code(
         db,
         user,
         new_email,
         set_pending_email=True,
-        clear_pending_on_conflict=False,
         notice_current_email=current_email,
     )
 
     logger.info("Email change requested for user %s", user.id)
-    return {
-        "status": "success",
-        "message": f"Verification code sent to {new_email}",
-        "pending_email": new_email,
-        "expires_in_minutes": ttl,
-        "verification_email_sent": code_sent,
-        "notice_email_sent": notice_sent,
-    }
+    return _email_change_pending_response(new_email, ttl)
 
 
 @router.post("/api/auth/email-change/resend")
@@ -254,23 +264,16 @@ def resend_email_change_code(
             detail="No pending email change request",
         )
 
-    ttl, code_sent, _ = _issue_email_change_code(
+    ttl, _, _ = _issue_email_change_code(
         db,
         user,
         pending_email,
         set_pending_email=False,
-        clear_pending_on_conflict=True,
         notice_current_email=None,
     )
 
     logger.info("Email change verification code resent for user %s", user.id)
-    return {
-        "status": "success",
-        "message": f"Verification code resent to {pending_email}",
-        "pending_email": pending_email,
-        "expires_in_minutes": ttl,
-        "verification_email_sent": code_sent,
-    }
+    return _email_change_pending_response(pending_email, ttl)
 
 
 @router.post("/api/auth/email-change/confirm")
@@ -338,7 +341,16 @@ def confirm_email_change(
     if is_code_expired(created_at, _email_change_ttl_minutes()):
         _fail_code_attempt()
 
-    _ensure_email_available(db, user, pending_email, clear_pending_on_conflict=True)
+    existing = db.scalars(
+        select(User).where(User.email == pending_email, User.id != user.id)
+    ).first()
+    if existing is not None:
+        _clear_pending_email_fields(user)
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_GENERIC_EMAIL_UNAVAILABLE_DETAIL,
+        )
 
     try:
         user.email = pending_email

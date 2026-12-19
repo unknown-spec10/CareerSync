@@ -1472,7 +1472,7 @@ describe('StudentProfile', () => {
     const manageLink = screen.getByRole('link', { name: /manage in security/i })
     expect(manageLink).toHaveAttribute('href', '#change-email')
 
-    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+    expect(screen.getByText(/is eligible, a verification code has been sent/i)).toBeInTheDocument()
     expect(screen.getByText('ada.personal@gmail.com')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /cancel request/i })).toBeInTheDocument()
   })

@@ -390,6 +390,7 @@ describe('SecuritySection — verified primary email change', () => {
       .mockResolvedValueOnce({
         data: {
           status: 'success',
+          message: 'If the email address is eligible, a verification code has been sent.',
           pending_email: 'priya.sharma@gmail.com',
           expires_in_minutes: 15,
         },
@@ -421,6 +422,9 @@ describe('SecuritySection — verified primary email change', () => {
       current_password: 'CurrentPass123!',
     })
     expect(onRefreshProfile).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith(
+      'If the email address is eligible, a verification code has been sent.'
+    )
 
     await user.type(screen.getByLabelText(/verification code/i), '654321')
     await user.click(screen.getByRole('button', { name: /confirm email change/i }))
@@ -451,7 +455,12 @@ describe('SecuritySection — verified primary email change', () => {
   it('renders pending verification state on mount/reload and supports resend and cancel', async () => {
     const user = userEvent.setup()
     const onRefreshProfile = vi.fn()
-    api.post.mockResolvedValueOnce({ data: { status: 'success' } })
+    api.post.mockResolvedValueOnce({
+      data: {
+        status: 'success',
+        message: 'If the email address is eligible, a verification code has been sent.',
+      },
+    })
     api.delete.mockResolvedValueOnce({ data: { status: 'success' } })
 
     renderSection({
@@ -461,19 +470,21 @@ describe('SecuritySection — verified primary email change', () => {
       onRefreshProfile,
     })
 
-    expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
+    expect(screen.getByText(/is eligible, a verification code has been sent/i)).toBeInTheDocument()
     expect(screen.getByText('priya.sharma@gmail.com')).toBeInTheDocument()
     expect(screen.getByLabelText(/verification code/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /resend code/i }))
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/auth/email-change/resend'))
     expect(toast.success).toHaveBeenCalledWith(
-      'Verification code resent to priya.sharma@gmail.com'
+      'If the email address is eligible, a verification code has been sent.'
     )
 
     await user.click(screen.getByRole('button', { name: /cancel request/i }))
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/auth/email-change'))
-    expect(screen.queryByText(/verification code sent to/i)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/is eligible, a verification code has been sent/i)
+    ).not.toBeInTheDocument()
     expect(screen.getByLabelText(/new email address/i)).toBeInTheDocument()
     expect(onRefreshProfile).toHaveBeenCalledTimes(1)
   })
