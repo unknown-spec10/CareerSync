@@ -232,7 +232,7 @@ describe('SecuritySection — data export and permanent account deletion', () =>
         })
       )
       expect(createObjectURL).toHaveBeenCalledTimes(1)
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export')
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-export'))
       expect(toast.success).toHaveBeenCalledWith('Your data export download has started')
       expect(toast.error).not.toHaveBeenCalled()
     } finally {

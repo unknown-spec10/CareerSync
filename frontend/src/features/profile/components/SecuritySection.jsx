@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import { logout } from '../../../shared/utils/logout'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support'
@@ -265,14 +266,7 @@ export default function SecuritySection({
           ? response.data
           : new Blob([response.data], { type: 'application/zip' })
       const filename = parseExportFilename(response.headers?.['content-disposition'])
-      const objectUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = objectUrl
-      link.download = filename
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      URL.revokeObjectURL(objectUrl)
+      downloadBlob(blob, filename)
       toast.success('Your data export download has started')
     } catch (err) {
       logApiFailure('Error exporting account data:', err)

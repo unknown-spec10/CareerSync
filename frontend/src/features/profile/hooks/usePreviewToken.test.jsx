@@ -147,4 +147,54 @@ describe('usePreviewToken', () => {
     expect(result.current.data.previewUrl).toBe('')
     expect(result.current.error).toBe('')
   })
+
+  it('downloads the resume blob, cleans up the anchor, and defers URL revocation', async () => {
+    const createObjectURL = vi.fn(() => 'blob:mock-resume')
+    const revokeObjectURL = vi.fn()
+    const origCreate = URL.createObjectURL
+    const origRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+
+    let clickedAnchor = null
+    let attachedDuringClick = false
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      clickedAnchor = this
+      attachedDuringClick = document.body.contains(this)
+    })
+
+    api.get.mockResolvedValueOnce({ data: 'pdf-bytes' })
+
+    try {
+      const { result } = renderHook(() =>
+        usePreviewToken({ enabled: true, resumeToken: 0, filename: 'ada.pdf' })
+      )
+
+      const preventDefault = vi.fn()
+      await act(async () => {
+        await result.current.download({ preventDefault }, { uploadId: 42, filename: 'custom.pdf' })
+      })
+
+      expect(preventDefault).toHaveBeenCalledTimes(1)
+      expect(api.get).toHaveBeenCalledWith('/api/student/resume/preview?download=1&upload_id=42', {
+        responseType: 'blob',
+      })
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(attachedDuringClick).toBe(true)
+      expect(clickedAnchor.getAttribute('href')).toBe('blob:mock-resume')
+      expect(clickedAnchor.download).toBe('custom.pdf')
+      expect(document.body.querySelectorAll('a')).toHaveLength(0)
+
+      expect(revokeObjectURL).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(0)
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-resume')
+      expect(result.current.error).toBe('')
+    } finally {
+      URL.createObjectURL = origCreate
+      URL.revokeObjectURL = origRevoke
+    }
+  })
 })

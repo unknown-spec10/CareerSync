@@ -26,6 +26,7 @@ import {
 import { LANGS, LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
 import { copyTextToClipboard } from '../../../shared/utils/clipboard'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 
 const REFERENCE_LANG_SHORT = {
   python: 'Python',
@@ -204,14 +205,7 @@ export default function Debrief({
   const download = () => {
     const markdown = buildDebriefMarkdown({ title, debrief, mode, role })
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `careersync-debrief-${debrief.session_id}.md`
-    a.click()
-    // Defer revocation: revoking synchronously can cancel the download in
-    // browsers that start it asynchronously.
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadBlob(blob, `careersync-debrief-${debrief.session_id}.md`)
   }
 
   const copyFinalCode = async () => {
