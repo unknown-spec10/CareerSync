@@ -521,4 +521,240 @@ describe('LearningPathPage — honest media CTA contract', () => {
     await user.click(footerBackButtons[1])
     expect(await screen.findByText('LEARNING_PATHS_LIST')).toBeInTheDocument()
   })
+
+  it('updates target date, weekly study hours, and study days via PATCH /schedule and renders due dates', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA & System Design Learning Path',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: ['milestone:0'],
+        topics_outline: [
+          { week: 'Week 1', skill_focus: 'Rate Limiter', action: 'Study sliding windows.' },
+          { week: 'Week 2', skill_focus: 'LRU Cache', action: 'Implement O(1) cache.' },
+        ],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+        target_completion_date: null,
+        weekly_study_hours: null,
+        preferred_study_days: null,
+        pacing_status: null,
+        milestone_due_dates: {},
+        matched_interviews: [],
+      },
+    })
+    api.patch.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA & System Design Learning Path',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: ['milestone:0'],
+        topics_outline: [
+          { week: 'Week 1', skill_focus: 'Rate Limiter', action: 'Study sliding windows.' },
+          { week: 'Week 2', skill_focus: 'LRU Cache', action: 'Implement O(1) cache.' },
+        ],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+        target_completion_date: '2027-01-18',
+        weekly_study_hours: 4,
+        preferred_study_days: ['tue', 'thu', 'sat'],
+        pacing_status: 'on_track',
+        milestone_due_dates: {
+          'milestone:0': '2027-01-04',
+          'milestone:1': '2027-01-18',
+        },
+        matched_interviews: [],
+      },
+    })
+
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'DSA & System Design Learning Path' })
+
+    const dateInput = screen.getByLabelText(/target completion date/i)
+    await user.clear(dateInput)
+    await user.type(dateInput, '2027-01-18')
+
+    const hoursInput = screen.getByLabelText(/weekly study hours/i)
+    await user.clear(hoursInput)
+    await user.type(hoursInput, '4')
+
+    await user.click(screen.getByRole('button', { name: 'Tue' }))
+    await user.click(screen.getByRole('button', { name: 'Thu' }))
+    await user.click(screen.getByRole('button', { name: 'Sat' }))
+    await user.click(screen.getByRole('button', { name: /save pace/i }))
+
+    expect(api.patch).toHaveBeenCalledWith('/api/learning-paths/12/schedule', {
+      target_completion_date: '2027-01-18',
+      weekly_study_hours: 4,
+      preferred_study_days: ['tue', 'thu', 'sat'],
+    })
+
+    expect(await screen.findByText(/On Track · Target Jan 18, 2027/i)).toBeInTheDocument()
+    expect(screen.getByText('Due Jan 4')).toBeInTheDocument()
+    expect(screen.getByText('Due Jan 18')).toBeInTheDocument()
+  })
+
+  it('downloads an .ics file when Export Calendar (.ics) is clicked', async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => 'blob:mock-ics')
+    const revokeObjectURL = vi.fn()
+    const origCreate = window.URL.createObjectURL
+    const origRevoke = window.URL.revokeObjectURL
+    window.URL.createObjectURL = createObjectURL
+    window.URL.revokeObjectURL = revokeObjectURL
+
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          id: 12,
+          title: 'System Design Track',
+          status: 'active',
+          progress_percentage: 0,
+          completed_items: [],
+          topics_outline: [
+            { week: 'Week 1', skill_focus: 'Caching', action: 'Study LRU.' },
+          ],
+          recommended_courses: [],
+          recommended_projects: [],
+          practice_problems: [],
+          skill_gaps: {},
+        },
+      })
+      .mockResolvedValueOnce({
+        data: new Blob(['BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'], { type: 'text/calendar' }),
+      })
+
+    try {
+      renderPath('12')
+      await screen.findByRole('heading', { name: 'System Design Track' })
+
+      await user.click(screen.getByRole('button', { name: /export calendar \(\.ics\)/i }))
+      expect(api.get).toHaveBeenCalledWith('/api/learning-paths/12/calendar.ics', {
+        responseType: 'blob',
+      })
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics')
+      expect(await screen.findByText('Calendar Exported')).toBeInTheDocument()
+    } finally {
+      window.URL.createObjectURL = origCreate
+      window.URL.revokeObjectURL = origRevoke
+    }
+  })
+
+  it('renders live interview deep links, Verified Practice badge, and omits link for unmatched skills', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA & System Design Learning Path',
+        status: 'in_progress',
+        progress_percentage: 33,
+        completed_items: [],
+        topics_outline: [{ week: 'Week 1', skill_focus: 'Caching', action: 'Review.' }],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {
+          caching: 'weak',
+          'rate limiting': 'weak',
+          'quantum telepathy': 'weak',
+        },
+        matched_interviews: [
+          {
+            skill: 'caching',
+            level: 'weak',
+            problem_slug: 'lru-cache',
+            problem_title: 'Design an LRU Cache',
+            mode: 'coding',
+            difficulty: 'medium',
+            duration_sec: 2700,
+            matched_skills: ['caching'],
+            verified: false,
+          },
+          {
+            skill: 'rate limiting',
+            level: 'weak',
+            problem_slug: 'rate-limiter',
+            problem_title: 'Design a Sliding-Window Rate Limiter',
+            mode: 'coding',
+            difficulty: 'medium',
+            duration_sec: 2700,
+            matched_skills: ['rate-limiting'],
+            verified: true,
+          },
+        ],
+      },
+    })
+
+    renderPath('12')
+    await screen.findByText('Design an LRU Cache')
+    expect(screen.getByText('Design a Sliding-Window Rate Limiter')).toBeInTheDocument()
+    expect(screen.getByText('Verified Practice')).toBeInTheDocument()
+
+    const links = screen.getAllByRole('link', { name: /practice mock interview/i })
+    expect(links).toHaveLength(2)
+    expect(links[0]).toHaveAttribute('href', '/dashboard/interview?problem=lru-cache&mode=coding')
+    expect(links[1]).toHaveAttribute('href', '/dashboard/interview?problem=rate-limiter&mode=coding')
+
+    // Unmatched skill still renders as a focus area card, but has no interview link
+    expect(screen.getByText('quantum telepathy')).toBeInTheDocument()
+  })
+
+  it('opens a confirmation modal when Mark Finished is clicked with unchecked items remaining', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: ['milestone:0'],
+        topics_outline: [
+          { week: 'Week 1', skill_focus: 'Rate Limiter', action: 'Done.' },
+          { week: 'Week 2', skill_focus: 'LRU Cache', action: 'Pending.' },
+        ],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+      },
+    })
+    api.post.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'completed',
+        progress_percentage: 100,
+        completed_items: ['milestone:0', 'milestone:1'],
+        topics_outline: [
+          { week: 'Week 1', skill_focus: 'Rate Limiter', action: 'Done.' },
+          { week: 'Week 2', skill_focus: 'LRU Cache', action: 'Pending.' },
+        ],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+      },
+    })
+
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'DSA Path' })
+
+    // Clicking Mark Finished opens confirmation modal instead of calling POST /complete
+    await user.click(screen.getByRole('button', { name: /mark finished/i }))
+    expect(api.post).not.toHaveBeenCalled()
+    expect(await screen.findByText(/finish learning path early\?/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 unchecked item/i)).toBeInTheDocument()
+
+    // Confirming calls POST /api/learning-paths/12/complete
+    await user.click(screen.getByRole('button', { name: /finish now/i }))
+    expect(api.post).toHaveBeenCalledWith('/api/learning-paths/12/complete')
+    expect(await screen.findByText('Completed')).toBeInTheDocument()
+  })
 })
