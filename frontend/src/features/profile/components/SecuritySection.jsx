@@ -58,6 +58,7 @@ export default function SecuritySection({
   const [exportingData, setExportingData] = useState(false)
   const [deactivateDialogOpen, setDeactivateDialogOpen] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
+  const [deactivateError, setDeactivateError] = useState('')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
@@ -357,8 +358,20 @@ export default function SecuritySection({
     }
   }
 
+  const openDeactivateDialog = () => {
+    setDeactivateError('')
+    setDeactivateDialogOpen(true)
+  }
+
+  const closeDeactivateDialog = () => {
+    if (deactivating) return
+    setDeactivateDialogOpen(false)
+    setDeactivateError('')
+  }
+
   const performDeactivateAccount = async () => {
     try {
+      setDeactivateError('')
       setDeactivating(true)
       await api.patch('/api/auth/deactivate')
       toast.success('Account deactivated successfully')
@@ -370,7 +383,7 @@ export default function SecuritySection({
       navigate('/login')
     } catch (err) {
       logApiFailure('Error deactivating account:', err)
-      toast.error(getApiError(err, 'Failed to deactivate account'))
+      setDeactivateError(getApiError(err, 'Failed to deactivate account'))
     } finally {
       setDeactivating(false)
     }
@@ -690,7 +703,7 @@ export default function SecuritySection({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => setDeactivateDialogOpen(true)}
+                onClick={openDeactivateDialog}
                 disabled={!accountActive}
                 className={
                   accountActive
@@ -717,11 +730,12 @@ export default function SecuritySection({
         isOpen={deactivateDialogOpen}
         title="Deactivate your account?"
         message="Your account will be deactivated and you will be signed out. You will need to contact support to reactivate it."
+        error={deactivateError}
         confirmLabel="Deactivate Account"
         destructive
         loading={deactivating}
         onConfirm={performDeactivateAccount}
-        onClose={() => !deactivating && setDeactivateDialogOpen(false)}
+        onClose={closeDeactivateDialog}
       >
         <p className="text-caption text-ink-muted">
           Need help or want to reactivate later?{' '}

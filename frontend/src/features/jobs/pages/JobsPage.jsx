@@ -131,6 +131,7 @@ export default function JobsPage() {
   const [saveSearchName, setSaveSearchName] = useState('')
   const [saveSearchAlerts, setSaveSearchAlerts] = useState(true)
   const [savingSearch, setSavingSearch] = useState(false)
+  const [saveSearchError, setSaveSearchError] = useState('')
   const [busySavedSearchIds, setBusySavedSearchIds] = useState(() => new Set())
   // Synchronous mirror of `applyingIds` for the handler's re-entry guard
   // (state lags a render behind a rapid second click).
@@ -345,13 +346,21 @@ export default function JobsPage() {
       .join(' · ')
     setSaveSearchName(suggested.slice(0, 100))
     setSaveSearchAlerts(true)
+    setSaveSearchError('')
     setShowSaveSearchModal(true)
   }, [filters.q, filters.location, filters.work_type])
+
+  const handleCloseSaveSearch = useCallback(() => {
+    if (savingSearch) return
+    setShowSaveSearchModal(false)
+    setSaveSearchError('')
+  }, [savingSearch])
 
   const handleSaveSearchSubmit = useCallback(async (event) => {
     event.preventDefault()
     const trimmedName = saveSearchName.trim()
     if (!trimmedName || savingSearch) return
+    setSaveSearchError('')
     setSavingSearch(true)
     try {
       const response = await api.post('/api/student/saved-searches', {
@@ -368,13 +377,14 @@ export default function JobsPage() {
       }
       setShowSaveSearchModal(false)
       setSaveSearchName('')
+      setSaveSearchError('')
       toastSuccess(
         saveSearchAlerts
           ? `Saved "${trimmedName}" with in-app alerts enabled.`
           : `Saved search "${trimmedName}".`
       )
     } catch (error) {
-      toastError(getApiError(error, 'Failed to save search'))
+      setSaveSearchError(getApiError(error, 'Failed to save search'))
     } finally {
       setSavingSearch(false)
     }
@@ -388,7 +398,6 @@ export default function JobsPage() {
     isPersonalizedMode,
     saveSearchAlerts,
     toastSuccess,
-    toastError,
   ])
 
   const handleApplySavedSearch = useCallback((search) => {
@@ -1435,10 +1444,9 @@ export default function JobsPage() {
 
       <Modal
         isOpen={showSaveSearchModal}
-        onClose={() => {
-          if (!savingSearch) setShowSaveSearchModal(false)
-        }}
+        onClose={handleCloseSaveSearch}
         title="Save job search"
+        error={saveSearchError}
         size="sm"
       >
         <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
@@ -1485,7 +1493,7 @@ export default function JobsPage() {
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setShowSaveSearchModal(false)}
+              onClick={handleCloseSaveSearch}
               disabled={savingSearch}
               className="app-btn-secondary app-btn-sm"
             >

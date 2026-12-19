@@ -76,10 +76,44 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('keeps the session when the deactivation request fails', async () => {
+  it('keeps the session and shows deactivation failure inline inside the dialog without calling toast.error', async () => {
+    const user = userEvent.setup()
+    let resolveRetry
+    const retryPromise = new Promise((resolve) => {
+      resolveRetry = resolve
+    })
+    api.patch
+      .mockRejectedValueOnce({
+        response: { status: 400, data: { detail: 'Cannot deactivate' } },
+      })
+      .mockImplementationOnce(() => retryPromise)
+
+    renderSection()
+
+    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: /^deactivate account$/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent('Cannot deactivate')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(mocks.logout).not.toHaveBeenCalled()
+    expect(screen.queryByText('LOGIN_ROUTE')).not.toBeInTheDocument()
+    expect(console.warn).toHaveBeenCalledTimes(1)
+    expect(console.error).not.toHaveBeenCalled()
+
+    // Retrying clears the inline alert while the request is in flight.
+    await user.click(within(dialog).getByRole('button', { name: /^deactivate account$/i }))
+    await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+
+    resolveRetry({ data: { is_active: false } })
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+  })
+
+  it('clears the deactivation error alert when the dialog is closed and reopened', async () => {
     const user = userEvent.setup()
     api.patch.mockRejectedValueOnce({
-      response: { status: 400, data: { detail: 'Cannot deactivate' } },
+      response: { status: 500, data: { detail: 'Service unavailable' } },
     })
 
     renderSection()
@@ -88,11 +122,15 @@ describe('SecuritySection — deactivate goes through the logout path', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: /^deactivate account$/i }))
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Cannot deactivate'))
-    expect(mocks.logout).not.toHaveBeenCalled()
-    expect(screen.queryByText('LOGIN_ROUTE')).not.toBeInTheDocument()
-    expect(console.warn).toHaveBeenCalledTimes(1)
-    expect(console.error).not.toHaveBeenCalled()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Service unavailable')
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: /^deactivate account$/i }))
+    const reopenedDialog = await screen.findByRole('dialog')
+    expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
   })
 
   async function submitPasswordChange({ current = 'old-password', next = 'newpassword1' } = {}) {

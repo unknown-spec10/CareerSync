@@ -2164,6 +2164,83 @@ describe('JobsPage — job listing & application contract', () => {
     }
   })
 
+  it('shows save-search failures inline inside the dialog without firing an error toast and clears on close or retry', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const retryRequest = deferred()
+    api.post
+      .mockRejectedValueOnce({
+        response: { status: 409, data: { detail: 'Saved search limit reached' } },
+      })
+      .mockImplementationOnce(() => retryRequest.promise)
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.type(nameInput, 'Remote React')
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      // Error renders inline inside the open dialog, preserves input, and does not emit an error toast.
+      const alert = await within(dialog).findByRole('alert')
+      expect(alert).toHaveTextContent('Saved search limit reached')
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      expect(nameInput).toHaveValue('Remote React')
+
+      // Retrying clears the inline alert immediately while the request is in flight.
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+
+      retryRequest.resolve({
+        data: {
+          saved_search: {
+            id: 22,
+            name: 'Remote React',
+            q: null,
+            location: null,
+            work_type: null,
+            sort: 'relevance',
+            alerts_enabled: true,
+          },
+        },
+      })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument())
+
+      // Closing the modal via Cancel after an error clears the alert on reopen.
+      api.post.mockRejectedValueOnce({
+        response: { status: 500, data: { detail: 'Temporary server error' } },
+      })
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const reopenedDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      await user.type(within(reopenedDialog).getByLabelText(/search name/i), 'Frontend Roles')
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(reopenedDialog).findByRole('alert')).toHaveTextContent('Temporary server error')
+
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^cancel$/i }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const freshDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      expect(within(freshDialog).queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      restoreDialog()
+    }
+  })
+
   it('hides saved-search controls for non-student sessions', async () => {
     sessionStorage.clear()
     renderJobs()
