@@ -270,6 +270,7 @@ export default function StudentProfile() {
       if (imported?.profile) {
         overview.setResumeData(imported.profile)
       }
+      invalidate(CACHE_KEYS.studentResumes)
       await Promise.all([
         overview.refreshProfile(),
         resumeLibrary.refresh({ silent: true }),

@@ -719,4 +719,32 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(leftRail.contains(interviewBtn)).toBe(false)
     expect(leftRail.contains(learningPathBtn)).toBe(false)
   })
+
+  it('defers GET /api/student/resumes until ApplyReviewModal opens on JobDetailsPage', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [{ name: 'React' }] } })
+      if (url === '/api/student/resumes') {
+        return Promise.resolve({
+          data: {
+            resumes: [{ id: 42, label: 'Primary CV', is_primary: true }],
+            max_resumes: 10,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const countResumeGets = () =>
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resumes').length
+
+    renderDetails()
+    const applyBtn = await screen.findByRole('button', { name: /apply for this position/i })
+    expect(countResumeGets()).toBe(0)
+
+    await userEvent.click(applyBtn)
+    await waitFor(() => expect(countResumeGets()).toBe(1))
+  })
 })

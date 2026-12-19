@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../../shared/api/api'
+import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
 import { fetchStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { getApiError } from '../../../shared/utils/apiError'
 
@@ -29,36 +30,47 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
   const [mutatingId, setMutatingId] = useState(null)
   const [generating, setGenerating] = useState(false)
 
+  const { data: cachedData, refetch } = useCachedQuery(
+    CACHE_KEYS.studentResumes,
+    fetchStudentResumes,
+    { enabled }
+  )
+
+  useEffect(() => {
+    if (!enabled || !cachedData) return
+    setResumes(sortResumes(cachedData.resumes))
+    if (cachedData.maxResumes !== null) {
+      setMaxResumes(cachedData.maxResumes)
+    }
+    setError('')
+  }, [enabled, cachedData])
+
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
       if (!enabled) return []
       if (!silent) setLoading(true)
+      invalidate(CACHE_KEYS.studentResumes)
       try {
-        const { resumes: fetchedResumes, maxResumes: fetchedMaxResumes } =
-          await fetchStudentResumes()
-        const items = sortResumes(fetchedResumes)
+        const fetched = await refetch()
+        if (!fetched) {
+          if (!silent) {
+            setError('Unable to load your resume library.')
+          }
+          return []
+        }
+        const items = sortResumes(fetched.resumes)
         setResumes(items)
-        if (fetchedMaxResumes !== null) {
-          setMaxResumes(fetchedMaxResumes)
+        if (fetched.maxResumes !== null) {
+          setMaxResumes(fetched.maxResumes)
         }
         setError('')
         return items
-      } catch (err) {
-        if (!silent) {
-          setError(getApiError(err, 'Unable to load your resume library.'))
-        }
-        return []
       } finally {
         if (!silent) setLoading(false)
       }
     },
-    [enabled]
+    [enabled, refetch]
   )
-
-  useEffect(() => {
-    if (!enabled) return
-    refresh({ silent: true })
-  }, [enabled, refresh])
 
   const renameResume = useCallback(async (uploadId, label) => {
     setMutatingId(uploadId)
@@ -70,6 +82,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
           sortResumes(prev.map((item) => (item.id === uploadId ? { ...item, ...updated } : item)))
         )
       }
+      invalidate(CACHE_KEYS.studentResumes)
       return { ok: true, data: updated }
     } catch (err) {
       return { ok: false, error: getApiError(err, 'Could not rename this resume.') }
@@ -93,6 +106,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
             )
           )
         )
+        invalidate(CACHE_KEYS.studentResumes)
         await onPrimaryChanged?.()
         return { ok: true, data: updated }
       } catch (err) {
@@ -122,6 +136,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
               )
           )
         )
+        invalidate(CACHE_KEYS.studentResumes)
         await onPrimaryChanged?.()
         return { ok: true, data: result }
       } catch (err) {
@@ -147,6 +162,7 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
               : withoutDup
             return sortResumes([created, ...normalized])
           })
+          invalidate(CACHE_KEYS.studentResumes)
           if (created.is_primary) {
             await onPrimaryChanged?.()
           }

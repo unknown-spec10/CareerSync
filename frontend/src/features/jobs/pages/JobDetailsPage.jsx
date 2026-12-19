@@ -203,7 +203,7 @@ export default function JobDetailsPage() {
   // Load active resumes for the resume picker on apply (optional enrichment —
   // failure falls back cleanly to the backend's primary-resume default).
   const { resumes, selectedUploadId, setSelectedUploadId, addResume } = useStudentResumes({
-    enabled: isStudentSession,
+    enabled: isStudentSession && showApplyModal,
   })
 
   const handleOpenApplyModal = () => {
