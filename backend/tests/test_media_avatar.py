@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -106,11 +107,16 @@ def env(monkeypatch):
         Base.metadata.drop_all(bind=engine)
 
 
+def _signed_avatar_path(user_id: int) -> str:
+    parsed = urlparse(media.avatar_public_url(user_id))
+    return f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+
+
 def test_avatar_without_a_token_is_public_and_streams_stored_bytes(env, monkeypatch):
     storage = FakeStorage({f"avatars/{AVATAR_USER_ID}/me.png": PNG})
     monkeypatch.setattr(media, "get_storage_client", lambda: storage)
 
-    resp = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}")
+    resp = env["client"].get(_signed_avatar_path(AVATAR_USER_ID))
 
     assert resp.status_code == 200
     assert resp.content == PNG
@@ -123,7 +129,7 @@ def test_avatar_without_a_token_is_public_and_streams_stored_bytes(env, monkeypa
 def test_avatar_falls_back_to_the_public_placeholder(env, monkeypatch):
     monkeypatch.setattr(media, "get_storage_client", lambda: FakeStorage())
 
-    resp = env["client"].get(f"/api/media/avatar/{PLACEHOLDER_USER_ID}")
+    resp = env["client"].get(_signed_avatar_path(PLACEHOLDER_USER_ID))
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/svg+xml"
@@ -143,12 +149,71 @@ def test_unknown_user_gets_neutral_placeholder_without_a_token(env, monkeypatch)
     assert resp.headers["cache-control"].startswith("public,")
 
 
+def test_unsigned_requests_for_existing_and_unknown_users_are_byte_identical(env, monkeypatch):
+    """Unsigned probes cannot distinguish existing users from unknown ids."""
+    storage = FakeStorage({f"avatars/{AVATAR_USER_ID}/me.png": PNG})
+    monkeypatch.setattr(media, "get_storage_client", lambda: storage)
+
+    resp_with_avatar = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}")
+    resp_placeholder = env["client"].get(f"/api/media/avatar/{PLACEHOLDER_USER_ID}")
+    resp_unknown = env["client"].get("/api/media/avatar/9999")
+
+    for resp in (resp_with_avatar, resp_placeholder, resp_unknown):
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "image/svg+xml"
+        assert resp.headers["cache-control"] == "public, max-age=60"
+        assert b">?<" in resp.content
+        assert b">NP<" not in resp.content
+        assert b">AU<" not in resp.content
+
+    assert resp_with_avatar.content == resp_unknown.content
+    assert resp_placeholder.content == resp_unknown.content
+    assert storage.reads == []
+    assert storage.signed_requests == []
+
+
+def test_invalid_or_cross_user_signature_returns_neutral_placeholder(env, monkeypatch):
+    storage = FakeStorage({f"avatars/{AVATAR_USER_ID}/me.png": PNG})
+    monkeypatch.setattr(media, "get_storage_client", lambda: storage)
+
+    other_sig = urlparse(media.avatar_public_url(PLACEHOLDER_USER_ID)).query
+    resp_tampered = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}?sig=not-a-valid-sig")
+    resp_cross_user = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}?{other_sig}")
+    resp_unknown = env["client"].get("/api/media/avatar/9999")
+
+    assert resp_tampered.status_code == 200
+    assert resp_cross_user.status_code == 200
+    assert resp_tampered.content == resp_unknown.content
+    assert resp_cross_user.content == resp_unknown.content
+    assert storage.reads == []
+    assert storage.signed_requests == []
+
+
+def test_secret_rotation_degrades_old_signed_url_to_neutral_placeholder(env, monkeypatch):
+    storage = FakeStorage({f"avatars/{AVATAR_USER_ID}/me.png": PNG})
+    monkeypatch.setattr(media, "get_storage_client", lambda: storage)
+
+    old_signed_path = _signed_avatar_path(AVATAR_USER_ID)
+    monkeypatch.setattr(
+        settings,
+        "SECRET_KEY",
+        "rotated_secret_key_at_least_32_characters_long_for_signing",
+    )
+
+    resp = env["client"].get(old_signed_path)
+
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "image/svg+xml"
+    assert b">?<" in resp.content
+    assert storage.reads == []
+
+
 def test_avatar_never_streams_a_private_object(env, monkeypatch):
     """A row pointing at a resume still yields this user's placeholder."""
     storage = FakeStorage({"resumes/app_secret/cv.pdf": RESUME})
     monkeypatch.setattr(media, "get_storage_client", lambda: storage)
 
-    resp = env["client"].get(f"/api/media/avatar/{RESUME_URL_USER_ID}")
+    resp = env["client"].get(_signed_avatar_path(RESUME_URL_USER_ID))
 
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "image/svg+xml"
@@ -165,7 +230,7 @@ def test_avatar_never_streams_another_users_avatar(env, monkeypatch):
     storage = FakeStorage({f"avatars/{PLACEHOLDER_USER_ID}/x.png": PNG})
     monkeypatch.setattr(media, "get_storage_client", lambda: storage)
 
-    resp = env["client"].get(f"/api/media/avatar/{FOREIGN_AVATAR_USER_ID}")
+    resp = env["client"].get(_signed_avatar_path(FOREIGN_AVATAR_USER_ID))
 
     assert resp.status_code == 200
     assert PNG not in resp.content
@@ -177,7 +242,7 @@ def test_signed_redirect_keeps_its_own_cache_policy(env, monkeypatch):
     storage = FakeStorage(signed="https://storage.example/avatars/17/me.png?sig=x")
     monkeypatch.setattr(media, "get_storage_client", lambda: storage)
 
-    resp = env["client"].get(f"/api/media/avatar/{AVATAR_USER_ID}", follow_redirects=False)
+    resp = env["client"].get(_signed_avatar_path(AVATAR_USER_ID), follow_redirects=False)
 
     assert resp.status_code == 302
     assert resp.headers["location"] == storage.signed
@@ -194,7 +259,7 @@ def test_authenticated_avatar_request_still_works(env, monkeypatch):
     token = create_access_token({"sub": str(AVATAR_USER_ID)})
 
     resp = env["client"].get(
-        f"/api/media/avatar/{AVATAR_USER_ID}",
+        _signed_avatar_path(AVATAR_USER_ID),
         headers={"Authorization": f"Bearer {token}"},
     )
 

@@ -20,6 +20,7 @@ import json
 import tempfile
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -242,8 +243,10 @@ def test_binary_avatar_images_are_not_gzip_compressed(
     app.dependency_overrides[get_db] = _override_db
     try:
         client = TestClient(app)
+        parsed = urlparse(media.avatar_public_url(user_id))
+        signed_path = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
         resp = client.get(
-            f"/api/media/avatar/{user_id}",
+            signed_path,
             headers={"Accept-Encoding": "gzip"},
         )
         assert resp.status_code == 200
