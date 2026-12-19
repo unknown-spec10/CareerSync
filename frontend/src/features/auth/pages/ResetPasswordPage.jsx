@@ -7,6 +7,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
@@ -296,9 +297,9 @@ export default function ResetPasswordPage() {
                 <div className="w-16 h-16 bg-success/10 border border-success/20 rounded-card flex items-center justify-center mx-auto mb-4">
                   <CheckCircle className="w-8 h-8 text-success-ink" aria-hidden="true" />
                 </div>
-                <h3 className="font-display text-title font-bold text-ink mb-2">
+                <Heading level={2} className="font-display text-title font-bold text-ink mb-2">
                   Password Reset Successful!
-                </h3>
+                </Heading>
                 <p className="text-body text-ink-muted mb-6">
                   Your password has been updated successfully.
                 </p>

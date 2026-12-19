@@ -1,4 +1,5 @@
 import { Fragment, memo, useMemo } from 'react'
+import Heading from '../../../shared/components/Heading'
 import * as markdownLite from '../../../shared/utils/markdownLite'
 
 const PARSE_OPTIONS = {
@@ -89,11 +90,30 @@ function renderInlineTokens(tokens, { allowLinks = true } = {}) {
   })
 }
 
-const JobDescription = memo(function JobDescription({ children, preview = false }) {
+const JobDescription = memo(function JobDescription({
+  children,
+  preview = false,
+  baseHeadingLevel = 3,
+}) {
+  const primaryHeadingLevel = Number.isFinite(baseHeadingLevel)
+    ? Math.min(6, Math.max(1, Math.trunc(baseHeadingLevel)))
+    : 3
+  const secondaryHeadingLevel = Math.min(6, primaryHeadingLevel + 1)
+
   const blocks = useMemo(() => {
     const source = preview ? slicePreviewText(children, PREVIEW_SOURCE_CHAR_BUDGET) : children
     return markdownLite.parseBlocks(source, PARSE_OPTIONS)
   }, [children, preview])
+
+  const primaryMarkdownThreshold = useMemo(() => {
+    let minLevel = Infinity
+    for (const block of blocks) {
+      if (block.type === 'heading' && block.level < minLevel) {
+        minLevel = block.level
+      }
+    }
+    return Number.isFinite(minLevel) ? Math.max(2, minLevel) : 2
+  }, [blocks])
 
   const renderText = (text, options) =>
     renderInlineTokens(markdownLite.tokenizeInline(text, INLINE_OPTIONS), options)
@@ -108,9 +128,12 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
     return (
       <>
         {headingText && (
-          <h4 className="text-xs sm:text-sm font-semibold text-ink mb-1 truncate">
+          <Heading
+            level={primaryHeadingLevel}
+            className="text-xs sm:text-sm font-semibold text-ink mb-1 truncate"
+          >
             {renderText(headingText, { allowLinks: false })}
-          </h4>
+          </Heading>
         )}
         {bodyText && (
           <p className={`${headingText ? 'line-clamp-3' : 'line-clamp-4'} leading-relaxed text-inherit`}>
@@ -125,10 +148,15 @@ const JobDescription = memo(function JobDescription({ children, preview = false 
     <>
       {blocks.map((block, index) => {
         if (block.type === 'heading') {
-          return block.level <= 2 ? (
-            <h2 key={index} className="text-sm font-bold text-ink mb-2">{renderText(block.text)}</h2>
-          ) : (
-            <h3 key={index} className="text-sm font-semibold text-ink mb-1.5">{renderText(block.text)}</h3>
+          const isPrimaryLevel = block.level <= primaryMarkdownThreshold
+          const headingLevel = isPrimaryLevel ? primaryHeadingLevel : secondaryHeadingLevel
+          const headingClass = block.level <= 2
+            ? 'text-sm font-bold text-ink mb-2'
+            : 'text-sm font-semibold text-ink mb-1.5'
+          return (
+            <Heading key={index} level={headingLevel} className={headingClass}>
+              {renderText(block.text)}
+            </Heading>
           )
         }
 

@@ -683,7 +683,7 @@ export default function JobDetailsPage() {
             >
               <h2 className="app-section-title mb-4">Job Description</h2>
               <div className="text-body text-ink-muted leading-relaxed">
-                <JobDescription>{job?.description || 'No description available.'}</JobDescription>
+                <JobDescription baseHeadingLevel={3}>{job?.description || 'No description available.'}</JobDescription>
               </div>
             </div>
 

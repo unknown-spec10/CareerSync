@@ -2196,4 +2196,40 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByRole('heading', { level: 2, name: /no open jobs available right now/i })
     expectSequentialHeadings(emptyRender.container)
   })
+
+  it('maintains sequential heading levels across JobCard previews and open Quick View modal with markdown headings', async () => {
+    const user = userEvent.setup()
+    const markdownJob = {
+      ...job,
+      description: '# Role Overview\n\n## Team Context\n\n### Responsibilities\n- Build accessible UIs',
+    }
+    const markdownRec = { ...recommendation, job: markdownJob }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [markdownRec], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [markdownJob], total: 1 } })
+      return Promise.resolve({ data: {} })
+    })
+
+    const { container } = renderJobs()
+    await screen.findByRole('heading', { level: 2, name: 'React Developer' })
+    const cardOutline = expectSequentialHeadings(container)
+    expect(cardOutline.some((h) => h.level === 3 && h.text === 'Role Overview')).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: /quick view/i }))
+    await screen.findByRole('heading', { level: 3, name: 'About This Role' })
+    const dialog = container.querySelector('dialog')
+    expect(dialog).not.toBeNull()
+    const modalOutline = expectSequentialHeadings(dialog, { requireH1: false })
+    expect(modalOutline.some((h) => h.level === 2 && h.text === 'React Developer')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 3 && h.text === 'About This Role')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'Role Overview')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'Team Context')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 5 && h.text === 'Responsibilities')).toBe(true)
+  })
 })

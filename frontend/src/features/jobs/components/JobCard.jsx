@@ -214,7 +214,9 @@ const JobCard = React.memo(({
 
       {job.description && (
         <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline">
-          <JobDescription preview>{job.description}</JobDescription>
+          <JobDescription preview baseHeadingLevel={Math.min(6, headingLevel + 1)}>
+            {job.description}
+          </JobDescription>
         </div>
       )}
 

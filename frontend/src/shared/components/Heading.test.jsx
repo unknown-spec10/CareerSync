@@ -69,6 +69,7 @@ describe('Heading', () => {
   it('rejects section variant on h3-h6 to prevent skipped heading levels', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
+      // eslint-disable-next-line no-restricted-syntax -- intentionally testing runtime RangeError
       expect(() => render(<Heading level={3} variant="section">Bad</Heading>)).toThrow(RangeError)
     } finally {
       errorSpy.mockRestore()

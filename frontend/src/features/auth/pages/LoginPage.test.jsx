@@ -23,6 +23,7 @@ vi.mock('../../../shared/api/api', () => ({
 import api from '../../../shared/api/api'
 import LoginPage from './LoginPage'
 import NoPortalPage from './NoPortalPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import { __resetAuthTokenForTests, setAuthToken } from '../../../shared/utils/authToken'
 import { useCachedQuery, clearQueryCache, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
@@ -705,5 +706,12 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
     })
 
     expect(screen.getByPlaceholderText('you@example.com')).toHaveValue('saved@example.com')
+  })
+
+  it('maintains sequential heading levels across the split auth layout', () => {
+    const { container } = renderLogin()
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Smart Resume Parser')).toBe(true)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Sign In')).toBe(true)
   })
 })
