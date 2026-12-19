@@ -274,6 +274,7 @@ describe('StudentProfile', () => {
 
     // A file exists but nothing was parsed out of it: the page says exactly
     // that instead of claiming no resume was uploaded.
+    clearQueryCache()
     resumePayload = { resume_filename: 'old_upload.pdf' }
     renderPage()
     expect(

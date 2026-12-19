@@ -10,7 +10,8 @@ import {
   Upload,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
-import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
+import { loadStudentProfile } from '../../../shared/api/queries'
+import { CACHE_KEYS, fetchCachedQuery, invalidate } from '../../../shared/hooks/useCachedQuery'
 import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -91,11 +92,12 @@ export default function ApplyReviewModal({
     setProfileLoading(true)
     setProfileError('')
 
-    api
-      .get('/api/student/profile')
-      .then((res) => {
+    fetchCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile, {
+      force: reloadCount > 0,
+    })
+      .then((data) => {
         if (cancelled) return
-        setProfile(res?.data ?? null)
+        setProfile(data ?? null)
         setProfileLoading(false)
       })
       .catch((err) => {

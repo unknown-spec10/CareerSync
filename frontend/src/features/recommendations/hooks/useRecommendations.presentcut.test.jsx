@@ -12,7 +12,7 @@ vi.mock('../../../shared/utils/secureStorage', () => ({
 
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 
@@ -111,8 +111,16 @@ describe('useRecommendations — presentation cut', () => {
     const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
 
     await waitFor(() => expect(profileResolvers).toHaveLength(1))
+    // Re-running fetchRecommendations reuses the shared in-flight profile read.
     await act(async () => {
       result.current.fetchRecommendations()
+    })
+    expect(profileResolvers).toHaveLength(1)
+
+    // Invalidating the shared profile starts a fresher read whose result wins
+    // even if the stale first read resolves later.
+    act(() => {
+      invalidate(CACHE_KEYS.studentProfile)
     })
     await waitFor(() => expect(profileResolvers).toHaveLength(2))
 
@@ -384,7 +392,7 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.fetchError).toBeNull()
       expect(result.current.candidateSkills).toEqual([])
       expect(console.error).toHaveBeenCalledWith(
-        'Error fetching student profile details:',
+        'Shared API read failed:',
         expect.anything()
       )
     })

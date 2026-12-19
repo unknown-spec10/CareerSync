@@ -124,13 +124,14 @@ function subscribe(key, listener) {
 }
 
 /**
- * Start (or join) the read for `key`. The returned promise never rejects: a
- * failure is recorded in the entry and surfaced through `error`, so an
- * unobserved refetch cannot become an unhandled rejection.
+ * Start (or join) the read for `key`. Updates the shared entry on settlement
+ * and rejects on failure so imperative callers (`fetchCachedQuery`) can handle
+ * errors directly, while `read()` wraps this with `.catch(() => undefined)` so
+ * hook-driven background reads never become unhandled rejections.
  */
-function read(key, fetcher) {
+function startRead(key, fetcher, { force = false } = {}) {
   const current = entryFor(key)
-  if (current.promise) return current.promise
+  if (!force && current.promise) return current.promise
 
   const promise = Promise.resolve()
     .then(fetcher)
@@ -150,7 +151,7 @@ function read(key, fetcher) {
         if (latest.promise === promise) {
           setEntry(key, { ...latest, error, promise: null })
         }
-        return undefined
+        throw error
       }
     )
 
@@ -158,6 +159,65 @@ function read(key, fetcher) {
   // loading state instead of starting a duplicate request.
   setEntry(key, { ...current, error: null, promise })
   return promise
+}
+
+/**
+ * Start (or join) the read for `key`. The returned promise never rejects: a
+ * failure is recorded in the entry and surfaced through `error`, so an
+ * unobserved refetch cannot become an unhandled rejection.
+ */
+function read(key, fetcher) {
+  return startRead(key, fetcher).catch(() => undefined)
+}
+
+/**
+ * Imperative counterpart to `useCachedQuery`. Shares the exact same `entries`
+ * map, TTL freshness check, in-flight promise deduplication, and `sessionEpoch`
+ * + `sessionIdentity` scoping as the hook.
+ *
+ * Unlike `useCachedQuery`'s internal `read()`, this rejects when `fetcher`
+ * fails so imperative callers (event handlers, modal loaders, upload polls)
+ * can preserve their own error handling while still recording the error on the
+ * shared entry. Passing `{ force: true }` bypasses both TTL and any in-flight
+ * promise to perform a fresh read that updates the shared cache.
+ */
+export function fetchCachedQuery(key, fetcher, { ttlMs, force = false } = {}) {
+  const name = nameOf(key)
+  if (!name) return Promise.resolve(undefined)
+  const freshnessMs = ttlMs ?? ttlOf(key) ?? 0
+  const entry = entryFor(name)
+  if (
+    !force &&
+    !entry.error &&
+    entry.updatedAt !== 0 &&
+    entry.data !== undefined &&
+    Date.now() - entry.updatedAt < freshnessMs
+  ) {
+    return Promise.resolve(entry.data)
+  }
+  return startRead(name, fetcher, { force })
+}
+
+/**
+ * Write a fresh value directly into the shared cache entry for `key` (e.g.
+ * when a PATCH mutation returns the updated server payload). Notifies all
+ * mounted `useCachedQuery` consumers and clears any error or pending read.
+ */
+export function setCachedQueryData(key, valueOrUpdater) {
+  const name = nameOf(key)
+  if (!name) return
+  const current = entryFor(name)
+  const nextData =
+    typeof valueOrUpdater === 'function'
+      ? valueOrUpdater(current.data ?? null)
+      : valueOrUpdater
+  setEntry(name, {
+    ...current,
+    data: nextData,
+    error: null,
+    updatedAt: Date.now(),
+    promise: null,
+  })
 }
 
 /**
