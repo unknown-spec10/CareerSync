@@ -77,16 +77,26 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     loadCredits,
     { enabled }
   )
-  const { data: studentProfileData } = useCachedQuery(
-    CACHE_KEYS.studentProfile,
-    loadStudentProfile,
-    { enabled }
-  )
-  const { data: studentApplicantData } = useCachedQuery(
-    CACHE_KEYS.studentApplicant,
-    loadStudentApplicant,
-    { enabled }
-  )
+  const {
+    data: studentProfileData,
+    error: studentProfileError,
+    refetch: refetchStudentProfile,
+  } = useCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile, { enabled })
+  const {
+    data: studentApplicantData,
+    error: studentApplicantError,
+    refetch: refetchStudentApplicant,
+  } = useCachedQuery(CACHE_KEYS.studentApplicant, loadStudentApplicant, { enabled })
+
+  // The shared cache intentionally does not auto-retry a failed entry on render
+  // (an error entry sticks until invalidated/refetched). A new recommendation
+  // fetch pass is an explicit user/page retry, so retry enrichment reads that
+  // previously failed instead of leaving candidate skills/city empty forever.
+  const enrichmentRetryRef = useRef({ profile: null, applicant: null })
+  enrichmentRetryRef.current = {
+    profile: studentProfileError ? refetchStudentProfile : null,
+    applicant: studentApplicantError ? refetchStudentApplicant : null,
+  }
 
   const candidateSkills = useMemo(() => {
     const skillsData = Array.isArray(studentProfileData?.skills) ? studentProfileData.skills : []
@@ -142,6 +152,8 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     try {
       setLoading(true)
       setFetchError(null)
+      if (enrichmentRetryRef.current.profile) void enrichmentRetryRef.current.profile()
+      if (enrichmentRetryRef.current.applicant) void enrichmentRetryRef.current.applicant()
 
       let appDbId = storedApplicantId
       if (!appDbId) {

@@ -474,6 +474,7 @@ export default function StudentProfile() {
       setEditSnapshot(null)
       setDraftSections(null)
       setEditing(false)
+      setPendingAnchor(null)
       if (autoEditRequested) {
         setSearchParams({}, { replace: true })
       }
@@ -540,7 +541,10 @@ export default function StudentProfile() {
     await saveProfileDraft({ openExportAfter: true })
   }
 
-  const discardEditsAndExit = useCallback(() => {
+  // Restore in-memory edits and leave edit mode without touching navigation.
+  // Used both by the in-page Cancel/Discard flow and by the route-leaf
+  // confirmation (where setSearchParams would compete with blocker.proceed()).
+  const discardEdits = useCallback(() => {
     bypassBlockerRef.current = true
     if (editSnapshot?.personal) {
       overview.setProfile((prev) => ({ ...prev, ...editSnapshot.personal }))
@@ -549,10 +553,14 @@ export default function StudentProfile() {
     setDraftSections(null)
     setEditing(false)
     setPendingAnchor(null)
+  }, [editSnapshot, overview])
+
+  const discardEditsAndExit = useCallback(() => {
+    discardEdits()
     if (autoEditRequested) {
       setSearchParams({}, { replace: true })
     }
-  }, [editSnapshot, overview, autoEditRequested, setSearchParams])
+  }, [discardEdits, autoEditRequested, setSearchParams])
 
   // Edit starts a draft; Cancel discards immediately when clean or opens a
   // confirmation dialog when one or more sections have unsaved changes.
@@ -574,7 +582,9 @@ export default function StudentProfile() {
   }
 
   const handleConfirmLeave = () => {
-    discardEditsAndExit()
+    // Do NOT call setSearchParams here: it would start a competing same-route
+    // navigation before blocker.proceed() resumes the user's intended Back/route.
+    discardEdits()
     if (blocker.state === 'blocked') {
       blocker.proceed()
     }

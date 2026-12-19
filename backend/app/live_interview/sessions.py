@@ -1196,9 +1196,13 @@ def _enrich_ai_guru_profile(
     out = dict(profile)
     if out.get("weaknesses"):
         out["practice_links"] = build_practice_links(out["weaknesses"])
-    if out.get("technical_skills") and scored_sessions:
+    if scored_sessions:
         out["session_links"] = build_session_links(scored_sessions)
-        out["technical_skills"] = enrich_technical_skills(out["technical_skills"], scored_sessions)
+        # Enrich even when the stored profile omitted technical_skills or left it
+        # empty: persisted debrief rubrics still provide grounded skills.
+        enriched_skills = enrich_technical_skills(out.get("technical_skills"), scored_sessions)
+        if enriched_skills or "technical_skills" in out:
+            out["technical_skills"] = enriched_skills
     return out
 
 

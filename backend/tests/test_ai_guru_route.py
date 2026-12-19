@@ -245,7 +245,12 @@ def test_a_failed_regeneration_keeps_the_stored_profile(env, monkeypatch):
     resp = env["client"].get(URL)
 
     assert resp.status_code == 200
-    assert resp.json() == PROFILE, "a provider hiccup must not blank the page"
+    body = resp.json()
+    # A provider hiccup must keep the stored profile dimensions/copy, while
+    # deterministic session links are still attached from the graded session.
+    for key, value in PROFILE.items():
+        assert body[key] == value, "a provider hiccup must not blank the page"
+    assert [link["session_id"] for link in body["session_links"]] == ["sess-new"]
 
 
 # ------------------------------------------------------------------ ownership
@@ -632,9 +637,59 @@ def test_multimode_get_derives_per_skill_entries_without_mutating_stored_profile
 
     # Read enrichment must never mutate the stored Applicant.candidate_profile JSON.
     env["db"].expire_all()
-    persisted = env["db"].query(Applicant).filter(Applicant.user_id == SEEDED_STUDENT_ID).first()
+    persisted = (
+        env["db"].scalars(select(Applicant).where(Applicant.user_id == SEEDED_STUDENT_ID)).first()
+    )
     assert persisted.candidate_profile["technical_skills"]["Code Quality"]["score_history"] == [0.5]
     assert "entries" not in persisted.candidate_profile["technical_skills"]["Code Quality"]
+
+
+def test_multimode_get_enriches_missing_or_empty_technical_skills(env):
+    coding, discussion, behavioral = _seed_multimode_sessions(env)
+    seeded = env["applicants"][SEEDED_STUDENT_ID]
+    seeded.candidate_profile = {
+        "summary": "Profile without skill trajectories.",
+        "sessions_count": 3,
+        "generated_from_session_id": behavioral.id,
+    }
+    env["db"].commit()
+
+    login_as(env, SEEDED_STUDENT_ID)
+    resp = env["client"].get(URL)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    skills = body["technical_skills"]
+    assert [e["session_id"] for e in skills["Code Quality"]["entries"]] == [coding.id]
+    assert [e["session_id"] for e in skills["Architecture & Domain Depth"]["entries"]] == [
+        discussion.id
+    ]
+    assert [e["session_id"] for e in skills["Communication"]["entries"]] == [
+        coding.id,
+        discussion.id,
+        behavioral.id,
+    ]
+    assert all(
+        entry["url"].startswith("/dashboard/interview/results/")
+        for entry in skills["Communication"]["entries"]
+    )
+
+    # An explicitly empty dict is enriched as well, and the stored JSON stays untouched.
+    seeded.candidate_profile = {
+        "summary": "Profile with empty trajectories.",
+        "sessions_count": 3,
+        "generated_from_session_id": behavioral.id,
+        "technical_skills": {},
+    }
+    env["db"].commit()
+    resp_empty = env["client"].get(URL)
+    assert resp_empty.status_code == 200, resp_empty.text
+    assert resp_empty.json()["technical_skills"]["Code Quality"]["entries"]
+    env["db"].expire_all()
+    persisted = (
+        env["db"].scalars(select(Applicant).where(Applicant.user_id == SEEDED_STUDENT_ID)).first()
+    )
+    assert persisted.candidate_profile["technical_skills"] == {}
 
 
 def test_multimode_refresh_attaches_per_skill_entries(env, monkeypatch):

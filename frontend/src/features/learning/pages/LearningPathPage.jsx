@@ -127,6 +127,12 @@ const LearningPathPage = () => {
     e.preventDefault()
     if (savingScheduleRef.current) return
 
+    const todayIso = new Date().toISOString().slice(0, 10)
+    if (targetDateDraft && targetDateDraft < todayIso) {
+      toast.error('Target completion date cannot be in the past.')
+      return
+    }
+
     const hoursTrimmed = weeklyHoursDraft.trim()
     let parsedHours = null
     if (hoursTrimmed) {
@@ -542,6 +548,7 @@ const LearningPathPage = () => {
                         value={targetDateDraft}
                         onChange={(e) => setTargetDateDraft(e.target.value)}
                         aria-label="Target completion date"
+                        min={new Date().toISOString().slice(0, 10)}
                         disabled={savingSchedule}
                         className="app-input h-9 w-40 px-2.5 py-1 text-caption tabular-nums"
                       />

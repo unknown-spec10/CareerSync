@@ -376,14 +376,16 @@ def test_google_signin_subject_still_resolves_account_after_email_is_unchanged(c
     assert resolved.login_subject == "google-sub-12345"
 
 
-def test_duplicate_email_rejected_without_leaking_account_details(client, db_session):
+def test_request_for_taken_email_returns_uniform_200_and_inert_pending_email(client, db_session):
     user = _make_password_user(db_session, email="alice@university.edu")
     other = _make_oauth_user(db_session, email="bob@gmail.com", subject="google-sub-bob")
     headers = _auth_header(user)
 
     with (
         patch("app.email_verification.send_email_change_code_email") as code_sender,
-        patch("app.email_verification.send_email_change_notice_email") as notice_sender,
+        patch(
+            "app.email_verification.send_email_change_notice_email", return_value=True
+        ) as notice_sender,
     ):
         resp = client.post(
             "/api/auth/email-change/request",
@@ -399,7 +401,13 @@ def test_duplicate_email_rejected_without_leaking_account_details(client, db_ses
         assert "verification_email_sent" not in body
         assert "notice_email_sent" not in body
         code_sender.assert_not_called()
-        notice_sender.assert_not_called()
+        # The conflict path sends the same security notice to the current inbox
+        # as an ordinary request, so it is not a collision oracle.
+        notice_sender.assert_called_once_with(
+            to_email="alice@university.edu",
+            new_email="bob@gmail.com",
+            user_name=user.name or "User",
+        )
 
         # /api/auth/me reflects the inert pending_email uniformly without storing a valid token.
         me_resp = client.get("/api/auth/me", headers=headers)
@@ -425,11 +433,13 @@ def test_duplicate_email_rejected_without_leaking_account_details(client, db_ses
         assert "invalid or expired" in confirm_resp.json()["detail"].lower()
 
         # Resending against a colliding pending_email returns the same uniform 200 (2nd/hr)
-        # without sending any mail.
+        # without sending any mail (every send path charges the same throttle slots).
+        notice_calls_before_resend = notice_sender.call_count
         resend_resp = client.post("/api/auth/email-change/resend", headers=headers)
         assert resend_resp.status_code == 200
         assert resend_resp.json() == body
         code_sender.assert_not_called()
+        assert notice_sender.call_count == notice_calls_before_resend
 
         # 3rd request within the hour still returns uniform 200.
         third_resp = client.post(
@@ -440,6 +450,7 @@ def test_duplicate_email_rejected_without_leaking_account_details(client, db_ses
         assert third_resp.status_code == 200
         assert third_resp.json() == body
         code_sender.assert_not_called()
+        assert notice_sender.call_count == notice_calls_before_resend + 1
 
         # 4th request within the hour hits the per-user hourly cap (3/hr).
         fourth_resp = client.post(
@@ -449,7 +460,107 @@ def test_duplicate_email_rejected_without_leaking_account_details(client, db_ses
         )
         assert fourth_resp.status_code == 429
         code_sender.assert_not_called()
-        notice_sender.assert_not_called()
+        assert notice_sender.call_count == notice_calls_before_resend + 1
+
+
+def test_collision_charges_both_user_and_email_hourly_throttle_keys(client, db_session):
+    """A taken address must consume the shared per-email bucket symmetrically.
+
+    If collision handling only charged the requesting user's bucket, a second
+    account probing the same taken address would get three fresh attempts and
+    could distinguish it from a free address by response timing/status.
+    """
+    taken = "taken-bucket@gmail.com"
+    _make_password_user(db_session, email=taken)
+    alice = _make_password_user(db_session, email="alice-bucket@university.edu")
+    bob = _make_password_user(db_session, email="bob-bucket@university.edu")
+    alice_headers = _auth_header(alice)
+    bob_headers = _auth_header(bob)
+
+    with (
+        patch("app.email_verification.send_email_change_code_email") as code_sender,
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        first = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": taken, "current_password": "OldPassword123!"},
+            headers=alice_headers,
+        )
+        assert first.status_code == 200
+
+        second = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": taken, "current_password": "OldPassword123!"},
+            headers=bob_headers,
+        )
+        assert second.status_code == 200
+
+        third = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": taken, "current_password": "OldPassword123!"},
+            headers=bob_headers,
+        )
+        assert third.status_code == 200
+
+        # The per-email bucket now has three charges across two accounts.
+        fourth = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": taken, "current_password": "OldPassword123!"},
+            headers=bob_headers,
+        )
+        assert fourth.status_code == 429
+        code_sender.assert_not_called()
+
+
+def test_collision_request_sends_same_security_notice_and_shape_as_ordinary_request(
+    client, db_session
+):
+    free_user = _make_password_user(db_session, email="free-owner@university.edu")
+    taken_user = _make_password_user(db_session, email="taken-owner@university.edu")
+    _make_password_user(db_session, email="already-taken@gmail.com")
+    free_notices: list[dict] = []
+    taken_notices: list[dict] = []
+    # Build both bearer headers before either request commits and expires the
+    # fixture session's attributes.
+    free_headers = _auth_header(free_user)
+    taken_headers = _auth_header(taken_user)
+
+    with patch("app.email_verification.send_email_change_notice_email", return_value=True):
+        with patch(
+            "app.email_verification.send_email_change_notice_email",
+            side_effect=lambda **kw: free_notices.append(kw) or True,
+        ):
+            free_resp = client.post(
+                "/api/auth/email-change/request",
+                json={"new_email": "free-target@gmail.com", "current_password": "OldPassword123!"},
+                headers=free_headers,
+            )
+        with patch(
+            "app.email_verification.send_email_change_notice_email",
+            side_effect=lambda **kw: taken_notices.append(kw) or True,
+        ):
+            taken_resp = client.post(
+                "/api/auth/email-change/request",
+                json={
+                    "new_email": "already-taken@gmail.com",
+                    "current_password": "OldPassword123!",
+                },
+                headers=taken_headers,
+            )
+
+    assert free_resp.status_code == 200
+    assert taken_resp.status_code == 200
+    free_body = free_resp.json()
+    taken_body = taken_resp.json()
+    assert set(free_body) == set(taken_body)
+    assert free_body["status"] == taken_body["status"]
+    assert free_body["message"] == taken_body["message"]
+    assert free_body["expires_in_minutes"] == taken_body["expires_in_minutes"]
+    assert len(free_notices) == 1
+    assert len(taken_notices) == 1
+    assert free_notices[0]["to_email"] == "free-owner@university.edu"
+    assert taken_notices[0]["to_email"] == "taken-owner@university.edu"
+    assert set(free_notices[0]) == set(taken_notices[0])
 
 
 def test_confirm_email_change_still_blocks_race_collision(client, db_session):
@@ -675,7 +786,7 @@ def test_post_change_password_reset_and_deletion_cancel_email_deliver_to_new_ema
     assert deletion_calls[0]["to_email"] == "alumni@gmail.com"
 
 
-def test_resend_email_collision_clears_pending_fields(client, db_session):
+def test_resend_email_collision_returns_uniform_200_and_clears_pending_token(client, db_session):
     user = _make_password_user(db_session, email="alice@university.edu")
     headers = _auth_header(user)
 
@@ -689,23 +800,38 @@ def test_resend_email_collision_clears_pending_fields(client, db_session):
             headers=headers,
         )
     assert req.status_code == 200
+    request_body = req.json()
 
     # Another user claims the pending email before resend.
     _make_password_user(db_session, email="taken@gmail.com")
 
-    with patch("app.email_verification.send_email_change_code_email") as code_sender:
+    with (
+        patch("app.email_verification.send_email_change_code_email") as code_sender,
+        patch("app.email_verification.send_email_change_notice_email") as notice_sender,
+    ):
         resend = client.post("/api/auth/email-change/resend", headers=headers)
 
-    assert resend.status_code == 400
-    assert "unable to use that email" in resend.json()["detail"].lower()
+    assert resend.status_code == 200
+    assert resend.json() == request_body
     code_sender.assert_not_called()
+    notice_sender.assert_not_called()
 
     db_session.expire_all()
     refreshed = db_session.scalars(select(User).where(User.id == user.id)).first()
     assert refreshed.email == "alice@university.edu"
-    assert refreshed.pending_email is None
+    # pending_email stays populated (uniform inert state); confirmation can no
+    # longer succeed because the token and timestamp were cleared.
+    assert refreshed.pending_email == "taken@gmail.com"
     assert refreshed.pending_email_token is None
     assert refreshed.pending_email_created_at is None
+
+    confirm = client.post(
+        "/api/auth/email-change/confirm",
+        json={"code": "123456"},
+        headers=headers,
+    )
+    assert confirm.status_code == 400
+    assert "invalid or expired" in confirm.json()["detail"].lower()
 
 
 def test_confirm_email_collision_clears_pending_fields(client, db_session):
@@ -797,17 +923,19 @@ def test_failed_resend_does_not_consume_hourly_cap(client, db_session):
     with patch("app.email_verification.send_email_change_code_email", return_value=False):
         failed = client.post("/api/auth/email-change/resend", headers=headers)
     assert failed.status_code == 200
-    assert failed.json()["verification_email_sent"] is False
+    assert failed.json()["status"] == "success"
+    assert "eligible" in failed.json()["message"].lower()
+    assert "verification_email_sent" not in failed.json()
 
     # Two more successful resends should still fit within the 3/hr cap.
     with patch("app.email_verification.send_email_change_code_email", return_value=True):
         r2 = client.post("/api/auth/email-change/resend", headers=headers)
         assert r2.status_code == 200
-        assert r2.json()["verification_email_sent"] is True
+        assert "verification_email_sent" not in r2.json()
 
         r3 = client.post("/api/auth/email-change/resend", headers=headers)
         assert r3.status_code == 200
-        assert r3.json()["verification_email_sent"] is True
+        assert "verification_email_sent" not in r3.json()
 
         # Only after 3 successful deliveries should the next resend be throttled.
         r4 = client.post("/api/auth/email-change/resend", headers=headers)

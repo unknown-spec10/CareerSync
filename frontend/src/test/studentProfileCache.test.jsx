@@ -203,6 +203,51 @@ describe('student profile and applicant shared cache integration', () => {
     expect(api.get.mock.calls.filter(([url]) => url === '/api/student/profile')).toHaveLength(2)
   })
 
+  it('clears the silent-refresh error suppression once the cached resume error clears', async () => {
+    seedStudentSession()
+    let profileFails = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') {
+        return Promise.resolve({ data: { id: 7, name: 'Ada', email: 'ada@example.com' } })
+      }
+      if (url === '/api/student/profile') {
+        return profileFails
+          ? Promise.reject({ response: { status: 500, data: { detail: 'Temporary profile outage.' } } })
+          : Promise.resolve({ data: { applicant_id: 'app_1', skills: ['Python'] } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [] } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { result } = renderHook(() => useProfileOverview({ editing: false }))
+    await waitFor(() => expect(result.current.data.resumeData?.skills).toEqual(['Python']))
+
+    // A silent post-mutation refresh failure is suppressed from the page alert.
+    profileFails = true
+    await act(async () => {
+      await expect(result.current.refreshResume({ reportError: false })).rejects.toBeDefined()
+    })
+    expect(result.current.error).toBeNull()
+
+    // A successful refresh clears the shared error and must also clear suppression.
+    profileFails = false
+    await act(async () => {
+      await result.current.refreshResume({ reportError: true })
+    })
+    expect(result.current.error).toBeNull()
+
+    // A later cached read failure (from another consumer) is surfaced again.
+    profileFails = true
+    await act(async () => {
+      await expect(
+        fetchCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile, { force: true })
+      ).rejects.toBeDefined()
+    })
+    await waitFor(() => expect(result.current.error).toBe('Temporary profile outage.'))
+  })
+
   it('refetches updated skills and applicant data for the next consumer after invalidation', async () => {
     let version = 1
     api.get.mockImplementation((url) => {

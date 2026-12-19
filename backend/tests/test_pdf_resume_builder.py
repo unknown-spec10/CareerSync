@@ -667,6 +667,43 @@ def test_generate_resume_rejects_unbounded_or_deeply_nested_overrides(make_clien
     )
     assert too_deep.status_code == 422
 
+    nested_education = {
+        "institution": "State University",
+        "degree": "B.S.",
+        "notes": {"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}},
+    }
+    too_deep_education = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "overrides": {"education": [nested_education]}},
+    )
+    assert too_deep_education.status_code == 422
+
+    long_nested_experience = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "overrides": {
+                "experience": [
+                    {
+                        "title": "Backend Engineer",
+                        "company": "Acme",
+                        "responsibilities": ["x" * 2001],
+                    }
+                ]
+            },
+        },
+    )
+    assert long_nested_experience.status_code == 422
+
+    too_many_personal_fields = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "overrides": {"personal": {f"field{i}": "v" for i in range(51)}},
+        },
+    )
+    assert too_many_personal_fields.status_code == 422
+
 
 def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
     student_client = make_client(4102)
@@ -1075,4 +1112,3 @@ def test_concurrent_resume_generation_does_not_exhaust_bounded_pool(tmp_path, mo
     assert results[6101].label == "Student 1 PDF"
     assert results[6102].label == "Student 2 During Render"
     assert results[6103].label == "Student 2 During Upload"
-

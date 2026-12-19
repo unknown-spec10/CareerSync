@@ -107,8 +107,11 @@ describe('useStudentResumes', () => {
     expect(result.current.selectedUploadId).toBe('')
   })
 
-  it('clears resumes and selectedUploadId when enabled switches from true to false', async () => {
-    const list = [{ id: 5, label: 'Primary', is_primary: true }]
+  it('preserves resumes and selectedUploadId while disabled across modal close/reopen', async () => {
+    const list = [
+      { id: 5, label: 'Primary', is_primary: true },
+      { id: 6, label: 'Backup', is_primary: false },
+    ]
     api.get.mockResolvedValue({ data: { resumes: list } })
 
     const { result, rerender } = renderHook(
@@ -117,12 +120,25 @@ describe('useStudentResumes', () => {
     )
 
     await waitFor(() => expect(result.current.selectedUploadId).toBe('5'))
-    expect(result.current.resumes).toEqual(list)
+    act(() => {
+      result.current.setSelectedUploadId('6')
+    })
 
     rerender({ enabled: false })
 
-    expect(result.current.resumes).toEqual([])
-    expect(result.current.selectedUploadId).toBe('')
+    expect(result.current.resumes).toEqual(list)
+    expect(result.current.selectedUploadId).toBe('6')
+    expect(api.get).toHaveBeenCalledTimes(1)
+
+    // Calling refresh while disabled is a no-op and does not drop the cache.
+    await act(async () => {
+      await result.current.refresh()
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+
+    rerender({ enabled: true })
+    expect(result.current.resumes).toEqual(list)
+    expect(result.current.selectedUploadId).toBe('6')
     expect(api.get).toHaveBeenCalledTimes(1)
   })
 
@@ -144,7 +160,7 @@ describe('useStudentResumes', () => {
     expect(result.current.selectedUploadId).toBe('2')
   })
 
-  it('silently resets state on request failure', async () => {
+  it('preserves the loaded list and selection on a transient refresh failure', async () => {
     const list = [{ id: 9, label: 'Primary', is_primary: true }]
     api.get
       .mockResolvedValueOnce({ data: { resumes: list } })
@@ -160,8 +176,8 @@ describe('useStudentResumes', () => {
     })
 
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
-    expect(result.current.resumes).toEqual([])
-    expect(result.current.selectedUploadId).toBe('')
+    expect(result.current.resumes).toEqual(list)
+    expect(result.current.selectedUploadId).toBe('9')
   })
 
   it('reuses cached resumes across remounts within TTL without refetching', async () => {
@@ -200,8 +216,9 @@ describe('useStudentResumes', () => {
       await result.current.refresh()
     })
 
-    await waitFor(() => expect(result.current.selectedUploadId).toBe('2'))
-    expect(result.current.resumes).toEqual(updated)
+    // The user's existing selection (still present) is preserved across refresh.
+    await waitFor(() => expect(result.current.resumes).toEqual(updated))
+    expect(result.current.selectedUploadId).toBe('1')
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 

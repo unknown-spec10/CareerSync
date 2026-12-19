@@ -419,3 +419,28 @@ def test_export_parallel_storage_reads_faster_than_sequential_with_zero_db_hold_
     assert par_manifest["included_files"] == seq_manifest["included_files"]
     assert par_manifest["skipped_files"] == seq_manifest["skipped_files"]
     assert par_manifest["total_binary_bytes"] == seq_manifest["total_binary_bytes"]
+
+
+def test_export_reports_worker_read_errors_distinct_from_missing_objects(db_session, monkeypatch):
+    """Unexpected storage read failures surface as read_error, not not_found."""
+    user, uploads, _ = _seed_user_with_files(
+        db_session,
+        uploads_spec=[("resume_1.pdf", "resumes/1.pdf")],
+        avatar_key=None,
+    )
+
+    class _RaisingStorage:
+        def read_bytes_limited(self, remote_path: str, max_bytes: int):
+            raise RuntimeError("GCS timeout")
+
+    monkeypatch.setattr(account_lifecycle, "get_storage_client", lambda: _RaisingStorage())
+
+    spooled, _ = build_user_data_export_archive(db_session, user)
+    try:
+        with zipfile.ZipFile(spooled, "r") as zf:
+            manifest = json.loads(zf.read("manifest.json"))
+    finally:
+        spooled.close()
+
+    assert manifest["skipped_files"] == [{"file": "resume_1.pdf", "reason": "read_error"}]
+    assert manifest["total_binary_bytes"] == 0

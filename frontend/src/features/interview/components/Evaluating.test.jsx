@@ -156,8 +156,10 @@ describe('Evaluating sequential polling', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByText(/Evaluation failed/i)).toBeInTheDocument()
-    expect(screen.getByText(/Grading provider failed/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /Evaluation failed/i })).toBeInTheDocument()
+    expect(
+      screen.getByText('Grading provider failed. You can retry - your transcript and code are preserved.')
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Retry Evaluation/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
       'href',
@@ -400,8 +402,10 @@ describe('Evaluating sequential polling', () => {
     const notEndedHeading = screen.getByRole('heading', { level: 1, name: /Interview still in progress/i })
     expect(notEndedHeading).toHaveAttribute('tabindex', '-1')
     expect(notEndedHeading).toHaveFocus()
-    expect(notEndedHeading.closest('[role="status"]')).not.toBeNull()
+    // Single persistent live region (no duplicate role=status wrapper around the view).
+    expect(notEndedHeading.closest('[role="status"]')).toBeNull()
     const liveRegions = screen.getAllByRole('status')
+    expect(liveRegions).toHaveLength(1)
     expect(
       liveRegions.some((el) => el.getAttribute('aria-live') === 'polite' && el.textContent.includes('session is still active'))
     ).toBe(true)
@@ -447,7 +451,7 @@ describe('Evaluating sequential polling', () => {
       await Promise.resolve()
     })
 
-    const pendingHeading = screen.getByRole('heading', { level: 1, name: /Evaluating session/i })
+    const pendingHeading = screen.getByRole('heading', { level: 1, name: /Evaluating interview/i })
     expect(pendingHeading).toHaveFocus()
   })
 })

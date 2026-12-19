@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../../shared/api/api'
-import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
+import {
+  CACHE_KEYS,
+  fetchCachedQuery,
+  invalidate,
+  useCachedQuery,
+} from '../../../shared/hooks/useCachedQuery'
 import { fetchStudentResumes } from '../../../shared/hooks/useStudentResumes'
 import { getApiError } from '../../../shared/utils/apiError'
 
@@ -30,20 +35,25 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
   const [mutatingId, setMutatingId] = useState(null)
   const [generating, setGenerating] = useState(false)
 
-  const { data: cachedData, refetch } = useCachedQuery(
+  const { data: cachedData, error: cachedError } = useCachedQuery(
     CACHE_KEYS.studentResumes,
     fetchStudentResumes,
     { enabled }
   )
 
   useEffect(() => {
-    if (!enabled || !cachedData) return
+    if (!enabled) return
+    if (cachedError) {
+      setError(getApiError(cachedError, 'Unable to load your resume library.'))
+      return
+    }
+    if (!cachedData) return
     setResumes(sortResumes(cachedData.resumes))
     if (cachedData.maxResumes !== null) {
       setMaxResumes(cachedData.maxResumes)
     }
     setError('')
-  }, [enabled, cachedData])
+  }, [enabled, cachedData, cachedError])
 
   const refresh = useCallback(
     async ({ silent = false } = {}) => {
@@ -51,11 +61,16 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
       if (!silent) setLoading(true)
       invalidate(CACHE_KEYS.studentResumes)
       try {
-        const fetched = await refetch()
+        // fetchCachedQuery rejects with the original error (unlike refetch,
+        // which records the error and resolves undefined), so the API detail is
+        // preserved and the retry path also clears a previously stuck error.
+        const fetched = await fetchCachedQuery(
+          CACHE_KEYS.studentResumes,
+          fetchStudentResumes,
+          { force: true }
+        )
         if (!fetched) {
-          if (!silent) {
-            setError('Unable to load your resume library.')
-          }
+          if (!silent) setError('Unable to load your resume library.')
           return []
         }
         const items = sortResumes(fetched.resumes)
@@ -65,11 +80,16 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
         }
         setError('')
         return items
+      } catch (err) {
+        if (!silent) {
+          setError(getApiError(err, 'Unable to load your resume library.'))
+        }
+        return []
       } finally {
         if (!silent) setLoading(false)
       }
     },
-    [enabled, refetch]
+    [enabled]
   )
 
   const renameResume = useCallback(async (uploadId, label) => {

@@ -999,6 +999,112 @@ describe('MyApplicationsPage — board layout contract', () => {
     expect(deleteAlert).toHaveTextContent('Could not delete external role.')
   })
 
+  it('announces blocked closes while external create/detail save/delete are pending and clears them once finished', async () => {
+    let resolvePost
+    let resolvePatch
+    let resolveDelete
+    api.get.mockResolvedValue({
+      data: {
+        applications: [
+          {
+            application_id: 55,
+            is_external: true,
+            job_title: 'Staff Engineer',
+            company: 'Stripe',
+            status: 'interviewing',
+          },
+        ],
+      },
+    })
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve
+        })
+    )
+    api.patch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch = resolve
+        })
+    )
+    api.delete.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDelete = resolve
+        })
+    )
+
+    renderApplications()
+
+    // Add modal: Cancel click while creating stays open and announces the block.
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Backend Dev' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    const addSubmit = within(addDialog).getByRole('button', { name: 'Add Application' })
+    fireEvent.click(addSubmit)
+    await waitFor(() => expect(addSubmit).toHaveAttribute('aria-busy', 'true'))
+    const addCancel = within(addDialog).getByRole('button', { name: 'Cancel' })
+    addCancel.focus()
+    fireEvent.click(addCancel)
+    expect(addCancel).toHaveFocus()
+    expect(
+      within(addDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Submission in progress. Closing is paused'))
+    ).toBe(true)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    resolvePost({ data: { application_id: 999 } })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /add external job/i })).not.toBeInTheDocument()
+    )
+
+    // Detail modal: Cancel blocked while prompt answer is still pending.
+    const interviewingLane = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(interviewingLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    const detailSave = within(detailDialog).getByRole('button', { name: 'Save Changes' })
+    fireEvent.click(detailSave)
+    await waitFor(() => expect(detailSave).toHaveAttribute('aria-busy', 'true'))
+    const detailCancel = within(detailDialog).getByRole('button', { name: 'Cancel' })
+    fireEvent.click(detailCancel)
+    expect(
+      within(detailDialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Saving changes. Closing is paused'))
+    ).toBe(true)
+
+    resolvePatch({ data: {} })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Reopening shows a clean live region (the old blocked notice was cleared).
+    const laneAgain = await screen.findByRole('region', { name: 'Interviewing' })
+    fireEvent.click(within(laneAgain).getByRole('button', { name: /details & notes/i }))
+    const reopened = await screen.findByRole('dialog')
+    expect(
+      within(reopened)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Closing is paused'))
+    ).toBe(false)
+
+    // While deleting, submitting the detail form directly is a no-op.
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Delete' }))
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirmDialog = dialogs[dialogs.length - 1]
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1))
+    fireEvent.change(within(reopened).getByLabelText('Job Title'), {
+      target: { value: 'Changed While Deleting' },
+    })
+    fireEvent.submit(reopened.querySelector('form'))
+    expect(api.patch).toHaveBeenCalledTimes(1)
+
+    resolveDelete({ data: { status: 'success' } })
+    await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1))
+  })
+
   it('keeps Add Application and Save Changes focusable with aria-disabled/aria-busy and announces progress via LiveRegion without double-submitting', async () => {
     api.get.mockResolvedValue({
       data: {

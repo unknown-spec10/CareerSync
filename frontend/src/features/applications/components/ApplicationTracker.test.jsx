@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import ApplicationTracker, { mapStatusToColumn } from './ApplicationTracker'
+import ApplicationTracker, { formatInterviewDateTime, mapStatusToColumn } from './ApplicationTracker'
 
 // Same HTTP boundary convention as the rest of the suite: the shared api
 // module is mocked, never anything inside the component. The tracker is
@@ -37,7 +37,7 @@ const renderTracker = (props = {}) =>
 
 const lane = (name) => screen.getByRole('region', { name })
 
-describe('ApplicationTracker â€” lane mapping', () => {
+describe('ApplicationTracker — lane mapping', () => {
   it('maps every status the backend can store onto a lane, defaulting unknown values to Applied', () => {
     expect(mapStatusToColumn('applied')).toBe('applied')
     expect(mapStatusToColumn('reviewing')).toBe('interviewing')
@@ -96,7 +96,7 @@ describe('ApplicationTracker â€” lane mapping', () => {
   })
 })
 
-describe('ApplicationTracker â€” empty and loading states', () => {
+describe('ApplicationTracker — empty and loading states', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -106,8 +106,8 @@ describe('ApplicationTracker â€” empty and loading states', () => {
 
     expect(within(lane('Applied')).getByText('No applications yet')).toBeInTheDocument()
     expect(within(lane('Interviewing')).getByText('No active interviews')).toBeInTheDocument()
-    expect(within(lane('Offered')).getByText('No offers yet â€” keep going!')).toBeInTheDocument()
-    expect(within(lane('Rejected')).getByText('No rejections â€” great!')).toBeInTheDocument()
+    expect(within(lane('Offered')).getByText('No offers yet — keep going!')).toBeInTheDocument()
+    expect(within(lane('Rejected')).getByText('No rejections — great!')).toBeInTheDocument()
     expect(within(lane('Closed')).getByText('Nothing accepted or withdrawn yet')).toBeInTheDocument()
 
     expect(lane('Applied').querySelector('h4')).toBeNull()
@@ -124,12 +124,12 @@ describe('ApplicationTracker â€” empty and loading states', () => {
       // Each lane announces that it is loading and shows an unknown count
       // rather than a fabricated 0.
       expect(region).toHaveAttribute('aria-busy', 'true')
-      expect(within(region).getByText('â€”')).toBeInTheDocument()
+      expect(within(region).getByText('—')).toBeInTheDocument()
       // While loading, no lane falls through to its "nothing here" copy.
       expect(within(region).queryByText('No applications yet')).not.toBeInTheDocument()
       expect(within(region).queryByText('No active interviews')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No offers yet â€” keep going!')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No rejections â€” great!')).not.toBeInTheDocument()
+      expect(within(region).queryByText('No offers yet — keep going!')).not.toBeInTheDocument()
+      expect(within(region).queryByText('No rejections — great!')).not.toBeInTheDocument()
       expect(within(region).queryByText('Nothing accepted or withdrawn yet')).not.toBeInTheDocument()
     })
   })
@@ -144,7 +144,7 @@ describe('ApplicationTracker â€” empty and loading states', () => {
   })
 })
 
-describe('ApplicationTracker â€” status-change boundary', () => {
+describe('ApplicationTracker — status-change boundary', () => {
   let onOfferDecision
 
   beforeEach(() => {
@@ -423,7 +423,7 @@ describe('ApplicationTracker â€” status-change boundary', () => {
 
     const interviewing = lane('Interviewing')
     expect(within(interviewing).getByText('External')).toBeInTheDocument()
-    expect(within(interviewing).getByText('Interviewing â€¢ Dec 18')).toBeInTheDocument()
+    expect(within(interviewing).getByText('Interviewing • Dec 18')).toBeInTheDocument()
 
     const applied = lane('Applied')
     expect(within(applied).queryByText('External')).not.toBeInTheDocument()
@@ -505,7 +505,9 @@ describe('ApplicationTracker â€” status-change boundary', () => {
     renderTracker({ applications: timed })
 
     const interviewing = lane('Interviewing')
-    expect(within(interviewing).getByText(/Interviewing â€¢ Dec 20, /)).toBeInTheDocument()
+    // Naive backend timestamps are UTC; assert against the same local formatter so the test holds in any timezone.
+    const expectedInterviewLabel = `Interviewing • ${formatInterviewDateTime('2026-12-20T22:30:00')}`
+    expect(within(interviewing).getByText(expectedInterviewLabel)).toBeInTheDocument()
 
     const googleLink = within(interviewing).getByRole('link', {
       name: 'Add Frontend Engineer interview to Google Calendar',

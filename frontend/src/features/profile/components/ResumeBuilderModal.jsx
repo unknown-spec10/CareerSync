@@ -197,6 +197,12 @@ export default function ResumeBuilderModal({
     [template, label, setAsPrimary, tailoring]
   )
 
+  // Latest payload identity, updated on every render. Used to detect edits made
+  // while an in-flight preview was rendering so its result cannot clear the
+  // "changes since preview" hint.
+  const latestPayloadRef = useRef(currentPayload)
+  latestPayloadRef.current = currentPayload
+
   const markPreviewDirty = useCallback(() => {
     if (previewUrlRef.current) {
       setPreviewDirty(true)
@@ -210,9 +216,6 @@ export default function ResumeBuilderModal({
     },
     [markPreviewDirty]
   )
-
-  const trimmedSummaryDraft = summaryDraft.trim()
-  const isStarterDraft = isStarterTemplateSummary(summaryDraft)
 
   const handleTemplateSelect = (nextTemplateId) => {
     setTemplate(nextTemplateId)
@@ -231,26 +234,38 @@ export default function ResumeBuilderModal({
   const runPreview = useCallback(async () => {
     if (generating) return
     const reqId = ++previewRequestSeqRef.current
+    const requestedPayload = currentPayload
     setPreviewLoading(true)
     setPreviewError('')
 
-    const previewFn = onPreview || defaultPreviewRequest
-    const result = await previewFn(currentPayload)
+    try {
+      const previewFn = onPreview || defaultPreviewRequest
+      const result = await previewFn(requestedPayload)
 
-    if (reqId !== previewRequestSeqRef.current) return
+      if (reqId !== previewRequestSeqRef.current) return
 
-    setPreviewLoading(false)
-    if (result?.ok && result.blob) {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current)
+      if (result?.ok && result.blob) {
+        if (previewUrlRef.current) {
+          URL.revokeObjectURL(previewUrlRef.current)
+        }
+        const nextUrl = URL.createObjectURL(result.blob)
+        previewUrlRef.current = nextUrl
+        setPreviewUrl(nextUrl)
+        setPreviewPageCount(result.pageCount ?? null)
+        // If the user edited while this preview was rendering, the URL is
+        // already stale: keep the dirty marker instead of clearing it.
+        setPreviewDirty(requestedPayload !== latestPayloadRef.current)
+        setPreviewError('')
+      } else {
+        setPreviewError(result?.error || 'Could not render PDF preview.')
       }
-      const nextUrl = URL.createObjectURL(result.blob)
-      previewUrlRef.current = nextUrl
-      setPreviewUrl(nextUrl)
-      setPreviewPageCount(result.pageCount ?? null)
-      setPreviewDirty(false)
-    } else {
-      setPreviewError(result?.error || 'Could not render PDF preview.')
+    } catch (err) {
+      if (reqId !== previewRequestSeqRef.current) return
+      setPreviewError(getApiError(err, 'Could not render PDF preview.'))
+    } finally {
+      if (reqId === previewRequestSeqRef.current) {
+        setPreviewLoading(false)
+      }
     }
   }, [currentPayload, generating, onPreview])
 

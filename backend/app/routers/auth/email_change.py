@@ -20,6 +20,7 @@ from ...api_deps import get_db
 from ...auth import get_current_user, has_password, verify_password
 from ...config import settings
 from ...core.time import utcnow
+from ...db import User
 from ...schemas import EmailChangeConfirmRequest, EmailChangeRequest
 from ...utils import validate_email
 from ..deps import (
@@ -95,7 +96,6 @@ def _issue_email_change_code(
     notice, and an inert pending_email (no token/created_at) is stored so
     ``/me``, resend and confirm cannot act as an existence oracle.
     """
-    from ...db import User
     from ...email_verification import (
         generate_verification_code,
         send_email_change_code_email,

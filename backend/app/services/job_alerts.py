@@ -140,9 +140,7 @@ def job_matches_search_criteria(
             else None
         )
         candidates = (job.title, job.description, company_name, skills_text)
-        substring_match = any(
-            text is not None and q_lower in text.lower() for text in candidates
-        )
+        substring_match = any(text is not None and q_lower in text.lower() for text in candidates)
         if not substring_match:
             skill_tokens = _parse_skill_tokens(q_clean) if "," in q_clean else []
             if not (

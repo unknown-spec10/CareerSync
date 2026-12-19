@@ -211,6 +211,32 @@ export function escapeIcsText(value) {
     .replace(/,/g, '\\,')
 }
 
+/**
+ * Fold one iCalendar content line to <= 75 UTF-8 octets (RFC 5545 3.1).
+ * Continuation lines begin with a single space which counts toward the limit.
+ */
+export function foldIcsLine(line) {
+  const text = String(line ?? '')
+  const encoder = new TextEncoder()
+  if (encoder.encode(text).length <= 75) return text
+  const parts = []
+  let current = ''
+  let currentBytes = 0
+  for (const ch of text) {
+    const chBytes = encoder.encode(ch).length
+    if (currentBytes + chBytes > 75) {
+      parts.push(current)
+      current = ` ${ch}`
+      currentBytes = 1 + chBytes
+    } else {
+      current += ch
+      currentBytes += chBytes
+    }
+  }
+  if (current) parts.push(current)
+  return parts.join('\r\n')
+}
+
 function buildEventMetadata(application) {
   const roleTitle = String(application?.job_title || application?.title || 'Interview').trim() || 'Interview'
   const company = String(application?.company || application?.company_name || '').trim()
@@ -301,7 +327,7 @@ export function buildInterviewIcs(application, now = new Date()) {
   }
 
   lines.push('END:VEVENT', 'END:VCALENDAR')
-  return `${lines.join('\r\n')}\r\n`
+  return `${lines.map(foldIcsLine).join('\r\n')}\r\n`
 }
 
 function slugifyFilenamePart(value) {
@@ -344,7 +370,7 @@ export function downloadInterviewIcs(application) {
  *   scheduled `today`, `tomorrow`, or `within-48h`.
  * - Keeps static `interviewing-status:${appKey}` when `interview_date` is absent
  *   or more than 48 hours away.
- * - Returns null when a scheduled interview is already in the past.
+ * - Falls back to the same static `interviewing-status:${appKey}` notice after the date passes.
  */
 export function buildInterviewReminder(app, appKey, now = new Date()) {
   const roleTitle = app?.job_title || app?.job?.title || 'Job'
@@ -363,7 +389,15 @@ export function buildInterviewReminder(app, appKey, now = new Date()) {
   }
 
   if (isInterviewInPast(app.interview_date, now)) {
-    return null
+    // After the date passes the bucketed reminder falls back to the honest
+    // static status notice instead of dropping the bell item silently.
+    return {
+      id: `interviewing-status:${appKey}`,
+      title: 'Interview Scheduled',
+      body: `Status updated to "Interviewing" for ${roleTitle}.`,
+      type: 'interview',
+      action: 'applications',
+    }
   }
 
   const todayKey = formatLocalDateKey(now)

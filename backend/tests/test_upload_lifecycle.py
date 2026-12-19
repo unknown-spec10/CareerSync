@@ -1004,7 +1004,9 @@ def test_store_upload_releases_db_tx_before_storage_io(env, monkeypatch):
 
     # Mark parse accepted and verify duplicate branch still serializes cleanly without
     # DetachedInstanceError.
-    applicant = db.query(Applicant).filter_by(applicant_id=first.json()["applicant_id"]).one()
+    applicant = db.scalars(
+        select(Applicant).filter_by(applicant_id=first.json()["applicant_id"])
+    ).one()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -1025,6 +1027,45 @@ def test_store_upload_releases_db_tx_before_storage_io(env, monkeypatch):
     assert dup_body["applicant_id"] == first.json()["applicant_id"]
     assert dup_body["upload_id"] is not None
     assert dup_body["existing_created_at"] is not None
+
+
+def test_duplicate_upload_releases_db_tx_before_storage_delete(env, monkeypatch):
+    """The duplicate branch must not hold a DB transaction across delete I/O."""
+    db = env["db"]
+    observed: list[bool] = []
+    real_delete = uploads._delete_objects
+
+    def _wrapped_delete(*args, **kwargs):
+        observed.append(db.in_transaction())
+        return real_delete(*args, **kwargs)
+
+    monkeypatch.setattr(uploads, "_delete_objects", _wrapped_delete)
+    _as(env, STUDENT_A)
+    first = _upload_named(env, "cv_dup.pdf", PDF_BYTES)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "ok"
+
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
+    db.add(
+        LLMParsedRecord(
+            applicant_id=applicant.id,
+            raw_llm_output={"canned": True},
+            normalized={"skills": []},
+            parse_status="accepted",
+        )
+    )
+    db.commit()
+
+    # Same bytes under a new filename: storage writes a second object, then the
+    # duplicate shortcut deletes that aborted copy.
+    duplicate = _upload_named(env, "cv_dup_retry.pdf", PDF_BYTES)
+    assert duplicate.status_code == 200, duplicate.text
+    assert duplicate.json()["status"] == "duplicate"
+    assert observed, "_delete_objects was not invoked for the duplicate upload"
+    assert all(in_tx is False for in_tx in observed), (
+        f"_delete_objects ran with an open DB transaction: {observed}"
+    )
 
 
 def test_concurrent_store_upload_does_not_exhaust_bounded_pool(tmp_path, monkeypatch):
@@ -1118,7 +1159,6 @@ def test_concurrent_store_upload_does_not_exhaust_bounded_pool(tmp_path, monkeyp
     assert results[STUDENT_B].duplicate is False
 
     with BoundedSession() as verify_db:
-        assert verify_db.query(Applicant).count() == 2
-        assert verify_db.query(Upload).count() == 2
+        assert verify_db.scalar(select(func.count()).select_from(Applicant)) == 2
+        assert verify_db.scalar(select(func.count()).select_from(Upload)) == 2
     bounded_engine.dispose()
-

@@ -468,12 +468,23 @@ def _normalize_study_days(value: list[str] | None) -> list[str] | None:
     return [day for day in _CANONICAL_STUDY_DAYS if day in normalized]
 
 
+def _validate_target_completion_date(value: date | None) -> date | None:
+    if value is not None and value < datetime.now(UTC).date():
+        raise ValueError("Target completion date cannot be in the past")
+    return value
+
+
 class LearningPathScheduleUpdate(BaseModel):
     """Set or update target completion date, preferred study days, and weekly study hours."""
 
     target_completion_date: date | None = None
     weekly_study_hours: int | None = Field(None, ge=1, le=60)
     preferred_study_days: list[str] | None = None
+
+    @field_validator("target_completion_date")
+    @classmethod
+    def _validate_target_date(cls, value: date | None) -> date | None:
+        return _validate_target_completion_date(value)
 
     @field_validator("preferred_study_days")
     @classmethod
@@ -506,6 +517,11 @@ class LearningPathGenerateRequest(BaseModel):
     target_completion_date: date | None = None
     weekly_study_hours: int | None = Field(None, ge=1, le=60)
     preferred_study_days: list[str] | None = None
+
+    @field_validator("target_completion_date")
+    @classmethod
+    def _validate_target_date(cls, value: date | None) -> date | None:
+        return _validate_target_completion_date(value)
 
     @field_validator("preferred_study_days")
     @classmethod
@@ -813,7 +829,15 @@ class ResumeGenerateOverrides(BaseModel):
             cleaned.append(key)
         return cleaned
 
-    @field_validator("skills", "projects", "certifications")
+    @field_validator(
+        "personal",
+        "skills",
+        "education",
+        "experience",
+        "projects",
+        "certifications",
+        mode="before",
+    )
     @classmethod
     def _bound_override_items(cls, value):
         if value is None:

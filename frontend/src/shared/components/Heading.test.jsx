@@ -18,6 +18,7 @@ describe('Heading', () => {
     ['subsection', 'font-bold text-ink'],
   ])('applies the "%s" visual variant classes', (variant, expectedClass) => {
     render(
+      // eslint-disable-next-line no-restricted-syntax -- parameterized test of every literal variant
       <Heading level={2} variant={variant}>
         Styled Title
       </Heading>
@@ -61,6 +62,21 @@ describe('Heading', () => {
       expect(() => render(<Heading level={0}>Invalid</Heading>)).toThrow(RangeError)
       expect(() => render(<Heading level={7}>Invalid</Heading>)).toThrow(RangeError)
       expect(() => render(<Heading>Missing</Heading>)).toThrow(RangeError)
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('throws at runtime when a dynamic level receives variant="section"', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const DynamicHeading = ({ level }) => (
+      // eslint-disable-next-line no-restricted-syntax -- intentionally testing runtime RangeError with a dynamic level
+      <Heading level={level} variant="section">
+        Dynamic
+      </Heading>
+    )
+    try {
+      expect(() => render(<DynamicHeading level={4} />)).toThrow(RangeError)
     } finally {
       errorSpy.mockRestore()
     }

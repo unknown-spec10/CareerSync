@@ -250,7 +250,7 @@ export default function ApplyReviewModal({
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
-            {...cancelAction.getButtonProps({ onClick: handleRequestClose })}
+            {...cancelAction.getButtonProps({ onClick: handleRequestClose, onBlocked: handleRequestClose })}
             className="app-btn-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           >
             Cancel

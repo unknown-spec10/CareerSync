@@ -706,6 +706,39 @@ describe('LearningPathPage — honest media CTA contract', () => {
     expect(screen.getByText('quantum telepathy')).toBeInTheDocument()
   })
 
+  it('rejects a past target completion date before calling PATCH /schedule', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'in_progress',
+        progress_percentage: 0,
+        completed_items: [],
+        topics_outline: [{ week: 'Week 1', skill_focus: 'Cache', action: 'Read' }],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+        target_completion_date: null,
+        weekly_study_hours: null,
+        preferred_study_days: null,
+        pacing_status: null,
+        milestone_due_dates: {},
+        matched_interviews: [],
+      },
+    })
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'DSA Path' })
+
+    const dateInput = screen.getByLabelText(/target completion date/i)
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+    await user.type(dateInput, yesterday)
+    await user.click(screen.getByRole('button', { name: /save pace/i }))
+
+    expect(api.patch).not.toHaveBeenCalled()
+  })
+
   it('opens a confirmation modal when Mark Finished is clicked with unchecked items remaining', async () => {
     const user = userEvent.setup()
     api.get.mockResolvedValueOnce({

@@ -152,11 +152,23 @@ export default [
           selector: 'JSXOpeningElement[name.name=/^h[2-6]$/] JSXAttribute[name.name="className"] TemplateElement[value.raw=/(^|\\s)app-page-title(\\s|$)/]',
           message: 'Do not apply .app-page-title to raw h2-h6 — use <Heading level={1} variant="page"> for page titles, or <Heading level={2} variant="page"> when the page already has an h1.',
         },
+        {
+          selector: 'JSXOpeningElement[name.name=/^h[1-6]$/] JSXAttribute[name.name="className"] JSXExpressionContainer:not(:has(Literal)):not(:has(TemplateElement))',
+          message: 'Do not pass a dynamic className to raw headings - use <Heading> so page/section styling and heading-level guardrails stay enforceable.',
+        },
         // Static companion to Heading.jsx's runtime RangeError for
         // variant="section" on level >= 3.
         {
           selector: 'JSXOpeningElement[name.name="Heading"]:has(JSXAttribute[name.name="variant"] Literal[value="section"]):has(JSXAttribute[name.name="level"] JSXExpressionContainer > Literal[value>=3])',
           message: 'Do not pass variant="section" to <Heading level={3..6}> — reserve variant="section" for level 2 page sections.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name="Heading"] JSXAttribute[name.name="variant"] JSXExpressionContainer',
+          message: 'Pass a literal variant to <Heading> so the page/section guardrail can be enforced (a dynamic variant can bypass the level check).',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name="Heading"]:has(JSXAttribute[name.name="variant"] Literal[value="section"]):has(JSXAttribute[name.name="level"] JSXExpressionContainer):not(:has(JSXAttribute[name.name="level"] JSXExpressionContainer Literal))',
+          message: 'Use a literal level={2} with <Heading variant="section"> - dynamic levels can bypass the section-vs-page guardrail.',
         },
       ],
     },

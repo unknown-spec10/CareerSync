@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react'
+import { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
@@ -33,7 +33,7 @@ import {
   serializeInterviewDateTime,
   toDateInputValue,
   toTimeInputValue,
-} from '../utils/calendarExport'
+} from '../../../shared/utils/calendarExport'
 
 const SOURCE_FILTERS = [
   { id: 'all', label: 'All' },
@@ -421,7 +421,7 @@ export default function MyApplicationsPage() {
 
   const handleSaveDetails = async (e) => {
     e.preventDefault()
-    if (!detailTarget || savingDetails || detailCoverGenerating) return
+    if (!detailTarget || savingDetails || deletingExternal || detailCoverGenerating) return
     const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
 
     const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
@@ -550,6 +550,15 @@ export default function MyApplicationsPage() {
   const detailModalLiveMessage =
     (detailModalBusy ? detailCloseBlockedMessage : '') ||
     (savingDetails ? 'Saving application details…' : '')
+
+  // Clear blocked-close notices once the work that blocked closing finishes so
+  // a stale message is not re-announced when the modal is reopened.
+  useEffect(() => {
+    if (!addModalBusy) setAddCloseBlockedMessage('')
+  }, [addModalBusy])
+  useEffect(() => {
+    if (!detailModalBusy) setDetailCloseBlockedMessage('')
+  }, [detailModalBusy])
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
@@ -873,7 +882,7 @@ export default function MyApplicationsPage() {
           <div className="flex items-center justify-end gap-3">
             <button
               type="button"
-              {...addCancelAction.getButtonProps({ onClick: handleCloseAddModal })}
+              {...addCancelAction.getButtonProps({ onClick: handleCloseAddModal, onBlocked: handleCloseAddModal })}
               className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
             >
               Cancel
@@ -955,7 +964,7 @@ export default function MyApplicationsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                {...detailCancelAction.getButtonProps({ onClick: handleCloseDetails })}
+                {...detailCancelAction.getButtonProps({ onClick: handleCloseDetails, onBlocked: handleCloseDetails })}
                 className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 Cancel

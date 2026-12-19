@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -160,7 +160,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -251,6 +251,23 @@ def test_schedule_patch_validation_ownership_and_deleted_guards(env):
         .status_code
         == 422
     )
+    past_date = (utcnow().date() - datetime.timedelta(days=1)).isoformat()
+    past_resp = env["client"].patch(
+        f"/api/learning-paths/{path.id}/schedule",
+        json={"target_completion_date": past_date},
+    )
+    assert past_resp.status_code == 422
+    # Today (UTC) is allowed; yesterday is rejected.
+    today_resp = env["client"].patch(
+        f"/api/learning-paths/{path.id}/schedule",
+        json={"target_completion_date": utcnow().date().isoformat()},
+    )
+    assert today_resp.status_code == 200, today_resp.text
+    past_gen = env["client"].post(
+        "/api/learning-paths/generate",
+        json={"target_role": "Backend Engineer", "target_completion_date": past_date},
+    )
+    assert past_gen.status_code == 422
 
     # Another student's path -> 404
     assert (

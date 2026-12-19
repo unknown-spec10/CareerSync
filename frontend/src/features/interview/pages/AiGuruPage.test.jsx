@@ -306,6 +306,37 @@ describe('AiGuruPage — layout and naming contract', () => {
     ])
   })
 
+  it('omits the clickable-score hint when entries carry no debrief url', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...profilePayload,
+        technical_skills: {
+          'Code Quality': {
+            level: 'Strong',
+            score_history: [0.8],
+            entries: [
+              {
+                score: 0.8,
+                session_id: 'sess-101',
+                mode: 'coding',
+                problem_title: 'Rate Limiter',
+                completed_at: '2026-12-18T10:00:00',
+              },
+            ],
+            trend_summary: 'Improving.',
+          },
+        },
+      },
+    })
+
+    renderAiGuru()
+
+    const card = (await screen.findByText('Code Quality')).closest('article')
+    expect(within(card).getByText('80%')).toBeInTheDocument()
+    expect(within(card).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Click any score/i)).not.toBeInTheDocument()
+  })
+
   it('renders static non-clickable chips for skills without verified rubric entries', async () => {
     api.get.mockResolvedValueOnce({
       data: {

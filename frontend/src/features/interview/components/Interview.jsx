@@ -1125,7 +1125,7 @@ export default function Interview({
                       getSceneJson={iv.getWhiteboardScene}
                       registerFlush={iv.registerWhiteboardFlush}
                       onChange={iv.onWhiteboardChange}
-                      disabled={isPaused || isWrapUp}
+                      disabled={isLocked}
                     />
                   </Suspense>
                 </TabPanel>

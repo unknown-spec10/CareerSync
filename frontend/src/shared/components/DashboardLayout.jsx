@@ -20,7 +20,7 @@ import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
-import { buildInterviewReminder } from '../../features/applications/utils/calendarExport'
+import { buildInterviewReminder } from '../utils/calendarExport'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
@@ -135,6 +135,7 @@ export default function DashboardLayout({ children }) {
   // The stored session user paints the first frame; the shared `user` query
   // below refreshes it from /api/auth/me.
   const [user, setUser] = useState(() => secureStorage.getItem('user'))
+  const [reminderNow, setReminderNow] = useState(() => new Date())
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -255,14 +256,38 @@ export default function DashboardLayout({ children }) {
   // the key explicitly instead of waiting for a tick.
   useEffect(() => {
     if (!isStudent) return undefined
+    let midnightTimer = null
+    const scheduleMidnightRefresh = () => {
+      const now = new Date()
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        0,
+        50
+      )
+      midnightTimer = setTimeout(() => {
+        setReminderNow(new Date())
+        scheduleMidnightRefresh()
+      }, Math.max(1000, nextMidnight.getTime() - now.getTime()))
+    }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
+        // Re-derive date-bucketed interview reminders against the current wall
+        // clock when the tab is restored (crossing midnight while hidden).
+        setReminderNow(new Date())
         refetchCredits()
         refetchNotifications()
       }
     }
+    scheduleMidnightRefresh()
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      if (midnightTimer) clearTimeout(midnightTimer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }, [isStudent, refetchCredits, refetchNotifications])
 
   // Primitive inputs for the bell. Depend on values, never objects: a cached
@@ -366,7 +391,7 @@ export default function DashboardLayout({ children }) {
     interviewingApps.forEach((interviewing, index) => {
       const appKey =
         interviewing.application_id ?? interviewing.id ?? interviewing.job_id ?? index
-      const reminder = buildInterviewReminder(interviewing, appKey)
+      const reminder = buildInterviewReminder(interviewing, appKey, reminderNow)
       if (reminder) {
         derivedList.push(reminder)
       }
@@ -406,6 +431,7 @@ export default function DashboardLayout({ children }) {
     applicationsList,
     serverJobAlerts,
     serverUnreadAlertsCount,
+    reminderNow,
   ])
 
   const markNotificationsSeen = () => {
@@ -427,6 +453,7 @@ export default function DashboardLayout({ children }) {
   }
 
   const {
+    isOpen: notificationsPanelOpen,
     close: closeNotificationsPanel,
     triggerProps: notificationTriggerProps,
     panelProps: notificationPanelProps,
@@ -435,6 +462,21 @@ export default function DashboardLayout({ children }) {
     label: 'Notifications',
     onOpen: markNotificationsSeen,
   })
+
+  // Clear any previous status announcement when the panel opens so a repeated
+  // Mark read action can be announced again from a clean live region.
+  useEffect(() => {
+    if (notificationsPanelOpen) setNotificationStatusMessage('')
+  }, [notificationsPanelOpen])
+
+  const announceNotificationStatus = (message) => {
+    // Toggle through empty first so clicking Mark read repeatedly still causes
+    // a DOM text change and is re-announced by assistive technology.
+    setNotificationStatusMessage('')
+    queueMicrotask(() => {
+      setNotificationStatusMessage(message)
+    })
+  }
 
   const handleNotificationClick = (notif) => {
     closeNotificationsPanel({ restoreFocus: false })
@@ -792,7 +834,7 @@ export default function DashboardLayout({ children }) {
                             const hadNotifications = notifications.length > 0
                             setNotifications([])
                             markNotificationsSeen()
-                            setNotificationStatusMessage(
+                            announceNotificationStatus(
                               hadNotifications
                                 ? 'All notifications marked as read.'
                                 : 'Notifications are already cleared.'
@@ -876,6 +918,7 @@ export default function DashboardLayout({ children }) {
 
                 return (
                   <div
+                    role="img"
                     aria-label={user.name || user.email || 'Account'}
                     className="flex select-none items-center gap-xs rounded-card"
                   >

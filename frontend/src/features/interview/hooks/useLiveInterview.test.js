@@ -1203,6 +1203,90 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     })
   })
 
+  it('rejects whiteboard/code edits while pause is awaiting and flushes pending strokes first', async () => {
+    let resolveSnapshot
+    api.post.mockResolvedValue({
+      data: { session_id: 'sess-9', status: 'paused', remaining_sec: 2500 },
+    })
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSnapshot = resolve
+        })
+    )
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('active'),
+        mode: 'discussion',
+        language: 'notes',
+        initial_code: {},
+        code: 'notes',
+        whiteboard: { scene_json: '', summary: '', element_count: 0 },
+      })
+    })
+
+    let pendingScene = null
+    act(() => {
+      result.current.registerWhiteboardFlush(() => {
+        if (!pendingScene) return
+        const next = pendingScene
+        pendingScene = null
+        result.current.onWhiteboardChange(next.sceneJson, next.summary, next.elementCount)
+      })
+    })
+
+    pendingScene = {
+      sceneJson: '{"version":1,"elements":[{"id":"before-pause","type":"rectangle"}]}',
+      summary: 'Components: Queue',
+      elementCount: 1,
+    }
+    act(() => {
+      result.current.onCodeChange('draft = 1')
+    })
+
+    let pausePromise
+    act(() => {
+      pausePromise = result.current.pauseSession()
+    })
+    expect(result.current.interactionLocked).toBe(true)
+    expect(result.current.pauseBusy).toBe(true)
+
+    // Late stroke drawn while the pause snapshot request is still in flight must
+    // be ignored so it cannot be dropped after /pause locks the workspace.
+    act(() => {
+      result.current.onCodeChange('dropped = 2')
+      result.current.onWhiteboardChange(
+        '{"version":1,"elements":[{"id":"during-pause","type":"rectangle"}]}',
+        'Components: Late',
+        1
+      )
+    })
+    expect(result.current.getCode('notes') ?? result.current.getCode()).toBe('draft = 1')
+
+    await act(async () => {
+      resolveSnapshot({ data: { ok: true } })
+      await Promise.resolve()
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+      events: [
+        expect.objectContaining({ type: 'CODE_SNAPSHOT', code: 'draft = 1' }),
+        {
+          type: 'WHITEBOARD_SNAPSHOT',
+          scene_json: '{"version":1,"elements":[{"id":"before-pause","type":"rectangle"}]}',
+          summary: 'Components: Queue',
+          element_count: 1,
+        },
+      ],
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/pause')
+    await act(async () => {
+      await pausePromise
+    })
+    expect(result.current.paused).toBe(true)
+    expect(result.current.pauseBusy).toBe(false)
+  })
+
   it('persists selectLanguage to local draft and CODE_SNAPSHOT and restores language on reload before snapshot lands', async () => {
     vi.useFakeTimers()
     try {

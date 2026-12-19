@@ -724,6 +724,89 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.bg-error')).not.toBeInTheDocument()
   })
 
+  it('re-buckets interview reminders across midnight without a reload', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 19, 23, 59, 50))
+    try {
+      mockStudentServer({
+        credits: { current_credits: 60, weekly_limit: 60 },
+        applications: [
+          {
+            application_id: 301,
+            job_id: 1,
+            status: 'interviewing',
+            job_title: 'Backend Engineer',
+            company: 'Acme',
+            interview_date: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+          },
+        ],
+      })
+      renderLayoutWithPath()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const bell = screen.getByRole('button', { name: /notifications/i })
+      await act(async () => bell.click())
+      const panel = document.getElementById('notifications-panel')
+      expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(within(panel).getByRole('button', { name: /interview today/i })).toBeInTheDocument()
+      expect(within(panel).queryByRole('button', { name: /interview tomorrow/i })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes date-bucketed reminders and shared reads on visibilitychange', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 19, 23, 59, 50))
+    try {
+      mockStudentServer({
+        credits: { current_credits: 60, weekly_limit: 60 },
+        applications: [
+          {
+            application_id: 302,
+            job_id: 1,
+            status: 'interviewing',
+            job_title: 'Platform Engineer',
+            company: 'Globex',
+            interview_date: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+          },
+        ],
+      })
+      renderLayoutWithPath()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const bell = screen.getByRole('button', { name: /notifications/i })
+      await act(async () => bell.click())
+      const panel = document.getElementById('notifications-panel')
+      expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toBeInTheDocument()
+      const creditReadsBefore = creditsCalls()
+
+      // The tab was hidden across midnight; becoming visible re-derives reminders
+      // against the new wall clock and refetches the shared wallet.
+      vi.setSystemTime(new Date(2026, 11, 20, 0, 10, 0))
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(within(panel).getByRole('button', { name: /interview today/i })).toBeInTheDocument()
+      expect(creditsCalls()).toBeGreaterThan(creditReadsBefore)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('falls back to in-memory seen state when localStorage throws', async () => {
     const origGetItem = Storage.prototype.getItem
     const origSetItem = Storage.prototype.setItem
@@ -1521,6 +1604,20 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     )
     expect(markReadBtn).toHaveFocus()
     expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
+
+    // Repeated Mark read re-announces the cleared state and keeps focus.
+    const clearedText = liveRegion.textContent
+    await act(async () => {
+      fireEvent.click(markReadBtn)
+      await Promise.resolve()
+    })
+    expect(liveRegion).toHaveTextContent(clearedText)
+    expect(markReadBtn).toHaveFocus()
+
+    // Closing and reopening the panel resets the live-region message.
+    await act(async () => bell.click())
+    await act(async () => bell.click())
+    expect(liveRegion).toHaveTextContent('')
   })
 })
 
@@ -1560,6 +1657,6 @@ describe('DashboardLayout header avatar trigger', () => {
     )
     expect(screen.queryByRole('button', { name: /open profile settings/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /open admin dashboard/i })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Hannah')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Hannah' })).toBeInTheDocument()
   })
 })

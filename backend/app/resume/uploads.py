@@ -365,6 +365,10 @@ async def store_upload(
         # A retry with a new filename writes a second object before the duplicate
         # policy short-circuits; the prior row is the one the app references.
         prior_path = getattr(duplicate.upload, "storage_path", None)
+        # _resolve_duplicate performed a read-only lookup. Release its transaction
+        # before object-storage deletion so no pooled DB connection is held across
+        # storage I/O.
+        db.rollback()
         if prior_path and prior_path != files.storage_path:
             await asyncio.to_thread(_delete_objects, storage_client, [files.storage_path])
         return duplicate

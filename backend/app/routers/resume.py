@@ -88,15 +88,14 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
     Extension-only validation accepts a renamed executable. PDF and DOCX have
     cheap structural signatures; DOCX is a ZIP, so its declared uncompressed
     sizes are checked before the parser ever expands ``word/document.xml``.
+    PDF page-count inspection may parse page trees, so callers enforce it via
+    ``_enforce_pdf_page_limit_off_loop`` (async routes) or the sync helper in the
+    LinkedIn import route instead of doing it on the event loop here.
     Returns a human-readable reason, or ``None`` when the content is acceptable.
     """
     if extension == ".pdf":
         if not content.startswith(b"%PDF-"):
             return "not a PDF (missing %PDF- header)"
-        try:
-            validate_pdf_page_count_bounded(content, max_pages=MAX_PDF_PAGES)
-        except PdfTooLargeError as exc:
-            return str(exc)
         return None
 
     if extension == ".docx":
@@ -130,6 +129,17 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
         return None
 
     return "unsupported extension"
+
+
+def _pdf_page_limit_detail() -> str:
+    return f"Resume PDF exceeds the limit of {MAX_PDF_PAGES} pages. Upload a shorter resume."
+
+
+async def _enforce_pdf_page_limit_off_loop(content: bytes) -> None:
+    try:
+        await asyncio.to_thread(validate_pdf_page_count_bounded, content, max_pages=MAX_PDF_PAGES)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
 
 
 @router.post("/upload")
@@ -180,6 +190,8 @@ async def upload_resume(
             status_code=400,
             detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
         )
+    if file_ext == ".pdf":
+        await _enforce_pdf_page_limit_off_loop(content)
     await resume.seek(0)
 
     if marksheets:
@@ -208,6 +220,8 @@ async def upload_resume(
                     status_code=400,
                     detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
                 )
+            if marksheet_ext == ".pdf":
+                await _enforce_pdf_page_limit_off_loop(marksheet_content)
             await marksheet.seek(0)
 
     resolved_label = label if isinstance(label, str) else None
@@ -370,6 +384,12 @@ def import_linkedin_pdf(
             status_code=400,
             detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
         )
+    # This route is a sync def (runs in FastAPI's worker threadpool), so the
+    # bounded page-count parse does not block the event loop here.
+    try:
+        validate_pdf_page_count_bounded(content, max_pages=MAX_PDF_PAGES)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
 
     resolved_template = (template or "classic").strip().lower()
     if resolved_template not in VALID_TEMPLATES:
@@ -381,7 +401,7 @@ def import_linkedin_pdf(
     try:
         imported_normalized = parse_linkedin_pdf_bytes(content)
     except PdfTooLargeError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -603,9 +623,7 @@ async def parse_applicant(
     if oversized_pages is not None:
         raise HTTPException(
             status_code=413,
-            detail=(
-                f"Resume PDF exceeds the limit of {MAX_PDF_PAGES} pages. Upload a shorter resume."
-            ),
+            detail=_pdf_page_limit_detail(),
         )
 
     # Async-first parsing: queue worker task and return immediately.

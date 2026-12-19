@@ -58,6 +58,34 @@ describe('ESLint heading hierarchy guardrails (no-restricted-syntax)', () => {
     expect(badHeadingMsgs[0].message).toMatch(/variant="section"/i)
   })
 
+  it('rejects dynamic class expressions that bypass heading-level guardrails', async () => {
+    const dynamicSectionH3 = await lintSnippet(
+      'export function BadDynamic({ cls }) { return <h3 className={cls}>Section</h3> }\n'
+    )
+    expect(dynamicSectionH3).toHaveLength(1)
+    expect(dynamicSectionH3[0].message).toMatch(/dynamic className/i)
+
+    const dynamicPageH2 = await lintSnippet(
+      'export function BadPage({ cls }) { return <h2 className={cls}>Page</h2> }\n'
+    )
+    expect(dynamicPageH2).toHaveLength(1)
+    expect(dynamicPageH2[0].message).toMatch(/dynamic className/i)
+  })
+
+  it('rejects dynamic Heading variant or dynamic level with variant="section"', async () => {
+    const dynamicVariant = await lintSnippet(
+      'import Heading from "../../shared/components/Heading"\nexport function BadVariant({ v }) { return <Heading level={2} variant={v}>Title</Heading> }\n'
+    )
+    expect(dynamicVariant).toHaveLength(1)
+    expect(dynamicVariant[0].message).toMatch(/literal variant/i)
+
+    const dynamicLevel = await lintSnippet(
+      'import Heading from "../../shared/components/Heading"\nexport function BadLevel({ l }) { return <Heading level={l} variant="section">Title</Heading> }\n'
+    )
+    expect(dynamicLevel).toHaveLength(1)
+    expect(dynamicLevel[0].message).toMatch(/literal level=\{2\}/i)
+  })
+
   it('allows valid h1/h2 classes, Heading variants, and documented modal h3 exceptions', async () => {
     const validH1 = await lintSnippet(
       'export function GoodH1() { return <h1 className="app-page-title mb-4">Page</h1> }\n'

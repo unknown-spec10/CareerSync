@@ -8,45 +8,45 @@ import { useCallback } from 'react'
  * (blocking duplicate clicks and `type="submit"` form submissions across
  * browsers without ejecting keyboard focus to `document.body`).
  */
-export function useBusyAction(busy, { disabled = false } = {}) {
+export function useBusyAction(busy, { disabled = false, onBlocked = null } = {}) {
   const isBusy = Boolean(busy)
   const isBlocked = isBusy || Boolean(disabled)
 
+  const handleBlocked = useCallback(
+    (event, blockedHandler) => {
+      event?.preventDefault?.()
+      event?.stopPropagation?.()
+      ;(blockedHandler || onBlocked)?.(event)
+    },
+    [onBlocked]
+  )
+
   const guard = useCallback(
-    (handler) => (event) => {
+    (handler, { onBlocked: blockedHandler } = {}) => (event) => {
       if (isBlocked) {
-        event?.preventDefault?.()
-        event?.stopPropagation?.()
+        handleBlocked(event, blockedHandler)
         return
       }
       return handler?.(event)
     },
-    [isBlocked]
+    [handleBlocked, isBlocked]
   )
 
   const getButtonProps = useCallback(
-    ({ onClick, ...rest } = {}) => ({
+    ({ onClick, onBlocked: blockedHandler, ...rest } = {}) => ({
       ...rest,
       'aria-disabled': isBlocked ? 'true' : undefined,
       'aria-busy': isBusy ? 'true' : undefined,
       onClick: (event) => {
         if (isBlocked) {
-          event?.preventDefault?.()
-          event?.stopPropagation?.()
+          handleBlocked(event, blockedHandler)
           return
         }
         onClick?.(event)
       },
     }),
-    [isBlocked, isBusy]
+    [handleBlocked, isBlocked, isBusy]
   )
 
-  return {
-    busy: isBusy,
-    disabled: isBlocked,
-    ariaDisabled: isBlocked ? 'true' : undefined,
-    ariaBusy: isBusy ? 'true' : undefined,
-    guard,
-    getButtonProps,
-  }
+  return { guard, getButtonProps }
 }

@@ -32,7 +32,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .auth import has_password
-from .config import resolve_storage_path, settings
+from .config import (
+    EXPORT_SPOOL_THRESHOLD_BYTES,
+    EXPORT_STORAGE_READ_WORKERS,
+    MAX_EXPORT_ARCHIVE_BYTES,
+    MAX_EXPORT_FILE_BYTES,
+    resolve_storage_path,
+    settings,
+)
 from .core.storage import StorageObjectTooLarge, get_storage_client
 from .core.time import utcnow
 from .db import (
@@ -59,13 +66,6 @@ from .routers.media import avatar_object_key
 from .utils import sanitize_filename
 
 logger = logging.getLogger(__name__)
-
-# Size guardrails for on-demand ZIP data exports so large resume sets cannot
-# exhaust single-instance memory.
-MAX_EXPORT_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB per stored binary file
-MAX_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MiB total binary budget
-EXPORT_SPOOL_THRESHOLD_BYTES = 5 * 1024 * 1024  # spill ZIP to disk above 5 MiB
-EXPORT_STORAGE_READ_WORKERS = 4  # cap concurrent storage reads to bound memory
 
 
 @dataclass(frozen=True)
@@ -344,7 +344,7 @@ def _read_storage_file_bytes(
             return None, "file_too_large"
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not read storage object %s for data export: %s", key, exc)
-            return None, "not_found"
+            return None, "read_error"
         if content is None:
             return None, "not_found"
         if len(content) > max_bytes:
@@ -354,7 +354,7 @@ def _read_storage_file_bytes(
         content = storage_client.read_bytes(key)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not read storage object %s for data export: %s", key, exc)
-        return None, "not_found"
+        return None, "read_error"
     if content is None:
         return None, "not_found"
     if len(content) > max_bytes:
@@ -372,7 +372,10 @@ def _iter_storage_reads_bounded(
     At most ``max_workers`` storage reads are in flight simultaneously so peak
     instance memory stays bounded even when an account owns many large files.
     Worker threads only touch ``storage_client`` and plain string keys—never
-    SQLAlchemy sessions or ORM models.
+    SQLAlchemy sessions or ORM models. ``get_storage_client()`` returns the
+    process-wide singleton, so backends must be safe for concurrent reads;
+    LocalFileStorage does stat/read per call, GCSFileStorage's client is
+    thread-safe and its signed-URL cache is guarded by ``_cache_lock``.
     """
     if not descriptors:
         return
@@ -411,7 +414,7 @@ def _iter_storage_reads_bounded(
                     desc.storage_path,
                     exc,
                 )
-                content, skip_reason = None, "not_found"
+                content, skip_reason = None, "read_error"
             _fill_window()
             yield desc, content, skip_reason
 

@@ -1,5 +1,5 @@
 import { CalendarPlus, Download } from 'lucide-react'
-import { buildGoogleCalendarUrl, downloadInterviewIcs } from '../utils/calendarExport'
+import { buildGoogleCalendarUrl, downloadInterviewIcs } from '../../../shared/utils/calendarExport'
 
 export default function CalendarExportActions({
   application,

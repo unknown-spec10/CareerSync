@@ -111,8 +111,9 @@ describe('calendarExport — Google Calendar and RFC 5545 .ics export', () => {
     expect(timedIcs).toContain('UID:careersync-interview-99@careersync.app\r\n')
     expect(timedIcs).toContain('DTSTART:20261220T223000Z\r\n')
     expect(timedIcs).toContain('DTEND:20261220T233000Z\r\n')
-    expect(timedIcs).toContain('SUMMARY:Frontend\\, Staff\\; Lead Interview — Stripe\r\n')
-    expect(timedIcs).toContain('Line 1\\nLine 2\\; bring notes\\, questions\\\\prep')
+    const unfoldedTimed = timedIcs.replace(/\r\n[ \t]/g, '')
+    expect(unfoldedTimed).toContain('SUMMARY:Frontend\\, Staff\\; Lead Interview \u2014 Stripe')
+    expect(unfoldedTimed).toContain('DESCRIPTION:Role: Frontend\\, Staff\\; Lead at Stripe\\nNotes: Line 1\\nLine 2\\; bring notes\\, questions\\\\prep')
     expect(timedIcs).toContain('END:VEVENT\r\nEND:VCALENDAR\r\n')
 
     const allDayIcs = buildInterviewIcs({
@@ -222,6 +223,33 @@ describe('calendarExport — buildInterviewReminder', () => {
       15,
       now
     )
-    expect(past).toBeNull()
+    // After the date passes the bucketed reminder falls back to the static notice.
+    expect(past).not.toBeNull()
+    expect(past.id).toBe('interviewing-status:15')
+    expect(past.title).toBe('Interview Scheduled')
+  })
+})
+
+describe('calendarExport — RFC 5545 75-octet folding', () => {
+  it('folds long UTF-8 summary and description lines without splitting code points', () => {
+    const ics = buildInterviewIcs(
+      {
+        application_id: 77,
+        job_title: 'Senior Platform Engineer — Distributed Systems',
+        company: 'Acme Corporation International',
+        interview_date: '2026-12-20T22:30:00',
+        student_notes: 'Příliš žluťoučký kůň úpěl ďábelské ódy a přinesl si s sebou poznámky, otázky a dlouhý seznam témat k diskusi.',
+      },
+      new Date('2026-12-19T08:00:00Z')
+    )
+    expect(ics).not.toBeNull()
+    for (const rawLine of ics.split('\r\n')) {
+      expect(new TextEncoder().encode(rawLine).length).toBeLessThanOrEqual(75)
+    }
+    // Unfolding (CRLF + leading space) restores the folded content line.
+    const unfolded = ics.replace(/\r\n[ \t]/g, '')
+    expect(unfolded).toContain('SUMMARY:Senior Platform Engineer')
+    expect(unfolded).toContain('DESCRIPTION:')
+    expect(ics.endsWith('\r\n')).toBe(true)
   })
 })

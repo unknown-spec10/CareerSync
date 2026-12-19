@@ -772,6 +772,47 @@ describe('StudentProfile', () => {
     expect((await screen.findAllByRole('button', { name: /save changes/i })).length).toBeGreaterThan(0)
   })
 
+  it('confirms and completes browser Back from deep-linked edit mode without clearing the query first', async () => {
+    const user = userEvent.setup()
+    const { router } = renderPage(['/student/dashboard', '/student/profile?edit=true'])
+    await screen.findByDisplayValue('Ada Lovelace')
+    expect(screen.getAllByRole('button', { name: /save changes/i }).length).toBeGreaterThan(0)
+
+    await user.type(screen.getByLabelText('Add a skill'), 'Rust{enter}')
+
+    await act(async () => {
+      await router.navigate(-1)
+    })
+    const dialog = await screen.findByRole('dialog', { name: /leave without saving/i })
+    await user.click(within(dialog).getByRole('button', { name: /discard & leave/i }))
+
+    expect(await screen.findByText('Dashboard Destination')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/student/dashboard')
+  })
+
+  it('clears the manual-setup query param after saving or discarding deep-linked edits', async () => {
+    const user = userEvent.setup()
+    api.patch.mockResolvedValue({ data: { ...parsedResume, skills: ['Python', 'React', 'Go'] } })
+    const { router, unmount } = renderPage(['/student/profile?setup=manual'])
+    await screen.findByDisplayValue('Ada Lovelace')
+    expect(router.state.location.search).toContain('setup=manual')
+    await user.type(screen.getByLabelText('Add a skill'), 'Go{enter}')
+
+    await user.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    expect(await screen.findByText('Profile updated successfully')).toBeInTheDocument()
+    expect(router.state.location.search).toBe('')
+    unmount()
+
+    const second = renderPage(['/student/profile?edit=true'])
+    await screen.findByDisplayValue('Ada Lovelace')
+    await user.type(screen.getByLabelText('Add a skill'), 'Rust{enter}')
+    const stickyBar = screen.getByRole('region', { name: /unsaved profile changes/i })
+    await user.click(within(stickyBar).getByRole('button', { name: /^cancel$/i }))
+    const dialog = await screen.findByRole('dialog', { name: /discard unsaved changes/i })
+    await user.click(within(dialog).getByRole('button', { name: /discard changes/i }))
+    expect(second.router.state.location.search).toBe('')
+  })
+
   it('adds, edits, and deletes skills, education, and experience inline and discards on Cancel', async () => {
     const user = userEvent.setup()
     api.patch.mockImplementation((_url, payload) =>
@@ -1693,6 +1734,7 @@ describe('StudentProfile', () => {
 
     // When all four target sections are empty, applying a template requires no dialog.
     resumePayload = { skills: [], education: [], experience: [], summary: '' }
+    clearQueryCache()
     renderPage()
     await screen.findByDisplayValue('Ada Lovelace')
     await user.click(screen.getByRole('button', { name: /edit profile/i }))
@@ -1733,8 +1775,13 @@ describe('StudentProfile', () => {
     expect(summaryInput).toHaveFocus()
     expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
 
-    // Re-applying and editing in place also dismisses the starter-draft notice.
+    // Re-applying over populated template sections asks for confirmation, then
+    // the starter-draft notice returns and editing in place dismisses it.
     await user.click(screen.getByRole('button', { name: firstTemplate.label }))
+    const replaceDialog = await screen.findByRole('dialog', {
+      name: /replace current profile sections/i,
+    })
+    await user.click(within(replaceDialog).getByRole('button', { name: /replace sections/i }))
     expect(screen.getByText(/starter template draft/i)).toBeInTheDocument()
     await user.type(summaryInput, ' Experienced with GraphQL.')
     expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()

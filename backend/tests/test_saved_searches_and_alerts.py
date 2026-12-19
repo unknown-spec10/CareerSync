@@ -1040,6 +1040,92 @@ def test_comma_separated_skills_match_in_jobs_listing_and_alerts(env):
     assert notif2.json() == {"notifications": [], "unread_count": 0}
 
 
+def test_comma_skill_token_parsing_and_in_memory_filter_parity(env):
+    """SQL ``GET /api/jobs`` and in-memory approval matching agree on comma-token edge cases."""
+    from app.services.job_alerts import (
+        MAX_SKILL_FILTERS,
+        _parse_skill_tokens,
+        job_matches_search_criteria,
+    )
+
+    client = env["client"]
+    db = env["db"]
+
+    assert _parse_skill_tokens(" Python, react , python,, REACT ") == ["python", "react"]
+    over = ", ".join(f"Skill{i}" for i in range(MAX_SKILL_FILTERS + 3))
+    parsed_over = _parse_skill_tokens(over)
+    assert len(parsed_over) == MAX_SKILL_FILTERS
+    assert parsed_over[0] == "skill0"
+    assert _parse_skill_tokens(",,, ,") == []
+
+    python_react = Job(
+        employer_id=env["employer"].id,
+        title="Full Stack Engineer",
+        description="Build modern web applications.",
+        location_city="Bengaluru",
+        location_state="Karnataka",
+        work_type="remote",
+        required_skills=[
+            {"name": "React", "level": "intermediate"},
+            {"name": "Python", "level": "advanced"},
+        ],
+        status="approved",
+    )
+    comma_title = Job(
+        employer_id=env["employer"].id,
+        title="Staff Engineer, Infrastructure",
+        description="Own distributed compute clusters.",
+        location_city="Pune",
+        location_state="Maharashtra",
+        work_type="hybrid",
+        required_skills=[{"name": "Rust", "level": "advanced"}],
+        status="approved",
+    )
+    capped = Job(
+        employer_id=env["employer"].id,
+        title="Polyglot Developer",
+        description="Work across stacks.",
+        location_city="Bengaluru",
+        location_state="Karnataka",
+        work_type="remote",
+        required_skills=[
+            {"name": f"Skill{i}", "level": "intermediate"} for i in range(MAX_SKILL_FILTERS)
+        ],
+        status="approved",
+    )
+    db.add_all([python_react, comma_title, capped])
+    db.commit()
+    for job in (python_react, comma_title, capped):
+        db.refresh(job)
+
+    jobs = [python_react, comma_title, capped]
+    cases = [
+        {"q": "Python, React", "work_type": "remote"},
+        {"q": "react, PYTHON", "work_type": "remote"},
+        {"q": "Python, Go", "work_type": "remote"},
+        {"q": "Staff Engineer, Infrastructure"},
+        {"q": ",,,"},
+        {"q": ", ".join([f"Skill{i}" for i in range(MAX_SKILL_FILTERS)] + ["NonExistent11"])},
+        {"location": "Karnataka", "work_type": "remote"},
+        {"q": "Python, React", "location": "Karnataka", "work_type": "hybrid"},
+    ]
+    for criteria in cases:
+        resp = client.get("/api/jobs", params=criteria)
+        assert resp.status_code == 200, resp.text
+        sql_ids = sorted(job["id"] for job in resp.json()["jobs"])
+        memory_ids = sorted(
+            job.id
+            for job in jobs
+            if job_matches_search_criteria(
+                job,
+                q=criteria.get("q"),
+                location=criteria.get("location"),
+                work_type=criteria.get("work_type"),
+            )
+        )
+        assert sql_ids == memory_ids, criteria
+
+
 def test_comma_query_union_semantics_single_keyword_and_skill_cap(env):
     from app.routers.jobs import MAX_SKILL_FILTERS
 

@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
 import { useDocumentDarkMode } from '../../../shared/hooks/useDocumentDarkMode'
@@ -103,12 +103,16 @@ const WhiteboardPane = memo(function WhiteboardPane({
   }, [])
 
   useEffect(() => {
-    const unregister = registerFlush?.(() => flushPending(false))
+    return registerFlush?.(() => flushPending(false))
+  }, [registerFlush, flushPending])
+
+  // Keep the unmount flush independent from registration identity so a
+  // re-registered parent callback never drops or double-flushes pending strokes.
+  useEffect(() => {
     return () => {
-      unregister?.()
       flushPending(true)
     }
-  }, [registerFlush, flushPending])
+  }, [flushPending])
 
   const handleChange = useCallback(
     (elements) => {

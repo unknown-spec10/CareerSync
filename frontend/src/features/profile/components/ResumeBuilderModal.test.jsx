@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ResumeBuilderModal from './ResumeBuilderModal'
 import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
@@ -248,6 +248,101 @@ describe('ResumeBuilderModal', () => {
       expect(onGenerate).not.toHaveBeenCalled()
       unmount()
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:cap-preview')
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+    }
+  })
+
+  it('shows a preview error alert and allows retrying after a rejected preview request', async () => {
+    const user = userEvent.setup()
+    const onPreview = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { data: { detail: 'Preview renderer unavailable.' } } })
+      .mockResolvedValueOnce({
+        ok: true,
+        blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+        pageCount: 1,
+      })
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:preview-retry')
+    URL.revokeObjectURL = vi.fn()
+
+    try {
+      render(
+        <ResumeBuilderModal
+          isOpen
+          onClose={vi.fn()}
+          profileSummary="CS junior."
+          onPreview={onPreview}
+          onGenerate={vi.fn()}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /^preview pdf$/i }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Preview renderer unavailable.')
+      const previewBtn = screen.getByRole('button', { name: /^preview pdf$/i })
+      expect(previewBtn).not.toBeDisabled()
+
+      await user.click(screen.getByRole('button', { name: /refresh preview/i }))
+      expect(await screen.findByTitle('Tailored Resume PDF Preview')).toHaveAttribute(
+        'src',
+        'blob:preview-retry'
+      )
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+    }
+  })
+
+  it('marks a preview stale when the user edits while its request is still pending', async () => {
+    const user = userEvent.setup()
+    let resolvePreview
+    const onPreview = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolvePreview = resolve
+        })
+    )
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn().mockReturnValue('blob:preview-race')
+    URL.revokeObjectURL = vi.fn()
+
+    try {
+      render(
+        <ResumeBuilderModal
+          isOpen
+          onClose={vi.fn()}
+          profileSummary=""
+          onPreview={onPreview}
+          onGenerate={vi.fn()}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /^preview pdf$/i }))
+      expect(onPreview).toHaveBeenCalledTimes(1)
+
+      // Return to tailoring and edit the summary while the preview is pending.
+      await user.click(screen.getByRole('tab', { name: /1\. tailor sections/i }))
+      const summaryInput = screen.getByLabelText('Tailored Summary')
+      await user.clear(summaryInput)
+      await user.type(summaryInput, 'Edited while the first preview was rendering.')
+
+      await act(async () => {
+        resolvePreview({
+          ok: true,
+          blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+          pageCount: 1,
+        })
+        await Promise.resolve()
+      })
+
+      await user.click(screen.getByRole('tab', { name: /2\. preview pdf/i }))
+      expect(await screen.findByTitle('Tailored Resume PDF Preview')).toBeInTheDocument()
+      expect(screen.getByText('Changes made since last preview')).toBeInTheDocument()
     } finally {
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL

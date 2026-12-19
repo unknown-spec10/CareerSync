@@ -433,3 +433,4 @@ jobs:
             deploy/cloudrun/.generated/release-${{ github.sha }}.json
             deploy/cloudrun/.generated/release-${{ github.sha }}.json.sha256
           if-no-files-found: error
+          include-hidden-files: true

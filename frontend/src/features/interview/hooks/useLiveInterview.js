@@ -1003,12 +1003,16 @@ export default function useLiveInterview() {
   const pauseSession = useCallback(async () => {
     const sid = sessionRef.current
     if (!sid || pausedRef.current || endedRef.current || pauseBusyRef.current) return false
+    // Drain any debounced whiteboard stroke / local draft BEFORE locking edits for
+    // the pause request. Once pauseBusy is set, the workspace is read-only and
+    // onChange guards reject late strokes, so nothing can be dropped between the
+    // flush and the paused state transition.
+    flushWhiteboard()
+    flushLocalDraft()
     pauseBusyRef.current = true
     setPauseBusy(true)
     setPauseError('')
     try {
-      flushWhiteboard()
-      flushLocalDraft()
       if (dirtyRef.current || whiteboardDirtyRef.current) {
         await flushSnapshotRef.current?.()
       }
@@ -1389,7 +1393,7 @@ export default function useLiveInterview() {
 
   const onCodeChange = useCallback(
     (code) => {
-      if (pausedRef.current || endedRef.current || wrapUpRef.current) return
+      if (pausedRef.current || pauseBusyRef.current || endedRef.current || wrapUpRef.current) return
       const lang = languageRef.current
       codeRef.current = code
       codeByLangRef.current = { ...codeByLangRef.current, [lang]: code }
@@ -1407,6 +1411,7 @@ export default function useLiveInterview() {
     (sceneJson, summary = '', elementCount = 0) => {
       if (
         pausedRef.current ||
+        pauseBusyRef.current ||
         endedRef.current ||
         wrapUpRef.current ||
         modeRef.current !== 'discussion'
@@ -1705,7 +1710,7 @@ export default function useLiveInterview() {
   }, [session, reconcileClock, clearSnapshotTimer, flushLocalDraft, flushWhiteboard])
 
   const lockReason = paused ? 'paused' : wrapUp ? 'wrap_up' : null
-  const interactionLocked = Boolean(paused || wrapUp || ended)
+  const interactionLocked = Boolean(paused || pauseBusy || wrapUp || ended)
 
   return {
     session,

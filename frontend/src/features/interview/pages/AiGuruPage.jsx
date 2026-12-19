@@ -539,7 +539,9 @@ export default function AiGuruPage() {
                   <BookOpen className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
                   Skill trajectories
                 </h2>
-                {Object.keys(profile.technical_skills || {}).length > 0 && (
+                {Object.values(profile.technical_skills || {}).some((data) =>
+                  resolveSkillEntries(data).some((entry) => Boolean(entry?.url))
+                ) && (
                   <p className="text-caption text-ink-subtle">
                     Click any score to open its exact session debrief
                   </p>

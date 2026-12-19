@@ -163,6 +163,14 @@ export function useProfileOverview({ editing = false }) {
   // The page alert is derived from the reads, not latched: the cache clears
   // `userError` / `cachedResumeError` when a retry begins, so a successful
   // retry dismisses the alert without `reload()` being the only way to reset it.
+  useEffect(() => {
+    // Suppression is only for the silent post-mutation refresh failure; once the
+    // shared error clears (retry success or cache write), re-enable surfacing it.
+    if (!cachedResumeError && suppressCachedResumeError) {
+      setSuppressCachedResumeError(false)
+    }
+  }, [cachedResumeError, suppressCachedResumeError])
+
   const effectiveResumeError =
     resumeError ||
     (!suppressCachedResumeError && cachedResumeError

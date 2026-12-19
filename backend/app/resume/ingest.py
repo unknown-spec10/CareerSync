@@ -32,7 +32,9 @@ from typing import Any
 
 import pdfplumber  # type: ignore
 from pdfminer.high_level import extract_text
+from pdfminer.pdfdocument import PDFPasswordIncorrect
 from pdfminer.pdfpage import PDFPage
+from pdfminer.pdfparser import PDFSyntaxError
 
 from ..config import (
     MAX_DOCX_UNCOMPRESSED_BYTES,
@@ -134,57 +136,78 @@ def validate_pdf_page_count_bounded(
             return _count_stream(handle)
     except PdfTooLargeError:
         raise
-    except Exception:
+    except (OSError, PDFSyntaxError, PDFPasswordIncorrect):
+        # Encrypted or syntactically unreadable PDFs fall through to the
+        # caller's existing encrypted/open-error handling. Unexpected errors
+        # (bugs, programmer mistakes) are not swallowed.
         return None
 
 
 class PdfTextExtractor(TextExtractor):
-    def extract_text(self, path: str) -> str:
-        validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
-        # 1) Try pdfplumber for accurate layout-preserving extraction
-        try:
-            with pdfplumber.open(path) as pdf:
-                if len(pdf.pages) > MAX_PDF_PAGES:
-                    raise PdfTooLargeError(
-                        f"PDF has {len(pdf.pages)} pages (limit {MAX_PDF_PAGES})",
-                        pages=len(pdf.pages),
-                    )
-                pages_text: list[str] = []
-                total_chars = 0
-                for page in pdf.pages[:MAX_PDF_PAGES]:
-                    page_text = page.extract_text(x_tolerance=2, y_tolerance=2) or ""
-                    remaining = MAX_TEXT_RESUME_CHARS - total_chars
-                    if remaining <= 0:
-                        break
-                    if len(page_text) > remaining:
-                        pages_text.append(page_text[:remaining])
-                        total_chars = MAX_TEXT_RESUME_CHARS
-                        break
-                    pages_text.append(page_text)
-                    total_chars += len(page_text)
-                text = "\n\n".join(pages_text)
-                if text and len(text.strip()) > 0:
-                    return text[:MAX_TEXT_RESUME_CHARS]
-        except PdfTooLargeError:
-            raise
-        except Exception:
-            pass
+    def _extract_text(
+        self,
+        path: str,
+        *,
+        include_pdfplumber: bool,
+        validate_pages: bool,
+    ) -> tuple[str, bool]:
+        if validate_pages:
+            validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
+
+        if include_pdfplumber:
+            # 1) Try pdfplumber for accurate layout-preserving extraction
+            try:
+                with pdfplumber.open(path) as pdf:
+                    pages_text: list[str] = []
+                    total_chars = 0
+                    truncated = False
+                    for page in pdf.pages[:MAX_PDF_PAGES]:
+                        page_text = page.extract_text(x_tolerance=2, y_tolerance=2) or ""
+                        remaining = MAX_TEXT_RESUME_CHARS - total_chars
+                        if remaining <= 0:
+                            truncated = True
+                            break
+                        if len(page_text) > remaining:
+                            pages_text.append(page_text[:remaining])
+                            total_chars = MAX_TEXT_RESUME_CHARS
+                            truncated = True
+                            break
+                        pages_text.append(page_text)
+                        total_chars += len(page_text)
+                    text = "\n\n".join(pages_text)
+                    if text and len(text.strip()) > 0:
+                        return text[:MAX_TEXT_RESUME_CHARS], truncated
+            except PdfTooLargeError:
+                raise
+            except Exception:
+                pass
+
         # 2) Fallback to pdfminer.six
         try:
-            text = extract_text(path, maxpages=MAX_PDF_PAGES)
-            if text and len(text.strip()) > 0:
-                return text[:MAX_TEXT_RESUME_CHARS]
+            raw_text = extract_text(path, maxpages=MAX_PDF_PAGES) or ""
+            if raw_text.strip():
+                return raw_text[:MAX_TEXT_RESUME_CHARS], len(raw_text) > MAX_TEXT_RESUME_CHARS
         except Exception:
             pass
+
         # 3) Fallback to system pdftotext if available
         try:
             out = subprocess.check_output(
                 ["pdftotext", path, "-"],
                 timeout=PDFTOTEXT_TIMEOUT_SECONDS,
             )
-            return out.decode("utf-8", errors="ignore")[:MAX_TEXT_RESUME_CHARS]
+            decoded = out.decode("utf-8", errors="ignore")
+            return decoded[:MAX_TEXT_RESUME_CHARS], len(decoded) > MAX_TEXT_RESUME_CHARS
         except Exception:
-            return ""
+            return "", False
+
+    def extract_text(self, path: str) -> str:
+        text, _ = self._extract_text(path, include_pdfplumber=True, validate_pages=True)
+        return text
+
+    def extract_text_fallback(self, path: str) -> tuple[str, bool]:
+        """Try pdfminer then pdftotext (already validated; skip pdfplumber re-extraction)."""
+        return self._extract_text(path, include_pdfplumber=False, validate_pages=False)
 
 
 def clean_text(text: str) -> str:
@@ -517,14 +540,16 @@ def _ingest_pdf(path: Path) -> IngestResult:
     if len(raw_text) < 100:
         flags.append("thin_text_fallback")
         try:
-            fallback = _FALLBACK_EXTRACTOR.extract_text(str(path)) or ""
+            fallback, fallback_truncated = _FALLBACK_EXTRACTOR.extract_text_fallback(str(path))
         except PdfTooLargeError:
             raise
         except Exception as e:
             logger.warning(f"ingest: fallback chain failed for {path.name}: {e}")
-            fallback = ""
+            fallback, fallback_truncated = "", False
         if len(fallback.strip()) > len(raw_text):
             raw_text = fallback.strip()[:MAX_TEXT_RESUME_CHARS]
+            if fallback_truncated and "pdf_text_truncated" not in flags:
+                flags.append("pdf_text_truncated")
             # Re-check: recovered text changes the scanned verdict, not images.
             avg_chars = len(raw_text) / len(pages)
             resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)

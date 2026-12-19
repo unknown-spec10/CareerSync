@@ -582,10 +582,36 @@ def test_oversized_multipage_pdf_rejected_by_import_linkedin_and_upload(auth_cli
         files={"resume": ("multipage_120p.pdf", pdf_120, "application/pdf")},
     )
 
-    assert resp_linkedin.status_code in (400, 413), resp_linkedin.text
-    assert resp_upload.status_code in (400, 413), resp_upload.text
-    assert "pages" in resp_linkedin.json()["detail"].lower()
-    assert "pages" in resp_upload.json()["detail"].lower()
+    assert resp_linkedin.status_code == 413, resp_linkedin.text
+    assert resp_upload.status_code == 413, resp_upload.text
+    assert "20 pages" in resp_linkedin.json()["detail"].lower()
+    assert "20 pages" in resp_upload.json()["detail"].lower()
+
+
+def test_pdf_page_limit_boundary_is_twenty_pages(auth_client, tmp_path):
+    """20 pages is accepted by validation; 21 pages is rejected before storage."""
+    from app.config import MAX_PDF_PAGES
+    from app.resume import ingest
+    from app.resume.ingest import validate_pdf_page_count_bounded
+    from app.routers.deps import rate_limiting_storage
+
+    exact_path = tmp_path / "exact_20p.pdf"
+    exact_path.write_bytes(_build_multipage_pdf(MAX_PDF_PAGES))
+    validate_pdf_page_count_bounded(exact_path, max_pages=MAX_PDF_PAGES)
+
+    over_path = tmp_path / "over_21p.pdf"
+    over_path.write_bytes(_build_multipage_pdf(MAX_PDF_PAGES + 1))
+    with pytest.raises(ingest.PdfTooLargeError):
+        validate_pdf_page_count_bounded(over_path, max_pages=MAX_PDF_PAGES)
+
+    rate_limiting_storage.clear()
+    login_as(auth_client, OWNER_STUDENT_ID)
+    resp = auth_client.post(
+        "/api/upload/resume",
+        files={"resume": ("over_21p.pdf", over_path.read_bytes(), "application/pdf")},
+    )
+    assert resp.status_code == 413, resp.text
+    assert "20 pages" in resp.json()["detail"].lower()
 
 
 @pytest.mark.parametrize("async_enabled", [True, False])
@@ -731,3 +757,50 @@ def test_ingest_pdf_bounds_pages_chars_deduplicates_tables_and_preserves_encrypt
         encrypted_res = ingest.ingest_resume(str(small_pdf))
     assert "encrypted" in encrypted_res.flags
     assert encrypted_res.diagnostics.get("encrypted") is True
+
+
+def test_ingest_pdf_thin_text_fallback_truncation_sets_flag(tmp_path):
+    """The pdfminer fallback path reports truncation without re-running pdfplumber."""
+    from app.config import MAX_TEXT_RESUME_CHARS
+    from app.resume import ingest
+
+    pdf_path = tmp_path / "thin_fallback.pdf"
+    pdf_path.write_bytes(_build_multipage_pdf(1))
+
+    class ThinPdf:
+        pages = [
+            type(
+                "ThinPage",
+                (),
+                {
+                    "width": 612,
+                    "images": [],
+                    "extract_words": lambda self, **_kw: [
+                        {"x0": 10, "x1": 40, "top": 10, "text": "Hi"}
+                    ],
+                    "extract_tables": lambda self: [],
+                },
+            )()
+        ]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    fallback_text = "A" * (MAX_TEXT_RESUME_CHARS + 500)
+    with (
+        patch("app.resume.ingest.pdfplumber.open", return_value=ThinPdf()),
+        patch.object(
+            ingest.PdfTextExtractor,
+            "extract_text_fallback",
+            return_value=(fallback_text, True),
+        ) as fallback_mock,
+    ):
+        result = ingest.ingest_resume(str(pdf_path))
+
+    fallback_mock.assert_called_once()
+    assert "thin_text_fallback" in result.flags
+    assert "pdf_text_truncated" in result.flags
+    assert len(result.raw_text) <= MAX_TEXT_RESUME_CHARS

@@ -30,33 +30,33 @@ export function useStudentResumes({ enabled = true } = {}) {
     { enabled }
   )
 
-  const selectDefault = useCallback((list) => {
+  const defaultSelectionFor = useCallback((list) => {
     const primary = list.find((r) => r.is_primary) || list[0]
-    setSelectedUploadId(primary ? String(primary.id) : '')
+    return primary ? String(primary.id) : ''
   }, [])
 
   useEffect(() => {
-    if (!enabled) {
-      setResumes([])
-      setSelectedUploadId('')
-      return
-    }
+    // Closing the apply modal disables the hook; keep the in-memory list and
+    // the user's chosen upload id so reopening does not reset the selection.
+    if (!enabled) return
     if (error) {
-      // silent-ok: resume picker is optional enrichment; apply defaults to primary resume
-      setResumes([])
-      setSelectedUploadId('')
+      // silent-ok: resume picker is optional enrichment; apply defaults to the
+      // primary resume and preserve any existing selection on transient failure.
       return
     }
     if (data) {
       const list = Array.isArray(data.resumes) ? data.resumes : []
       setResumes(list)
-      selectDefault(list)
+      setSelectedUploadId((prev) => {
+        if (prev && list.some((r) => String(r.id) === prev)) return prev
+        return defaultSelectionFor(list)
+      })
     }
-  }, [enabled, data, error, selectDefault])
+  }, [enabled, data, error, defaultSelectionFor])
 
   const refresh = useCallback(async () => {
-    invalidate(CACHE_KEYS.studentResumes)
     if (!enabled) return
+    invalidate(CACHE_KEYS.studentResumes)
     await refetch()
   }, [enabled, refetch])
 

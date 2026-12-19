@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useBusyAction } from './useBusyAction'
 
-function BusyButtonHarness({ busy = false, disabled = false, type = 'button', onClick, onSubmit }) {
+function BusyButtonHarness({
+  busy = false,
+  disabled = false,
+  type = 'button',
+  onClick,
+  onBlocked,
+  onSubmit,
+}) {
   const action = useBusyAction(busy, { disabled })
   return (
-    <form onSubmit={onSubmit}>
-      <button type={type} {...action.getButtonProps({ onClick })}>
+    <form onSubmit={action.guard(onSubmit, { onBlocked })}>
+      <button type={type} {...action.getButtonProps({ onClick, onBlocked })}>
         Save
       </button>
     </form>
@@ -54,6 +61,37 @@ describe('useBusyAction', () => {
 
     fireEvent.click(button)
     expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('calls per-button and hook-level onBlocked handlers when a blocked action is invoked', () => {
+    const onClick = vi.fn()
+    const onBlocked = vi.fn()
+    const { rerender } = render(
+      <BusyButtonHarness busy onClick={onClick} onBlocked={onBlocked} />
+    )
+
+    const button = screen.getByRole('button', { name: 'Save' })
+    button.focus()
+    fireEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+    expect(onBlocked).toHaveBeenCalledTimes(1)
+    expect(button).toHaveFocus()
+
+    // A disabled submit form also invokes the guard's onBlocked instead of submitting.
+    const onSubmit = vi.fn()
+    const formBlocked = vi.fn()
+    rerender(
+      <BusyButtonHarness
+        busy={false}
+        disabled
+        type="submit"
+        onSubmit={onSubmit}
+        onBlocked={formBlocked}
+      />
+    )
+    fireEvent.submit(button.closest('form'))
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(formBlocked).toHaveBeenCalledTimes(1)
   })
 
   it('invokes click and form submit handlers normally when idle', () => {

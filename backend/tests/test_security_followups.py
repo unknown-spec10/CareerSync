@@ -500,7 +500,7 @@ def test_oauth_callback_rejects_replayed_state_after_cookie_cleared(oauth_client
 
 def test_oauth_login_issues_signed_state(oauth_client):
     resp = oauth_client.get(
-        "/api/auth/google/login", params={"role": "student"}, follow_redirects=False
+        "/api/auth/google/login", params={"role": "employer"}, follow_redirects=False
     )
     assert resp.status_code in (302, 303, 307)
     location = resp.headers["location"]
@@ -510,7 +510,7 @@ def test_oauth_login_issues_signed_state(oauth_client):
     state = urlparse.parse_qs(urlparse.urlparse(location).query)["state"][0]
     from app.routers.auth.oauth import verify_oauth_state
 
-    assert verify_oauth_state(state) == "student"
+    assert verify_oauth_state(state) == "employer"
 
     cookie = oauth_client.cookies.get("careersync_oauth_state")
     assert cookie and state.split(":")[2] == cookie
@@ -518,13 +518,6 @@ def test_oauth_login_issues_signed_state(oauth_client):
     assert "httponly" in set_cookie
     assert "samesite=lax" in set_cookie
     assert "path=/api/auth/google" in set_cookie
-
-
-def test_oauth_login_rejects_employer_role(oauth_client):
-    resp = oauth_client.get(
-        "/api/auth/google/login", params={"role": "employer"}, follow_redirects=False
-    )
-    assert resp.status_code == 422
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import FormField from '../../../shared/components/FormField'
 import { STAGE_OPTIONS } from './ApplicationTracker'
-import { getLocalTimeZoneAbbr } from '../utils/calendarExport'
+import { getLocalTimeZoneAbbr } from '../../../shared/utils/calendarExport'
 
 const INPUT_CLASS =
   'w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40'

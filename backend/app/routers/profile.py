@@ -590,6 +590,9 @@ def _render_student_resume_pdf(
             detail="Add profile details before generating a PDF resume.",
         )
 
+    # Detach a plain-dict snapshot of the normalized profile before releasing
+    # the transaction: PDF rendering runs with no DB connection held, so it must
+    # never receive the ORM row or touch lazy attributes.
     normalized_snapshot = (
         copy.deepcopy(parsed.normalized)
         if parsed is not None and isinstance(parsed.normalized, dict)
