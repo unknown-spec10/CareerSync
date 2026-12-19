@@ -858,3 +858,65 @@ def test_async_upload_creates_processing_record_and_dispatches_one_parse_task(en
     profile_body = profile.json()
     assert profile_body["parse_status"] == "processing"
     assert profile_body["parse_updated_at"] is not None
+
+
+def _multipart_form_properties(openapi_schema: dict, path: str) -> set[str]:
+    schema = openapi_schema["paths"][path]["post"]["requestBody"]["content"]["multipart/form-data"][
+        "schema"
+    ]
+    if "$ref" in schema:
+        schema_name = schema["$ref"].rsplit("/", 1)[-1]
+        schema = openapi_schema["components"]["schemas"][schema_name]
+    return set(schema["properties"].keys())
+
+
+def test_upload_openapi_schema_omits_removed_legacy_form_fields():
+    """OpenAPI schemas for both upload routes must omit the four removed unused form fields."""
+    removed_fields = {
+        "upload_type",
+        "twelfth_percentage",
+        "twelfth_board",
+        "twelfth_subjects",
+    }
+    expected_active_fields = {
+        "resume",
+        "jee_rank",
+        "location",
+        "preferences",
+        "marksheets",
+        "label",
+        "sync_profile",
+        "set_as_primary",
+    }
+    openapi_schema = app.openapi()
+
+    for path in ("/api/upload/resume", "/upload"):
+        props = _multipart_form_properties(openapi_schema, path)
+        assert removed_fields.isdisjoint(props), (
+            f"{path} still advertises removed fields: {removed_fields & props}"
+        )
+        assert expected_active_fields.issubset(props), (
+            f"{path} is missing active fields: {expected_active_fields - props}"
+        )
+
+
+def test_upload_ignores_legacy_form_fields_and_returns_200(env):
+    """Legacy callers still sending the removed multipart fields keep receiving HTTP 200."""
+    legacy_fields = {
+        "upload_type": "marksheet",
+        "twelfth_percentage": "not-a-number",
+        "twelfth_board": "CBSE",
+        "twelfth_subjects": '["Physics", "Mathematics"]',
+    }
+
+    for user_id, path in ((STUDENT_A, "/api/upload/resume"), (STUDENT_B, "/upload")):
+        _as(env, user_id)
+        resp = env["client"].post(
+            path,
+            files=[("resume", ("legacy.pdf", PDF_BYTES, "application/pdf"))],
+            data=legacy_fields,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "ok"
+        assert body["resume_hash"] == PDF_HASH

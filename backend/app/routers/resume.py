@@ -138,10 +138,6 @@ async def upload_resume(
     location: Annotated[str | None, Form()] = None,
     preferences: Annotated[str | None, Form()] = None,
     marksheets: Annotated[list[UploadFile] | None, File()] = None,
-    upload_type: Annotated[str, Form()] = "resume",  # "resume" or "marksheet"
-    twelfth_percentage: Annotated[float | None, Form()] = None,
-    twelfth_board: Annotated[str | None, Form()] = None,
-    twelfth_subjects: Annotated[str | None, Form()] = None,  # JSON string
     label: Annotated[str | None, Form()] = None,
     sync_profile: Annotated[bool | None, Form()] = None,
     set_as_primary: Annotated[bool | None, Form()] = None,
