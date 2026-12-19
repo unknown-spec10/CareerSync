@@ -2,6 +2,7 @@ import { Children, isValidElement, memo, useEffect, useMemo, useRef, useState } 
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Check, Copy } from 'lucide-react'
+import Heading from '../../../shared/components/Heading'
 
 /** Markdown for chat bubbles. Raw HTML is not rendered by react-markdown
  *  (no rehype-raw), so model output can't inject markup. Fenced code blocks
@@ -100,9 +101,26 @@ const MarkdownBlock = memo(function MarkdownBlock({ block, components }) {
   )
 })
 
-const Markdown = memo(function Markdown({ text, onCopy, streaming = false }) {
-  const components = useMemo(
-    () => ({
+const Markdown = memo(function Markdown({ text, onCopy, streaming = false, headingOffset = 0 }) {
+  const components = useMemo(() => {
+    const heading = (baseLevel) => {
+      const level = Math.min(6, Math.max(1, baseLevel + headingOffset))
+      return function MarkdownHeading({ node: _node, children, ...props }) {
+        return (
+          <Heading level={level} {...props}>
+            {children}
+          </Heading>
+        )
+      }
+    }
+
+    return {
+      h1: heading(1),
+      h2: heading(2),
+      h3: heading(3),
+      h4: heading(4),
+      h5: heading(5),
+      h6: heading(6),
       pre: ({ children }) => {
         const child = Children.toArray(children).find(isValidElement)
         const code = (child ? String(child.props.children ?? '') : String(children ?? '')).replace(/\n$/, '')
@@ -117,9 +135,8 @@ const Markdown = memo(function Markdown({ text, onCopy, streaming = false }) {
           </div>
         )
       },
-    }),
-    [onCopy]
-  )
+    }
+  }, [onCopy, headingOffset])
 
   const blocks = useMemo(
     () => (streaming ? splitMarkdownBlocks(text) : null),

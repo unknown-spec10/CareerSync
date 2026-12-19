@@ -2,8 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-const codeViewerSpy = vi.fn(({ language, code }) => (
-  <div data-testid="mock-code-viewer" data-language={language}>
+const codeViewerSpy = vi.fn(({ language, code, ariaLabel }) => (
+  <div
+    data-testid="mock-code-viewer"
+    data-language={language}
+    data-aria-label={ariaLabel}
+  >
     {code}
   </div>
 ))
@@ -28,6 +32,7 @@ vi.mock('./DebriefWhiteboardViewer', () => ({
 
 import Debrief from './Debrief'
 import { buildDebriefMarkdown } from '../utils/debriefExport'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -155,7 +160,9 @@ describe('Debrief', () => {
 
     // Switch to Submitted code tab — lazy code viewer renders and Copy code works.
     await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
-    expect(await screen.findByTestId('mock-code-viewer')).toHaveAttribute('data-language', 'python')
+    const submittedViewer = await screen.findByTestId('mock-code-viewer')
+    expect(submittedViewer).toHaveAttribute('data-language', 'python')
+    expect(submittedViewer).toHaveAttribute('data-aria-label', 'Submitted code (Python), read-only')
     expect(codeViewerSpy).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: 'Copy code' }))
@@ -515,7 +522,7 @@ describe('Debrief', () => {
         space_complexity: 'O(C * L)',
         summary: 'Maintain a per-client queue of admitted timestamps and pop expired entries.',
         edge_cases: 'Rejected requests are never stored.',
-        guide_markdown: '## Approach & Intuition\nUse a per-client deque to evict old entries.',
+        guide_markdown: '## Approach & Intuition\nUse a per-client deque to evict old entries.\n\n### Complexity Analysis\nO(1) amortized per request.',
         code: {
           python: 'class RateLimiter:\n    def allow(self, client_id, ts):\n        return True\n',
           javascript: 'class RateLimiter {\n  allow(clientId, ts) { return true; }\n}\n',
@@ -524,7 +531,7 @@ describe('Debrief', () => {
       },
     }
 
-    render(<Debrief title="Rate Limiter" debrief={debriefWithRef} onNewMock={vi.fn()} />)
+    const { container } = render(<Debrief title="Rate Limiter" debrief={debriefWithRef} onNewMock={vi.fn()} />)
 
     await user.click(screen.getByRole('tab', { name: 'Reference solution' }))
     expect(screen.getByText('Time: O(1) amortized')).toBeInTheDocument()
@@ -534,17 +541,26 @@ describe('Debrief', () => {
 
     // Defaults to session language (JavaScript) and Side-by-side mode (2 viewers).
     expect(screen.getByRole('button', { name: 'JavaScript' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('Your submission (JavaScript)')).toBeInTheDocument()
-    expect(screen.getByText('Optimal reference (JavaScript)')).toBeInTheDocument()
-    expect(await screen.findAllByTestId('mock-code-viewer')).toHaveLength(2)
+    expect(screen.getByRole('heading', { level: 3, name: 'Your submission (JavaScript)' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Optimal reference (JavaScript)' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Approach & Intuition' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 4, name: 'Complexity Analysis' })).toBeInTheDocument()
+    expectSequentialHeadings(container)
+
+    const initialViewers = await screen.findAllByTestId('mock-code-viewer')
+    expect(initialViewers).toHaveLength(2)
+    expect(initialViewers[0]).toHaveAttribute('data-aria-label', 'Your submission (JavaScript), read-only')
+    expect(initialViewers[1]).toHaveAttribute('data-aria-label', 'Optimal reference (JavaScript), read-only')
 
     // Switch reference language to C++ — submission pane stays JavaScript, reference switches to C++.
     await user.click(screen.getByRole('button', { name: 'C++' }))
     expect(screen.getByRole('button', { name: 'C++' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('Optimal reference (C++)')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Optimal reference (C++)' })).toBeInTheDocument()
     const viewers = screen.getAllByTestId('mock-code-viewer')
     expect(viewers[0]).toHaveAttribute('data-language', 'javascript')
+    expect(viewers[0]).toHaveAttribute('data-aria-label', 'Your submission (JavaScript), read-only')
     expect(viewers[1]).toHaveAttribute('data-language', 'cpp')
+    expect(viewers[1]).toHaveAttribute('data-aria-label', 'Optimal reference (C++), read-only')
 
     // Copy reference copies the currently selected language (C++).
     await user.click(screen.getByRole('button', { name: 'Copy reference' }))
@@ -632,12 +648,12 @@ describe('Debrief', () => {
         space_complexity: null,
         summary: 'Decouple ingestion from delivery with a durable log and per-endpoint isolation.',
         edge_cases: null,
-        guide_markdown: '## Architecture Overview\nSign every webhook with HMAC-SHA256.',
+        guide_markdown: '## Architecture Overview\nSign every webhook with HMAC-SHA256.\n\n### Retry Backoff\nUse exponential backoff with jitter.',
         code: {},
       },
     }
 
-    render(
+    const { container } = render(
       <Debrief
         title="Design a Reliable Webhook Delivery System"
         mode="discussion"
@@ -648,7 +664,10 @@ describe('Debrief', () => {
 
     expect(screen.queryByRole('tab', { name: 'Reference solution' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Model architecture' }))
-    expect(screen.getByText('Your scratchpad notes')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Your scratchpad notes' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Architecture Overview' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 4, name: 'Retry Backoff' })).toBeInTheDocument()
+    expectSequentialHeadings(container)
     expect(screen.getByText(/Outbox pattern/)).toBeInTheDocument()
     expect(screen.getByText(/Sign every webhook with HMAC-SHA256/)).toBeInTheDocument()
     expect(codeViewerSpy).not.toHaveBeenCalled()
