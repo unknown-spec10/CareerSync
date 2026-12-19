@@ -16,6 +16,7 @@ import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/util
 import { useTheme } from '../../../shared/hooks/useTheme'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { getApiError } from '../../../shared/utils/apiError'
+import { SUPPORT_EMAIL, buildSupportMailto } from '../../../shared/utils/support'
 
 // Refusal codes are defined once in `backend/app/routers/auth/refusals.py` and
 // carried either in the JSON body (`{detail, code}`) or, for the Google
@@ -41,6 +42,18 @@ const isEmailNotVerified = (code, status, message) => {
   if (code && REFUSAL_CODES.has(code)) return code === 'email_not_verified'
   // One-line legacy fallback: older backends send only prose.
   return status === 403 && /verif/i.test(message)
+}
+
+const formatScheduledDate = (value) => {
+  if (!value) return ''
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return String(value)
+  return parsed.toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  })
 }
 
 // The session entry DashboardLayout owns and renders, taken from the cache
@@ -72,6 +85,9 @@ export default function LoginPage() {
   // Student-only signup/login — Google OAuth always uses the student role.
   const googleRole = 'student'
   const message = location.state?.message
+  const warning = location.state?.warning
+  const formattedDeletionDate = formatScheduledDate(location.state?.deletionScheduledFor)
+  const supportSubject = location.state?.supportSubject
 
   // Local Theme Sync (shared hook)
   const { theme, toggleTheme } = useTheme()
@@ -369,7 +385,37 @@ export default function LoginPage() {
             </div>
           )}
 
-          {sessionExpired && !error && !message && (
+          {warning && (
+            <div
+              role="alert"
+              className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"
+            >
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-warning-ink" aria-hidden="true" />
+              <div className="space-y-1.5">
+                <p>{warning}</p>
+                {formattedDeletionDate && (
+                  <p>
+                    Scheduled permanent deletion date:{' '}
+                    <strong className="font-semibold">{formattedDeletionDate}</strong>.
+                  </p>
+                )}
+                <p>
+                  To cancel before deletion, contact{' '}
+                  <a
+                    href={buildSupportMailto({
+                      subject: supportSubject || 'Cancel scheduled account deletion',
+                    })}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    {SUPPORT_EMAIL}
+                  </a>
+                  .
+                </p>
+              </div>
+            </div>
+          )}
+
+          {sessionExpired && !error && !message && !warning && (
             <div
               role="alert"
               className="mb-6 p-4 bg-warning/10 border border-warning/25 rounded-card flex items-start space-x-3 text-warning-ink text-caption font-medium"

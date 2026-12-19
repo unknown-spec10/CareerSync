@@ -715,4 +715,24 @@ describe('LoginPage — return URL restoration and session-expired banner', () =
     expect(outline.some((h) => h.level === 2 && h.text === 'Smart Resume Parser')).toBe(true)
     expect(outline.some((h) => h.level === 2 && h.text === 'Sign In')).toBe(true)
   })
+
+  it('renders a warning banner with scheduled deletion date and prefilled support link when cancellation email failed', () => {
+    renderLogin({
+      pathname: '/login',
+      state: {
+        warning:
+          'Your account is scheduled for deletion, but we could not send the cancellation email.',
+        deletionScheduledFor: '2026-12-26T08:00:00+00:00',
+        supportSubject: 'Cancel scheduled account deletion',
+      },
+    })
+
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/could not send the cancellation email/i)
+    expect(alert).toHaveTextContent(/December 26, 2026/i)
+    const supportLink = screen.getByRole('link', { name: /support@careersync\.com/i })
+    expect(supportLink.getAttribute('href')).toContain(
+      'mailto:support@careersync.com?subject=Cancel%20scheduled%20account%20deletion&body='
+    )
+  })
 })

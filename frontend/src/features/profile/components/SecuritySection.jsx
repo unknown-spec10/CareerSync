@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle, Download, Info, Lock, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, getApiErrorAsync } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import { logout } from '../../../shared/utils/logout'
@@ -145,12 +145,21 @@ export default function SecuritySection({
       const response = await api.post('/api/auth/email-change/confirm', {
         code: trimmedCode,
       })
+      const confirmedEmail = response?.data?.email || activePendingEmail
       const message =
         response?.data?.message ||
         'Email address updated. Please sign in again with your new email.'
       setVerificationCode('')
+      try {
+        const remembered = localStorage.getItem('remembered_email')
+        if (remembered && (!userEmail || remembered.toLowerCase() === userEmail.toLowerCase())) {
+          localStorage.removeItem('remembered_email')
+        }
+      } catch {
+        // storage may be unavailable (private mode) — redirect still succeeds
+      }
       logout()
-      navigate('/login', { state: { message } })
+      navigate('/login', { state: { message, email: confirmedEmail } })
     } catch (err) {
       logApiFailure('Error confirming email change:', err)
       setEmailChangeError(getApiError(err, 'Failed to confirm email change'))
@@ -204,7 +213,7 @@ export default function SecuritySection({
 
   const handleChangePassword = async (e) => {
     e.preventDefault()
-    if (changingPasswordRef.current) return
+    if (!hasPassword || changingPasswordRef.current) return
     const nextErrors = {}
     if (passwords.new.length < 8) {
       nextErrors.new = 'Password must be at least 8 characters'
@@ -270,7 +279,7 @@ export default function SecuritySection({
       toast.success('Your data export download has started')
     } catch (err) {
       logApiFailure('Error exporting account data:', err)
-      toast.error(getApiError(err, 'Failed to export your personal data'))
+      toast.error(await getApiErrorAsync(err, 'Failed to export your personal data'))
     } finally {
       exportingDataRef.current = false
       setExportingData(false)
@@ -340,14 +349,27 @@ export default function SecuritySection({
             confirmation_phrase: deletePhrase.trim(),
           }
       const response = await api.delete('/api/auth/account', { data: payload })
+      const cancellationEmailSent = response?.data?.cancellation_email_sent !== false
+      const deletionScheduledFor = response?.data?.deletion_scheduled_for || null
       const message =
         response?.data?.message ||
         'Your account is scheduled for deletion. Check your email for a link to cancel.'
       setDeleteDialogOpen(false)
       logout()
-      navigate('/login', {
-        state: { message },
-      })
+      if (cancellationEmailSent) {
+        navigate('/login', {
+          state: { message },
+        })
+      } else {
+        navigate('/login', {
+          state: {
+            warning:
+              'Your account is scheduled for deletion, but we could not send the cancellation email.',
+            deletionScheduledFor,
+            supportSubject: 'Cancel scheduled account deletion',
+          },
+        })
+      }
     } catch (err) {
       logApiFailure('Error deleting account:', err)
       setDeleteError(getApiError(err, 'Failed to delete account'))
@@ -424,7 +446,7 @@ export default function SecuritySection({
                   Email changes are not available for accounts that sign in with Google. Your
                   primary email is managed by your sign-in provider. Contact{' '}
                   <a
-                    href={buildSupportMailto('Change primary email', userEmail)}
+                    href={buildSupportMailto({ subject: 'Change primary email' })}
                     className="font-medium text-primary-600 dark:text-primary-400 hover:underline"
                   >
                     {SUPPORT_EMAIL}
@@ -482,39 +504,41 @@ export default function SecuritySection({
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-3 pt-1">
-                    <button
-                      type="submit"
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={confirmingEmailChange}
-                      className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
-                    >
-                      {confirmingEmailChange ? 'Confirming…' : 'Confirm Email Change'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleResendEmailCode}
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={resendingEmailCode}
-                      className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {resendingEmailCode ? 'Sending…' : 'Resend Code'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCancelEmailChange}
-                      disabled={
-                        confirmingEmailChange || resendingEmailCode || cancellingEmailChange
-                      }
-                      aria-busy={cancellingEmailChange}
-                      className="px-3 py-2.5 rounded-card text-body font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-500/10 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {cancellingEmailChange ? 'Cancelling…' : 'Cancel Request'}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="submit"
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={confirmingEmailChange}
+                        className={`${buttonClass} disabled:cursor-not-allowed disabled:opacity-60`}
+                      >
+                        {confirmingEmailChange ? 'Confirming…' : 'Confirm Email Change'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResendEmailCode}
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={resendingEmailCode}
+                        className="app-btn-secondary disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {resendingEmailCode ? 'Sending…' : 'Resend Code'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCancelEmailChange}
+                        disabled={
+                          confirmingEmailChange || resendingEmailCode || cancellingEmailChange
+                        }
+                        aria-busy={cancellingEmailChange}
+                        className="px-3 py-2.5 rounded-card text-body font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-500/10 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {cancellingEmailChange ? 'Cancelling…' : 'Cancel Request'}
+                      </button>
+                    </div>
                   </div>
                 </form>
               </div>
@@ -584,77 +608,98 @@ export default function SecuritySection({
             )}
           </div>
 
-          {/* Change Password */}
-          <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
-            <Heading level={3} variant="subsection" className="mb-6">Change Password</Heading>
-            <div className="space-y-4">
-              <PasswordInput
-                ref={currentPasswordRef}
-                id="current-password"
-                label="Current Password"
-                autoComplete="current-password"
-                value={passwords.current}
-                onChange={(e) => {
-                  setPasswords({ ...passwords, current: e.target.value })
-                  if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
-                }}
-                error={fieldErrors.current}
-                className={`${fieldClass} pr-10`}
-                showLabel="Show current password"
-                hideLabel="Hide current password"
-              />
+          {/* Change Password / Sign-In & Password */}
+          {hasPassword ? (
+            <form onSubmit={handleChangePassword} noValidate className="p-6 rounded-card border border-hairline">
+              <Heading level={3} variant="subsection" className="mb-6">Change Password</Heading>
+              <div className="space-y-4">
+                <PasswordInput
+                  ref={currentPasswordRef}
+                  id="current-password"
+                  label="Current Password"
+                  autoComplete="current-password"
+                  value={passwords.current}
+                  onChange={(e) => {
+                    setPasswords({ ...passwords, current: e.target.value })
+                    if (fieldErrors.current) setFieldErrors((prev) => ({ ...prev, current: '' }))
+                  }}
+                  error={fieldErrors.current}
+                  className={`${fieldClass} pr-10`}
+                  showLabel="Show current password"
+                  hideLabel="Hide current password"
+                />
 
-              <PasswordInput
-                ref={newPasswordRef}
-                id="new-password"
-                label="New Password"
-                autoComplete="new-password"
-                value={passwords.new}
-                onChange={(e) => {
-                  setPasswords({ ...passwords, new: e.target.value })
-                  if (fieldErrors.new) setFieldErrors((prev) => ({ ...prev, new: '' }))
-                }}
-                error={fieldErrors.new}
-                className={`${fieldClass} pr-10`}
-                showLabel="Show new password"
-                hideLabel="Hide new password"
-              />
+                <PasswordInput
+                  ref={newPasswordRef}
+                  id="new-password"
+                  label="New Password"
+                  autoComplete="new-password"
+                  value={passwords.new}
+                  onChange={(e) => {
+                    setPasswords({ ...passwords, new: e.target.value })
+                    if (fieldErrors.new) setFieldErrors((prev) => ({ ...prev, new: '' }))
+                  }}
+                  error={fieldErrors.new}
+                  className={`${fieldClass} pr-10`}
+                  showLabel="Show new password"
+                  hideLabel="Hide new password"
+                />
 
-              <PasswordInput
-                ref={confirmPasswordRef}
-                id="confirm-password"
-                label="Confirm New Password"
-                autoComplete="new-password"
-                value={passwords.confirm}
-                onChange={(e) => {
-                  setPasswords({ ...passwords, confirm: e.target.value })
-                  if (fieldErrors.confirm) setFieldErrors((prev) => ({ ...prev, confirm: '' }))
-                }}
-                error={fieldErrors.confirm}
-                className={`${fieldClass} pr-10`}
-                showLabel="Show confirmation password"
-                hideLabel="Hide confirmation password"
-              />
+                <PasswordInput
+                  ref={confirmPasswordRef}
+                  id="confirm-password"
+                  label="Confirm New Password"
+                  autoComplete="new-password"
+                  value={passwords.confirm}
+                  onChange={(e) => {
+                    setPasswords({ ...passwords, confirm: e.target.value })
+                    if (fieldErrors.confirm) setFieldErrors((prev) => ({ ...prev, confirm: '' }))
+                  }}
+                  error={fieldErrors.confirm}
+                  className={`${fieldClass} pr-10`}
+                  showLabel="Show confirmation password"
+                  hideLabel="Hide confirmation password"
+                />
 
-              {passwordError && (
-                <p
-                  role="alert"
-                  className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+                {passwordError && (
+                  <p
+                    role="alert"
+                    className="rounded-card border border-error/25 bg-error/10 p-3 text-caption font-medium text-error-ink"
+                  >
+                    {passwordError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  aria-busy={changingPassword}
+                  className={`${buttonClass} w-full disabled:cursor-not-allowed disabled:opacity-60`}
                 >
-                  {passwordError}
+                  Update Password
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="p-6 rounded-card border border-hairline">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <Heading level={3} variant="subsection">Sign-In &amp; Password</Heading>
+                <span className="inline-flex items-center gap-2 px-3 py-1 rounded-pill border border-hairline bg-surface-sunken text-caption font-medium text-ink-muted">
+                  <span
+                    className="w-2 h-2 rounded-full bg-primary-600 dark:bg-primary-400"
+                    aria-hidden="true"
+                  />
+                  Google Account
+                </span>
+              </div>
+              <div className="rounded-card border border-hairline bg-surface-sunken p-4 flex items-start sm:items-center gap-3">
+                <Info className="w-5 h-5 text-ink-muted shrink-0" aria-hidden="true" />
+                <p className="text-body text-ink-muted">
+                  You sign in with Google. Password changes are managed through your Google account.
                 </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={changingPassword}
-                aria-busy={changingPassword}
-                className={`${buttonClass} w-full disabled:cursor-not-allowed disabled:opacity-60`}
-              >
-                Update Password
-              </button>
+              </div>
             </div>
-          </form>
+          )}
 
           {/* Data & Privacy */}
           <div className="p-6 rounded-card border border-hairline">
