@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
-import { loadCurrentUser } from '../../../shared/api/queries'
+import { loadCurrentUser, loadStudentProfile } from '../../../shared/api/queries'
 import { getApiError } from '../../../shared/utils/apiError'
-import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  fetchCachedQuery,
+  setCachedQueryData,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 import { extractEducationCgpa } from '../utils/profileCompletion'
 import { hasParsedResumeData } from '../../../shared/utils/resumeData'
 
@@ -72,11 +77,10 @@ export const profileApplicantKey = (resumeData) =>
  * (`/api/credits/balance`) and the recommendation jobs that populate the
  * scorecard selector.
  *
- * Identity and credits are read through the shared cache (`user` and `credits`,
- * the keys DashboardLayout owns: the header avatar and wallet and the upgrade
- * page render the same entries), so this page no longer keeps private copies
- * that a mutation elsewhere would leave stale. The profile-specific reads
- * (`/api/student/profile`, recommendations) stay local to this hook.
+ * Identity and the parsed resume are read through the shared cache (`user` and
+ * `studentProfile`), so navigating here from `StudentDashboard` or `JobsPage`
+ * reuses fresh cached data with 0 initial requests while mutations invalidate
+ * and refresh every consumer together. Recommendations stay local to this hook.
  *
  *   - `refreshProfile`/`refreshCredits` re-read the shared entries; their names
  *     are unchanged for callers.
@@ -95,12 +99,10 @@ export const profileApplicantKey = (resumeData) =>
  */
 export function useProfileOverview({ editing = false }) {
   const [profile, setProfile] = useState(EMPTY_PROFILE)
-  const [resumeData, setResumeData] = useState(null)
   const [recommendations, setRecommendations] = useState([])
-  const [loadingResumeData, setLoadingResumeData] = useState(true)
-  // Only the resume read needs its own failure state: the identity failure comes
-  // from the cached read, whose `error` the cache clears when a retry starts.
+  const [reloadingResume, setReloadingResume] = useState(false)
   const [resumeError, setResumeError] = useState(null)
+  const [suppressCachedResumeError, setSuppressCachedResumeError] = useState(false)
 
   // Read through a ref: the seeding effect must know whether the page is
   // currently editing without re-seeding just because that flag toggled.
@@ -116,6 +118,21 @@ export function useProfileOverview({ editing = false }) {
     loading: userLoading,
     refetch: refetchUser,
   } = useCachedQuery(CACHE_KEYS.user, loadCurrentUser)
+
+  // The parsed resume is backed by the shared 2-minute `studentProfile` cache
+  // so mounting StudentProfile after StudentDashboard or JobsPage paints
+  // immediately with 0 extra requests.
+  const {
+    data: cachedResumeData,
+    error: cachedResumeError,
+    loading: cachedResumeLoading,
+  } = useCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile)
+  const resumeData = cachedResumeData ?? null
+  const loadingResumeData = cachedResumeLoading || reloadingResume
+
+  const setResumeData = useCallback((valueOrUpdater) => {
+    setCachedQueryData(CACHE_KEYS.studentProfile, valueOrUpdater)
+  }, [])
 
   // `profile` stays an editable draft — the page writes field edits and the
   // avatar URL into it — so the shared entry seeds it instead of rendering
@@ -144,11 +161,16 @@ export function useProfileOverview({ editing = false }) {
   }, [user, resumeData])
 
   // The page alert is derived from the reads, not latched: the cache clears
-  // `userError` when a retry begins, so a successful retry dismisses the alert
-  // without `reload()` being the only way to reset it.
+  // `userError` / `cachedResumeError` when a retry begins, so a successful
+  // retry dismisses the alert without `reload()` being the only way to reset it.
+  const effectiveResumeError =
+    resumeError ||
+    (!suppressCachedResumeError && cachedResumeError
+      ? getApiError(cachedResumeError, 'Your profile details could not be loaded.')
+      : null)
   const error = userError
     ? getApiError(userError, 'Failed to load profile')
-    : resumeError
+    : effectiveResumeError
 
   useEffect(() => {
     if (!userError) return
@@ -171,20 +193,28 @@ export function useProfileOverview({ editing = false }) {
 
   const refreshResume = useCallback(async ({ reportError = true } = {}) => {
     // A retry clears the alert while it runs; a failure re-sets it below.
-    setResumeError(null)
+    if (reportError) {
+      setResumeError(null)
+      setSuppressCachedResumeError(false)
+    }
     try {
-      const response = await api.get('/api/student/profile')
-      if (response.data) setResumeData(response.data)
-      return response.data
+      const data = await fetchCachedQuery(
+        CACHE_KEYS.studentProfile,
+        loadStudentProfile,
+        { force: true }
+      )
+      setSuppressCachedResumeError(false)
+      return data
     } catch (err) {
       // The parsed resume feeds education, experience and skills; without it
       // the page would claim there is no data. The page-level alert is the
       // existing channel, and its Retry reloads every section.
-      if (!reportError) throw err
+      if (!reportError) {
+        setSuppressCachedResumeError(true)
+        throw err
+      }
       setResumeError(getApiError(err, 'Your profile details could not be loaded.'))
       return null
-    } finally {
-      setLoadingResumeData(false)
     }
   }, [])
 
@@ -192,21 +222,24 @@ export function useProfileOverview({ editing = false }) {
   // layout's read) is not retried automatically. Capture that once so the page
   // attempts its own read instead of showing the alert for a read it never made.
   const userNeedsRetry = useRef(Boolean(userError))
+  const resumeNeedsRetry = useRef(Boolean(cachedResumeError))
 
-  // Mount: the parsed resume is page-local and always read. Identity is read by
-  // its cached query above, which fetches only when the shared entry is missing
-  // or stale — so mounting this page does not duplicate the layout's request.
+  // Mount: both identity and parsed resume are read by their cached queries
+  // above, which fetch only when the shared entry is missing or stale — so
+  // mounting this page reuses fresh cached data without duplicating requests.
   useEffect(() => {
     if (userNeedsRetry.current) refetchUser()
-    refreshResume()
+    if (resumeNeedsRetry.current) refreshResume()
   }, [refetchUser, refreshResume])
 
-  // The page alert's Retry. Re-reads every section, including the shared key:
+  // The page alert's Retry. Re-reads every section, including the shared keys:
   // the cache deliberately does not retry a failed read on its own.
   const reload = useCallback(() => {
-    setLoadingResumeData(true)
+    setReloadingResume(true)
     refetchUser()
-    refreshResume()
+    refreshResume().finally(() => {
+      setReloadingResume(false)
+    })
   }, [refetchUser, refreshResume])
 
   // `applicant_id` (opaque) is the only input: the parse poll replaces the

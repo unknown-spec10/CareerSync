@@ -3,6 +3,7 @@ import { render, screen, within, fireEvent, waitFor } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ApplyReviewModal from './ApplyReviewModal'
+import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -49,10 +50,12 @@ const renderModal = (props = {}) =>
 describe('ApplyReviewModal', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearQueryCache()
     api.get.mockResolvedValue({ data: sampleProfile })
   })
 
   afterEach(() => {
+    clearQueryCache()
     vi.restoreAllMocks()
   })
 

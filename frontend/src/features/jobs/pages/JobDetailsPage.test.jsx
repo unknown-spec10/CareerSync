@@ -9,7 +9,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const jobPayload = {
   job: {
@@ -199,7 +199,7 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     expect(screen.queryByText('Backend Developer')).not.toBeInTheDocument()
   })
 
-  it('keeps the current job match state when the previous job profile read arrives late', async () => {
+  it('reuses the shared profile read across job navigation and discards stale responses after invalidate', async () => {
     seedStudentSession()
     const profiles = [deferred(), deferred()]
     let profileCalls = 0
@@ -227,13 +227,21 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     await screen.findByText('Backend Developer')
     await userEvent.click(screen.getByRole('button', { name: 'go to job 2' }))
     expect(await screen.findByText('Data Analyst')).toBeInTheDocument()
+    // Navigating to job 2 reuses the single in-flight shared profile read.
+    expect(profileCalls).toBe(1)
+
+    // Invalidating the shared profile starts a fresher read; the stale first
+    // read resolving late must not overwrite the newer skills.
+    act(() => {
+      invalidate(CACHE_KEYS.studentProfile)
+    })
+    await waitFor(() => expect(profileCalls).toBe(2))
 
     await act(async () => {
       profiles[1].resolve({ data: { skills: [{ name: 'React' }] } })
     })
     expect(await screen.findByText('1 / 1 Matched')).toBeInTheDocument()
 
-    // Job 1's profile (Vue) lands late: it belongs to the job the user left.
     await act(async () => {
       profiles[0].resolve({ data: { skills: [{ name: 'Vue' }] } })
     })

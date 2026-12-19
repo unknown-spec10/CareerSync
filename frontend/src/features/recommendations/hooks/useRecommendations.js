@@ -1,10 +1,19 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import api from '../../../shared/api/api'
-import { loadCredits } from '../../../shared/api/queries'
+import {
+  loadCredits,
+  loadStudentApplicant,
+  loadStudentProfile,
+} from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { getApiError } from '../../../shared/utils/apiError'
 import { normalizeMatchScore } from '../../../shared/utils/skillMatch'
-import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import {
+  useCachedQuery,
+  fetchCachedQuery,
+  invalidate,
+  CACHE_KEYS,
+} from '../../../shared/hooks/useCachedQuery'
 
 // Personalized recommendation pipeline for students: recommendations,
 // cooldown/bypass flow, candidate attributes, and credit balance.
@@ -44,8 +53,6 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
   }
 
   // Student attributes
-  const [candidateSkills, setCandidateSkills] = useState([])
-  const [candidateCity, setCandidateCity] = useState('')
   const [applicantId, setApplicantId] = useState(null)
 
   // Cooldown & Bypass State
@@ -70,6 +77,36 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     loadCredits,
     { enabled }
   )
+  const { data: studentProfileData } = useCachedQuery(
+    CACHE_KEYS.studentProfile,
+    loadStudentProfile,
+    { enabled }
+  )
+  const { data: studentApplicantData } = useCachedQuery(
+    CACHE_KEYS.studentApplicant,
+    loadStudentApplicant,
+    { enabled }
+  )
+
+  const candidateSkills = useMemo(() => {
+    const skillsData = Array.isArray(studentProfileData?.skills) ? studentProfileData.skills : []
+    return skillsData.map((s) => {
+      if (typeof s === 'object' && s !== null) {
+        return (s.name || s.canonical_name || '').toLowerCase().trim()
+      }
+      return String(s).toLowerCase().trim()
+    })
+  }, [studentProfileData])
+
+  // The applicant's own city outranks the profile location, and deriving from
+  // the shared cache means it lands even if the profile read fails.
+  const candidateCity = useMemo(() => {
+    if (studentApplicantData?.location_city) {
+      return studentApplicantData.location_city.trim().toLowerCase()
+    }
+    const loc = studentProfileData?.personal_info?.location || ''
+    return loc ? loc.split(',')[0].trim().toLowerCase() : ''
+  }, [studentApplicantData, studentProfileData])
 
   // `null` until a balance has been read (the modal renders "Loading..." for it),
   // matching the previous state's initial and failure value.
@@ -106,88 +143,33 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       setLoading(true)
       setFetchError(null)
 
-      // The card badges read (skills/city) needs neither the applicant id nor
-      // the recommendation payload, so it is started here with the other reads
-      // and never awaited: the pass is one dependency (the applicant id, only
-      // when none is stored), not three reads in series. `applicantCity`
-      // outranks the profile location, as before; the reads race now, so
-      // precedence is decided by which city is known rather than by which
-      // response arrived first.
-      let applicantCity = ''
-      api
-        .get('/api/student/profile')
-        .then((profileResponse) => {
-          if (!isCurrent()) return
-          const profile = profileResponse.data || {}
-          const skillsData = Array.isArray(profile.skills) ? profile.skills : []
-          setCandidateSkills(
-            skillsData.map((s) => {
-              if (typeof s === 'object' && s !== null) {
-                return (s.name || s.canonical_name || '').toLowerCase().trim()
-              }
-              return String(s).toLowerCase().trim()
-            })
-          )
-
-          const loc = profile.personal_info?.location || ''
-          if (!applicantCity && loc) {
-            setCandidateCity(loc.split(',')[0].trim().toLowerCase())
-          }
-        })
-        .catch((profileErr) => {
-          // silent-ok: optional skills/city enrichment; cards still match via recommendation data
-          console.error('Error fetching student profile details:', profileErr)
-        })
-
-      // One applicant read per pass, reused for both concerns as before: it
-      // supplies the fallback id and the `location_city` badge. With a stored id
-      // the cards are addressed without it, so it overlaps them; with none it is
-      // the only way to address them, and the cards wait for it.
-      const applicantRead = api
-        .get('/api/student/applicant')
-        .then((applicantRes) => applicantRes.data || null)
-        .catch((err) => {
-          if (!isCurrent()) return null
-          const status = err?.response?.status
-          // 404 means "no applicant row yet" — an expected onboarding state for
-          // new students, not a page-level failure.
-          if (status === 404) {
-            if (!storedApplicantId) {
-              setNeedsResume(true)
-            }
-            return null
-          }
-          console.error('Error fetching applicant details:', err)
-          // Without a stored id this read is the only way to address the
-          // recommendations request, so its failure is the page-level failure and
-          // belongs in the existing error banner. With a stored id it is
-          // enrichment.
-          if (!storedApplicantId) {
-            setNeedsResume(false)
-            setFetchError(getApiError(err, 'Unable to load your recommendations right now.'))
-          }
-          return null
-        })
-        .then((applicantData) => {
-          if (!isCurrent()) return applicantData
-          // The applicant's own city outranks the profile location, and applying
-          // it here means it lands even when the profile read fails.
-          if (applicantData?.location_city) {
-            applicantCity = applicantData.location_city.trim().toLowerCase()
-            setCandidateCity(applicantCity)
-          }
-          return applicantData
-        })
-
       let appDbId = storedApplicantId
       if (!appDbId) {
-        const applicantData = await applicantRead
-        if (!isCurrent()) return
-        appDbId = applicantData?.id
-        if (appDbId) {
-          secureStorage.setItem('db_applicant_id', String(appDbId))
-          setApplicantId(appDbId)
+        try {
+          const applicantData = await fetchCachedQuery(
+            CACHE_KEYS.studentApplicant,
+            loadStudentApplicant
+          )
+          if (!isCurrent()) return
+          appDbId = applicantData?.id
+          if (appDbId) {
+            secureStorage.setItem('db_applicant_id', String(appDbId))
+            setApplicantId(appDbId)
+            setNeedsResume(false)
+          } else {
+            // `loadStudentApplicant` normalises 404 ("no applicant row yet")
+            // to null — an expected onboarding state, not a page-level failure.
+            setNeedsResume(true)
+          }
+        } catch (err) {
+          if (!isCurrent()) return
+          console.error('Error fetching applicant details:', err)
           setNeedsResume(false)
+          setFetchError(getApiError(err, 'Unable to load your recommendations right now.'))
+          setRawRecommendations([])
+          setMoreMatches([])
+          setMoreTotal(0)
+          return
         }
       } else {
         setNeedsResume(false)
@@ -346,8 +328,8 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     const existing = applicantIdRef.current || secureStorage.getItem('db_applicant_id')
     if (existing) return existing
     try {
-      const res = await api.get('/api/student/applicant')
-      const resolved = res.data?.id ?? null
+      const applicant = await fetchCachedQuery(CACHE_KEYS.studentApplicant, loadStudentApplicant)
+      const resolved = applicant?.id ?? null
       if (resolved) {
         secureStorage.setItem('db_applicant_id', String(resolved))
         setApplicantId(resolved)
