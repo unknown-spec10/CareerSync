@@ -129,16 +129,34 @@ export default [
         },
         // WCAG 2.2 SC 1.3.1 / Technique G141 heading hierarchy guardrails:
         // .app-section-title styles major page sections (h2). Applying it to
-        // h3-h6 usually indicates a skipped heading level. Modal content
-        // sections sitting under Modal.jsx's h2 title may use a documented
-        // `// eslint-disable-next-line no-restricted-syntax`.
+        // h1 or h3-h6 indicates a mismatched or skipped heading level. Modal
+        // content sections sitting under Modal.jsx's h2 title may use a
+        // documented `// eslint-disable-next-line no-restricted-syntax`.
         {
-          selector: 'JSXOpeningElement[name.name=/^h[3-6]$/] JSXAttribute[name.name="className"] Literal[value=/(^|\\s)app-section-title(\\s|$)/]',
-          message: 'Do not apply .app-section-title to h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
+          selector: 'JSXOpeningElement[name.name=/^(h1|h[3-6])$/] JSXAttribute[name.name="className"] Literal[value=/(^|\\s)app-section-title(\\s|$)/]',
+          message: 'Do not apply .app-section-title to h1 or h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
         },
         {
-          selector: 'JSXOpeningElement[name.name=/^h[3-6]$/] JSXAttribute[name.name="className"] TemplateElement[value.raw=/(^|\\s)app-section-title(\\s|$)/]',
-          message: 'Do not apply .app-section-title to h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
+          selector: 'JSXOpeningElement[name.name=/^(h1|h[3-6])$/] JSXAttribute[name.name="className"] TemplateElement[value.raw=/(^|\\s)app-section-title(\\s|$)/]',
+          message: 'Do not apply .app-section-title to h1 or h3-h6 — use <Heading level={2} variant="section"> for page sections, or add a documented eslint-disable comment for modal content under Modal.jsx h2.',
+        },
+        // .app-page-title styles primary page titles (h1). Applying it to raw
+        // h2-h6 indicates a mismatched heading level (or missing h1); use
+        // <Heading level={1} variant="page"> or <Heading level={2} variant="page">
+        // explicitly when a split-panel layout already has an h1.
+        {
+          selector: 'JSXOpeningElement[name.name=/^h[2-6]$/] JSXAttribute[name.name="className"] Literal[value=/(^|\\s)app-page-title(\\s|$)/]',
+          message: 'Do not apply .app-page-title to raw h2-h6 — use <Heading level={1} variant="page"> for page titles, or <Heading level={2} variant="page"> when the page already has an h1.',
+        },
+        {
+          selector: 'JSXOpeningElement[name.name=/^h[2-6]$/] JSXAttribute[name.name="className"] TemplateElement[value.raw=/(^|\\s)app-page-title(\\s|$)/]',
+          message: 'Do not apply .app-page-title to raw h2-h6 — use <Heading level={1} variant="page"> for page titles, or <Heading level={2} variant="page"> when the page already has an h1.',
+        },
+        // Static companion to Heading.jsx's runtime RangeError for
+        // variant="section" on level >= 3.
+        {
+          selector: 'JSXOpeningElement[name.name="Heading"]:has(JSXAttribute[name.name="variant"] Literal[value="section"]):has(JSXAttribute[name.name="level"] JSXExpressionContainer > Literal[value>=3])',
+          message: 'Do not pass variant="section" to <Heading level={3..6}> — reserve variant="section" for level 2 page sections.',
         },
       ],
     },

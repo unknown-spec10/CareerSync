@@ -11,6 +11,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
+import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { establishSession } from '../../../shared/utils/session'
 import { consumePostLoginRedirect, getDashboardPath } from '../../../shared/utils/navigation'
@@ -175,7 +176,7 @@ export default function RegisterPage() {
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="font-display font-bold text-white text-caption">{feat.title}</h4>
+                  <Heading level={2} className="font-display font-bold text-white text-caption">{feat.title}</Heading>
                   <p className="text-white/70 text-[11px] mt-0.5">{feat.desc}</p>
                 </div>
               </div>
@@ -220,7 +221,7 @@ export default function RegisterPage() {
           {!success && (
             <div className="mb-8">
               <p className="eyebrow mb-2">Get Started</p>
-              <h2 className="app-page-title mb-2">Create Account</h2>
+              <Heading level={2} variant="page" className="mb-2">Create Account</Heading>
               <p className="text-body text-ink-muted">Join CareerSync AI and unlock intelligent career tools.</p>
             </div>
           )}

@@ -10,6 +10,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import Spinner from '../../../shared/components/Spinner'
 import PasswordInput from '../../../shared/components/PasswordInput'
 import FormField from '../../../shared/components/FormField'
+import Heading from '../../../shared/components/Heading'
 import { sanitizeEmail } from '../../../shared/utils/sanitize'
 import { getDashboardPath, consumePostLoginRedirect } from '../../../shared/utils/navigation'
 import { useTheme } from '../../../shared/hooks/useTheme'
@@ -292,7 +293,7 @@ export default function LoginPage() {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">Smart Resume Parser</h4>
+                <Heading level={2} className="font-display font-bold text-white text-base">Smart Resume Parser</Heading>
                 <p className="text-white/70 text-caption">Convert raw resumes into structured talent insights, matching exact skills and credentials.</p>
               </div>
             </div>
@@ -302,7 +303,7 @@ export default function LoginPage() {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">High-Fidelity AI Interviews</h4>
+                <Heading level={2} className="font-display font-bold text-white text-base">High-Fidelity AI Interviews</Heading>
                 <p className="text-white/70 text-caption">Practice in a real-time conversational session with semantic performance tracking.</p>
               </div>
             </div>
@@ -312,7 +313,7 @@ export default function LoginPage() {
                 <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-display font-bold text-white text-base">Intelligent Pathways & Matching</h4>
+                <Heading level={2} className="font-display font-bold text-white text-base">Intelligent Pathways & Matching</Heading>
                 <p className="text-white/70 text-caption">Generate visual skill roadmaps and evaluate applicant suitability scores for role profiles.</p>
               </div>
             </div>
@@ -354,7 +355,7 @@ export default function LoginPage() {
 
           <div className="mb-8">
             <p className="eyebrow mb-2">Student Portal</p>
-            <h2 className="app-page-title mb-2">Sign In</h2>
+            <Heading level={2} variant="page" className="mb-2">Sign In</Heading>
             <p className="text-body text-ink-muted">Enter your credentials to access your CareerSync portal.</p>
           </div>
 

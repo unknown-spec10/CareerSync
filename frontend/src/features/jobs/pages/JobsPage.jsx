@@ -1377,7 +1377,7 @@ export default function JobsPage() {
                     {/* eslint-disable-next-line no-restricted-syntax -- modal content h3 under Modal.jsx h2 */}
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
-                      <JobDescription>{selectedJob.description}</JobDescription>
+                      <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
                     </div>
                   </div>
                 )}

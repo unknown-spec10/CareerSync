@@ -3,6 +3,7 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
@@ -718,5 +719,28 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(rightColumn.contains(learningPathBtn)).toBe(true)
     expect(leftRail.contains(interviewBtn)).toBe(false)
     expect(leftRail.contains(learningPathBtn)).toBe(false)
+  })
+
+  it('maintains sequential heading levels when rendering markdown headings inside JobDescription', async () => {
+    const markdownPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        description: '# Overview\n\n## Team Context\n\n### Responsibilities\n- Maintain APIs',
+      },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: markdownPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderDetails()
+    await screen.findByRole('heading', { level: 1, name: 'Backend Developer' })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Job Description')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Overview')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Team Context')).toBe(true)
+    expect(outline.some((h) => h.level === 4 && h.text === 'Responsibilities')).toBe(true)
   })
 })
