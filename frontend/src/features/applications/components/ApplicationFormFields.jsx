@@ -1,5 +1,6 @@
 import FormField from '../../../shared/components/FormField'
 import { STAGE_OPTIONS } from './ApplicationTracker'
+import { getLocalTimeZoneAbbr } from '../utils/calendarExport'
 
 const INPUT_CLASS =
   'w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-body text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40'
@@ -29,6 +30,7 @@ export default function ApplicationFormFields({
 }) {
   const readOnlyLabel = readOnlyStatus ? READ_ONLY_STATUS_LABELS[readOnlyStatus] : null
   const change = (field) => (e) => onFieldChange(field, e.target.value)
+  const timeZoneAbbr = getLocalTimeZoneAbbr()
 
   return (
     <form
@@ -72,27 +74,28 @@ export default function ApplicationFormFields({
         </div>
       )}
 
+      <FormField
+        id={`${idPrefix}-stage`}
+        as="select"
+        label="Stage"
+        labelClassName={LABEL_CLASS}
+        value={values.status}
+        onChange={change('status')}
+        className={INPUT_CLASS}
+      >
+        {readOnlyLabel && <option value={readOnlyStatus}>{readOnlyLabel}</option>}
+        {STAGE_OPTIONS.map((option) => (
+          <option
+            key={option.value}
+            value={option.value}
+            disabled={disableWithdrawn && option.value === 'withdrawn'}
+          >
+            {option.label}
+          </option>
+        ))}
+      </FormField>
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <FormField
-          id={`${idPrefix}-stage`}
-          as="select"
-          label="Stage"
-          labelClassName={LABEL_CLASS}
-          value={values.status}
-          onChange={change('status')}
-          className={INPUT_CLASS}
-        >
-          {readOnlyLabel && <option value={readOnlyStatus}>{readOnlyLabel}</option>}
-          {STAGE_OPTIONS.map((option) => (
-            <option
-              key={option.value}
-              value={option.value}
-              disabled={disableWithdrawn && option.value === 'withdrawn'}
-            >
-              {option.label}
-            </option>
-          ))}
-        </FormField>
         <FormField
           id={`${idPrefix}-interview-date`}
           label="Interview Date"
@@ -102,6 +105,27 @@ export default function ApplicationFormFields({
           onChange={change('interview_date')}
           className={INPUT_CLASS}
         />
+        <div>
+          <label htmlFor={`${idPrefix}-interview-time`} className={LABEL_CLASS}>
+            Interview Time <span className="font-normal text-ink-subtle">(optional)</span>
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id={`${idPrefix}-interview-time`}
+              type="time"
+              value={values.interview_time ?? ''}
+              onChange={change('interview_time')}
+              className={INPUT_CLASS}
+            />
+            <span
+              data-testid={`${idPrefix}-interview-timezone`}
+              title={`Local timezone (${timeZoneAbbr})`}
+              className="shrink-0 rounded-card border border-hairline bg-surface-sunken px-2.5 py-2 text-caption font-medium text-ink-muted"
+            >
+              {timeZoneAbbr}
+            </span>
+          </div>
+        </div>
       </div>
 
       <div className={`grid grid-cols-1 gap-4 ${showExternalFields ? 'sm:grid-cols-2' : ''}`}>

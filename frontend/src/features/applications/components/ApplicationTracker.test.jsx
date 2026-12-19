@@ -479,4 +479,52 @@ describe('ApplicationTracker — status-change boundary', () => {
     expect(within(interviewing).getByRole('button', { name: /^copy$/i })).toBeInTheDocument()
     expect(within(interviewing).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
   })
+
+  it('displays formatted interview date/time and keyboard-accessible calendar export actions on scheduled interviewing cards', () => {
+    const timed = [
+      {
+        application_id: 401,
+        job_id: null,
+        is_external: true,
+        job_title: 'Frontend Engineer',
+        company: 'Stripe',
+        status: 'interviewing',
+        interview_date: '2026-12-20T22:30:00',
+      },
+      {
+        application_id: 402,
+        job_id: 55,
+        is_external: false,
+        job_title: 'Unscheduled Role',
+        company: 'Acme',
+        status: 'interviewing',
+        interview_date: null,
+      },
+    ]
+
+    renderTracker({ applications: timed })
+
+    const interviewing = lane('Interviewing')
+    expect(within(interviewing).getByText(/Interviewing • Dec 20, /)).toBeInTheDocument()
+
+    const googleLink = within(interviewing).getByRole('link', {
+      name: 'Add Frontend Engineer interview to Google Calendar',
+    })
+    expect(googleLink).toHaveAttribute('target', '_blank')
+    expect(googleLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(googleLink.getAttribute('href')).toContain('calendar.google.com/calendar/render')
+
+    expect(
+      within(interviewing).getByRole('button', {
+        name: 'Download .ics file for Frontend Engineer interview',
+      })
+    ).toBeInTheDocument()
+
+    // Undated interviewing card does not render calendar export controls.
+    expect(
+      within(interviewing).queryByRole('link', {
+        name: /Add Unscheduled Role interview to Google Calendar/i,
+      })
+    ).toBeNull()
+  })
 })
