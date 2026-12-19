@@ -59,6 +59,7 @@ export default function StudentProfile() {
   const [showBuilderModal, setShowBuilderModal] = useState(false)
   const [importingLinkedIn, setImportingLinkedIn] = useState(false)
   const [resumeRevision, setResumeRevision] = useState(0)
+  const [pendingAnchor, setPendingAnchor] = useState(null)
 
   const scorecardHeadingRef = useRef(null)
   const scrolledForHashRef = useRef(false)
@@ -462,6 +463,7 @@ export default function StudentProfile() {
     if (snapshot) overview.setProfile((prev) => ({ ...prev, ...snapshot }))
     setDraftSections(null)
     setEditing(false)
+    setPendingAnchor(null)
     if (autoEditRequested) {
       setSearchParams({}, { replace: true })
     }
@@ -473,17 +475,33 @@ export default function StudentProfile() {
     }
     const targetId = typeof anchor === 'string' ? anchor.replace(/^#/, '') : ''
     if (!targetId) return
-    const sectionEl = document.getElementById(targetId)
-    if (!sectionEl || typeof sectionEl.scrollIntoView !== 'function') return
+    setPendingAnchor({ id: targetId })
+  }
+
+  useEffect(() => {
+    if (!pendingAnchor || !editing || loading || loadingResumeData) return
+    const sectionEl = document.getElementById(pendingAnchor.id)
+    setPendingAnchor(null)
+    if (!sectionEl) return
+
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    sectionEl.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'start',
-    })
-  }
+    if (typeof sectionEl.scrollIntoView === 'function') {
+      sectionEl.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      })
+    }
+
+    const editableControl = sectionEl.querySelector(
+      'textarea:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), [contenteditable="true"]'
+    )
+    if (editableControl && typeof editableControl.focus === 'function') {
+      editableControl.focus({ preventScroll: true })
+    }
+  }, [pendingAnchor, editing, loading, loadingResumeData])
 
   const updateDraftSection = (sectionKey, updater) => {
     setDraftSections((prev) => {

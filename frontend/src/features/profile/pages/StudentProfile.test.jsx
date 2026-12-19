@@ -3,6 +3,7 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import StudentProfile from './StudentProfile'
+import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
 import { expectSequentialHeadings } from '../../../test/headingOrder'
 
@@ -1475,5 +1476,83 @@ describe('StudentProfile', () => {
     expect(screen.getByText(/verification code sent to/i)).toBeInTheDocument()
     expect(screen.getByText('ada.personal@gmail.com')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /cancel request/i })).toBeInTheDocument()
+  })
+
+  it('renders #resume-summary during manual Build Resume setup and shows a starter-draft notice until edited or cleared', async () => {
+    const user = userEvent.setup()
+    resumePayload = {}
+    scorecardQueue = [
+      () => Promise.reject({ response: { status: 404, data: { detail: 'No parsed resume found' } } }),
+    ]
+
+    const { container } = renderPage()
+    const buildBtn = await screen.findByRole('button', { name: /build resume/i })
+    await user.click(buildBtn)
+
+    // Summary editor is immediately visible even though hasParsedResume is false.
+    expect(container.querySelector('#resume-summary')).not.toBeNull()
+    const summaryInput = screen.getByLabelText('Professional summary')
+    expect(summaryInput).toHaveValue('')
+    expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
+
+    // Applying a starter template fills #resume-summary and displays the starter-draft notice.
+    const firstTemplate = STARTER_ROLE_TEMPLATES[0]
+    await user.click(screen.getByRole('button', { name: firstTemplate.label }))
+    expect(summaryInput).toHaveValue(firstTemplate.summary)
+    expect(screen.getByText(/starter template draft/i)).toBeInTheDocument()
+
+    // Clicking Clear clears the starter summary, hides the notice, and focuses the textarea.
+    await user.click(screen.getByRole('button', { name: /^clear$/i }))
+    expect(summaryInput).toHaveValue('')
+    expect(summaryInput).toHaveFocus()
+    expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
+
+    // Re-applying and editing in place also dismisses the starter-draft notice.
+    await user.click(screen.getByRole('button', { name: firstTemplate.label }))
+    expect(screen.getByText(/starter template draft/i)).toBeInTheDocument()
+    await user.type(summaryInput, ' Experienced with GraphQL.')
+    expect(screen.queryByText(/starter template draft/i)).not.toBeInTheDocument()
+  })
+
+  it('defers Edit Summary scorecard jump until #resume-summary mounts, respects reduced motion, and focuses the textarea', async () => {
+    const user = userEvent.setup()
+    const scrollIntoViewMock = vi.fn()
+    const originalScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true })
+
+    resumePayload = { ...parsedResume, summary: '' }
+    scorecardQueue = [
+      () =>
+        Promise.resolve({
+          data: {
+            ...scorecardPayload,
+            suggestions: ['Add a concise professional summary at the top of your resume.'],
+          },
+        }),
+    ]
+
+    try {
+      const { container } = renderPage()
+      const editSummaryBtn = await screen.findByRole('button', { name: /edit summary/i })
+
+      // Before clicking, editing is false and summary is empty, so #resume-summary is not mounted.
+      expect(container.querySelector('#resume-summary')).toBeNull()
+
+      await user.click(editSummaryBtn)
+
+      const summaryInput = await screen.findByLabelText('Professional summary')
+      await waitFor(() => {
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({ behavior: 'auto', block: 'start' })
+      })
+      await waitFor(() => {
+        expect(summaryInput).toHaveFocus()
+      })
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView
+      window.matchMedia = originalMatchMedia
+    }
   })
 })

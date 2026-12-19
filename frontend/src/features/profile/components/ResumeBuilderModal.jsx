@@ -3,7 +3,7 @@ import { AlertTriangle, Check, FileText, Loader2, SlidersHorizontal, Sparkles } 
 import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
 import Modal from '../../../shared/components/Modal'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
-import { PDF_TEMPLATES } from '../utils/resumeTemplates'
+import { PDF_TEMPLATES, isStarterTemplateSummary } from '../utils/resumeTemplates'
 
 const EMPTY_SKILLS = []
 
@@ -32,14 +32,19 @@ export default function ResumeBuilderModal({
 
   useEffect(() => {
     if (!isOpen) return
+    const nextSummary = profileSummary || ''
+    const shouldAutoExpand = !nextSummary.trim() || isStarterTemplateSummary(nextSummary)
     setTemplate('classic')
     setLabel(defaultLabel || 'Classic ATS Resume')
     setSetAsPrimary(true)
-    setShowTailor(false)
-    setSummaryDraft(profileSummary || '')
+    setShowTailor(shouldAutoExpand)
+    setSummaryDraft(nextSummary)
     setSkillsDraft(Array.isArray(profileSkills) ? profileSkills.join(', ') : '')
     setSubmitError('')
   }, [isOpen, defaultLabel, profileSummary, profileSkills])
+
+  const trimmedSummaryDraft = summaryDraft.trim()
+  const isStarterDraft = isStarterTemplateSummary(summaryDraft)
 
   const handleTemplateSelect = (nextTemplateId) => {
     setTemplate(nextTemplateId)
@@ -232,6 +237,18 @@ export default function ResumeBuilderModal({
                 {showTailor ? 'Hide overrides' : 'Customize summary & skills'}
               </span>
             </DisclosureTrigger>
+
+            <div className="mt-2.5 flex items-start justify-between gap-2 text-[11px] leading-snug text-ink-muted">
+              <p className="min-w-0 line-clamp-2">
+                <span className="font-semibold text-ink">Summary in PDF: </span>
+                {trimmedSummaryDraft || 'No summary set — add one below before exporting.'}
+              </p>
+              {isStarterDraft && (
+                <span className="shrink-0 rounded-pill border border-warning/30 bg-warning/10 px-2 py-0.5 font-semibold text-warning-ink">
+                  Starter draft
+                </span>
+              )}
+            </div>
 
             <DisclosurePanel className="mt-3 space-y-3 border-t border-hairline pt-3">
               <p className="flex items-center gap-1.5 text-[11px] text-ink-muted">
