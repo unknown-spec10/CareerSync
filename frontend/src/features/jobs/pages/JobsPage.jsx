@@ -382,6 +382,7 @@ export default function JobsPage() {
     event.preventDefault()
     const trimmedName = saveSearchName.trim()
     if (!trimmedName || savingSearch) return
+    setSaveSearchError('')
     setSavingSearch(true)
     setSaveSearchError('')
     try {
@@ -400,6 +401,7 @@ export default function JobsPage() {
       setSaveSearchError('')
       setShowSaveSearchModal(false)
       setSaveSearchName('')
+      setSaveSearchError('')
       toastSuccess(
         saveSearchAlerts
           ? `Saved "${trimmedName}" with in-app alerts enabled.`
