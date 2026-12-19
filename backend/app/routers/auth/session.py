@@ -531,7 +531,7 @@ def cancel_account_deletion(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Cancel a pending account deletion using the emailed token and reactivate it."""
-    rate_limit(request, max_requests=20, window=300, key="cancel-account-deletion")
+    rate_limit(request, max_requests=20, window=300)
     user = cancel_scheduled_deletion(db, payload.token)
     if user is None:
         raise HTTPException(
