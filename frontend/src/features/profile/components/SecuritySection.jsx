@@ -45,6 +45,7 @@ export default function SecuritySection({
   const [emailChangePassword, setEmailChangePassword] = useState('')
   const [verificationCode, setVerificationCode] = useState('')
   const [emailChangeError, setEmailChangeError] = useState('')
+  const [emailChangeFieldErrors, setEmailChangeFieldErrors] = useState({})
   const [requestingEmailChange, setRequestingEmailChange] = useState(false)
   const [confirmingEmailChange, setConfirmingEmailChange] = useState(false)
   const [resendingEmailCode, setResendingEmailCode] = useState(false)
@@ -67,6 +68,10 @@ export default function SecuritySection({
   const [deleteError, setDeleteError] = useState('')
   const [deleteFieldErrors, setDeleteFieldErrors] = useState({})
 
+  const newEmailRef = useRef(null)
+  const emailChangePasswordRef = useRef(null)
+  const verificationCodeRef = useRef(null)
+  const pendingEmailFocusTargetRef = useRef(null)
   const currentPasswordRef = useRef(null)
   const newPasswordRef = useRef(null)
   const confirmPasswordRef = useRef(null)
@@ -86,20 +91,42 @@ export default function SecuritySection({
     setActivePendingEmail(pendingEmail || '')
   }, [pendingEmail])
 
+  useEffect(() => {
+    const target = pendingEmailFocusTargetRef.current
+    if (!target) return
+    pendingEmailFocusTargetRef.current = null
+    if (target === 'verificationCode' && activePendingEmail) {
+      verificationCodeRef.current?.focus()
+    } else if (target === 'newEmail' && !activePendingEmail) {
+      newEmailRef.current?.focus()
+    }
+  }, [activePendingEmail])
+
   const handleRequestEmailChange = async (e) => {
     e.preventDefault()
-    if (emailChangeActionRef.current) return
+    if (emailChangeActionRef.current || !hasPassword) return
     const trimmedNewEmail = newEmail.trim()
+    const nextErrors = {}
     if (!trimmedNewEmail || !trimmedNewEmail.includes('@')) {
-      setEmailChangeError('Please enter a valid new email address')
-      return
+      nextErrors.newEmail = 'Please enter a valid new email address'
     }
-    if (!hasPassword) return
     if (!emailChangePassword) {
-      setEmailChangeError('Please enter your current password to confirm')
+      nextErrors.password = 'Please enter your current password to confirm'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setEmailChangeFieldErrors(nextErrors)
+      setEmailChangeError('')
+      focusFirstInvalidField(
+        {
+          newEmail: newEmailRef,
+          password: emailChangePasswordRef,
+        },
+        nextErrors
+      )
       return
     }
 
+    setEmailChangeFieldErrors({})
     emailChangeActionRef.current = true
     setRequestingEmailChange(true)
     setEmailChangeError('')
@@ -112,10 +139,12 @@ export default function SecuritySection({
       const message =
         response?.data?.message ||
         'If the email address is eligible, a verification code has been sent.'
+      pendingEmailFocusTargetRef.current = 'verificationCode'
       setActivePendingEmail(nextPending)
       setNewEmail('')
       setEmailChangePassword('')
       setVerificationCode('')
+      setEmailChangeFieldErrors({})
       if (typeof onRefreshProfile === 'function') {
         void onRefreshProfile()
       }
@@ -134,10 +163,14 @@ export default function SecuritySection({
     if (emailChangeActionRef.current) return
     const trimmedCode = verificationCode.trim()
     if (!trimmedCode) {
-      setEmailChangeError('Please enter the 6-digit verification code')
+      const nextErrors = { code: 'Please enter the 6-digit verification code' }
+      setEmailChangeFieldErrors(nextErrors)
+      setEmailChangeError('')
+      focusFirstInvalidField({ code: verificationCodeRef }, nextErrors)
       return
     }
 
+    setEmailChangeFieldErrors({})
     emailChangeActionRef.current = true
     setConfirmingEmailChange(true)
     setEmailChangeError('')
@@ -174,6 +207,7 @@ export default function SecuritySection({
     emailChangeActionRef.current = true
     setResendingEmailCode(true)
     setEmailChangeError('')
+    setEmailChangeFieldErrors({})
     try {
       const response = await api.post('/api/auth/email-change/resend')
       const message =
@@ -196,8 +230,10 @@ export default function SecuritySection({
     setEmailChangeError('')
     try {
       await api.delete('/api/auth/email-change')
+      pendingEmailFocusTargetRef.current = 'newEmail'
       setActivePendingEmail('')
       setVerificationCode('')
+      setEmailChangeFieldErrors({})
       if (typeof onRefreshProfile === 'function') {
         void onRefreshProfile()
       }
@@ -472,28 +508,29 @@ export default function SecuritySection({
                 </div>
 
                 <form onSubmit={handleConfirmEmailChange} noValidate className="space-y-4">
-                  <div className="max-w-sm">
-                    <label
-                      htmlFor="email-change-verification-code"
-                      className="app-label block mb-1.5"
-                    >
-                      Verification Code
-                    </label>
-                    <input
-                      id="email-change-verification-code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="Enter 6-digit code"
-                      value={verificationCode}
-                      onChange={(e) => {
-                        setVerificationCode(e.target.value)
-                        if (emailChangeError) setEmailChangeError('')
-                      }}
-                      className={fieldClass}
-                    />
-                  </div>
+                  <FormField
+                    ref={verificationCodeRef}
+                    id="email-change-verification-code"
+                    label="Verification Code"
+                    labelClassName="app-label block mb-1.5"
+                    wrapperClassName="max-w-sm"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    aria-required="true"
+                    placeholder="Enter 6-digit code"
+                    value={verificationCode}
+                    onChange={(e) => {
+                      setVerificationCode(e.target.value)
+                      if (emailChangeFieldErrors.code) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, code: '' }))
+                      }
+                      if (emailChangeError) setEmailChangeError('')
+                    }}
+                    error={emailChangeFieldErrors.code}
+                    className={fieldClass}
+                  />
 
                   {emailChangeError && (
                     <p
@@ -551,34 +588,44 @@ export default function SecuritySection({
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="new-email-address" className="app-label block mb-1.5">
-                      New Email Address
-                    </label>
-                    <input
-                      id="new-email-address"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="Enter new email address"
-                      value={newEmail}
-                      onChange={(e) => {
-                        setNewEmail(e.target.value)
-                        if (emailChangeError) setEmailChangeError('')
-                      }}
-                      className={fieldClass}
-                    />
-                  </div>
+                  <FormField
+                    ref={newEmailRef}
+                    id="new-email-address"
+                    label="New Email Address"
+                    labelClassName="app-label block mb-1.5"
+                    type="email"
+                    autoComplete="email"
+                    aria-required="true"
+                    placeholder="Enter new email address"
+                    value={newEmail}
+                    onChange={(e) => {
+                      setNewEmail(e.target.value)
+                      if (emailChangeFieldErrors.newEmail) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, newEmail: '' }))
+                      }
+                      if (emailChangeError) setEmailChangeError('')
+                    }}
+                    error={emailChangeFieldErrors.newEmail}
+                    className={fieldClass}
+                  />
 
                   <PasswordInput
+                    ref={emailChangePasswordRef}
                     id="email-change-account-password"
                     label="Account Password"
+                    labelClassName="app-label block mb-1.5"
                     autoComplete="current-password"
+                    aria-required="true"
                     placeholder="Enter current password"
                     value={emailChangePassword}
                     onChange={(e) => {
                       setEmailChangePassword(e.target.value)
+                      if (emailChangeFieldErrors.password) {
+                        setEmailChangeFieldErrors((prev) => ({ ...prev, password: '' }))
+                      }
                       if (emailChangeError) setEmailChangeError('')
                     }}
+                    error={emailChangeFieldErrors.password}
                     className={`${fieldClass} pr-10`}
                     showLabel="Show account password"
                     hideLabel="Hide account password"
