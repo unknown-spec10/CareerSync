@@ -119,7 +119,7 @@ def test_sessions_count_and_last_updated_come_from_the_rows(db, monkeypatch):
 
 
 def test_answer_ai_guru_question_grounds_pre_mock_candidate_in_parsed_resume(db, monkeypatch):
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    applicant = db.scalars(select(Applicant).filter_by(user_id=1)).first()
     db.add(
         LLMParsedRecord(
             applicant_id=applicant.id,
@@ -162,7 +162,7 @@ def test_answer_ai_guru_question_grounds_pre_mock_candidate_in_parsed_resume(db,
 
 
 def test_answer_ai_guru_question_handles_missing_resume_and_no_mock_sessions(db, monkeypatch):
-    applicant = db.query(Applicant).filter_by(user_id=1).first()
+    applicant = db.scalars(select(Applicant).filter_by(user_id=1)).first()
     captured = {}
 
     def _fake_chat(**kwargs):
