@@ -779,4 +779,30 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     await userEvent.click(applyBtn)
     await waitFor(() => expect(countResumeGets()).toBe(1))
   })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in employers', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'hr@example.com', role: 'employer' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
+  })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in admins', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 10, email: 'admin@example.com', role: 'admin' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
+  })
 })

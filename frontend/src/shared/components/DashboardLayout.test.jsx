@@ -1432,3 +1432,43 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     expect(within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
   })
 })
+
+describe('DashboardLayout header avatar trigger', () => {
+  it('routes student avatar clicks to /student/profile', async () => {
+    seedSession(STUDENT)
+    mockStudentServer({ me: STUDENT })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    const avatarBtn = await screen.findByRole('button', { name: /open profile settings/i })
+    await act(async () => avatarBtn.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/profile')
+  })
+
+  it('routes admin avatar clicks to /admin/dashboard', async () => {
+    const adminUser = { id: 9, email: 'admin@example.com', role: 'admin', name: 'Admin' }
+    seedSession(adminUser)
+    mockStudentServer({ me: adminUser })
+
+    renderLayoutWithPath('/admin/users')
+
+    const avatarBtn = await screen.findByRole('button', { name: /open admin dashboard/i })
+    await act(async () => avatarBtn.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/admin/dashboard')
+  })
+
+  it('renders a static avatar badge without a profile button for other roles', async () => {
+    const employerUser = { id: 12, email: 'hr@example.com', role: 'employer', name: 'Hannah' }
+    seedSession(employerUser)
+    mockStudentServer({ me: employerUser })
+
+    renderLayoutWithPath('/jobs')
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+    expect(screen.queryByRole('button', { name: /open profile settings/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /open admin dashboard/i })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Hannah')).toBeInTheDocument()
+  })
+})

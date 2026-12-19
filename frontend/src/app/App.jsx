@@ -111,11 +111,12 @@ function AppContent() {
   useDocumentTitle(documentTitleFor(location.pathname))
 
   const user = secureStorage.getItem('user')
+  const isDashboardUser = user?.role === 'student' || user?.role === 'admin'
   const isDashboardPath = location.pathname.startsWith('/student') || 
                           location.pathname.startsWith('/admin') ||
                           location.pathname.startsWith('/dashboard') || 
                           location.pathname.startsWith('/results') || 
-                          (user && (location.pathname === '/jobs' || location.pathname.startsWith('/job/')))
+                          (isDashboardUser && (location.pathname === '/jobs' || location.pathname.startsWith('/job/')))
   
   const hideNavbarPaths = ['/login', '/register', '/verify-code', '/resend-verification', '/forgot-password', '/reset-password', '/cancel-account-deletion']
   const showNavbar = !hideNavbarPaths.includes(location.pathname) && !isDashboardPath

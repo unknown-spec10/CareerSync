@@ -812,17 +812,30 @@ describe('JobsPage — job listing & application contract', () => {
     expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
   })
 
-  it('blocks applications from non-students at the handler level (role guard)', async () => {
-    // The Easy Apply button is rendered for all sessions, but handleApply
-    // enforces the student role client-side; the backend enforces it for real.
+  it('hides apply buttons for signed-in employers and shows read-only notices on cards and quick view', async () => {
     sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'e@x.com', role: 'employer' }))
     renderJobs()
 
-    const applyBtn = await screen.findByRole('button', { name: /easy apply/i })
-    await userEvent.click(applyBtn)
+    expect(await screen.findByText(/you are browsing as an employer account/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /account status/i })).toHaveAttribute('href', '/no-portal')
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Student accounts only')).toBeInTheDocument()
 
-    expect(await screen.findByText('Only students can apply to jobs.')).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalledWith('/api/jobs/11/apply', { job_id: 11 })
+    // Quick View stays active and shows the same read-only notice instead of Apply Now.
+    await userEvent.click(screen.getByRole('button', { name: /quick view/i }))
+    const fullJobLink = await screen.findByText(/^full job page$/i)
+    expect(fullJobLink.closest('a')).toHaveAttribute('href', '/job/11')
+    expect(screen.queryByRole('button', { name: /apply now/i, hidden: true })).not.toBeInTheDocument()
+    expect(screen.getAllByText('Student accounts only').length).toBeGreaterThanOrEqual(2)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('hides apply buttons for signed-in admins and shows read-only notice', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 10, email: 'a@x.com', role: 'admin' }))
+    renderJobs()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /easy apply/i })).not.toBeInTheDocument()
   })
 
   it('never calls the student-only applications read when an anonymous visitor retries a failed listing', async () => {

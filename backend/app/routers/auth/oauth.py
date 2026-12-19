@@ -190,7 +190,7 @@ def _login_error_url(code: str, message: str) -> str:
 
 @router.get("/api/auth/google/login")
 def google_login(
-    role: Annotated[str, Query(pattern="^(student|employer)$")] = "student",
+    role: Annotated[str, Query(pattern="^student$")] = "student",
 ):
     """
     Redirects the user to Google's OAuth2 authorization URL.

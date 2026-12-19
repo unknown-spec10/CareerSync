@@ -19,6 +19,8 @@ import {
   Mic,
   Upload,
   Bookmark,
+  Info,
+  Lock,
   X
 } from 'lucide-react'
 import { useDebounce } from '../../../shared/hooks/useDebounce'
@@ -63,6 +65,9 @@ export default function JobsPage() {
   const { success: toastSuccess, error: toastError } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const isStudent = currentUser?.role === 'student'
+  const isSignedInNonStudent = Boolean(currentUser && !isStudent)
+  const canApply = !currentUser || isStudent
+  const isDashboardUser = currentUser?.role === 'student' || currentUser?.role === 'admin'
 
   const [selectedJobDetails, setSelectedJobDetails] = useState(null)
   const selectedJob = selectedJobDetails?.job ?? null
@@ -827,8 +832,34 @@ export default function JobsPage() {
 
 
   return (
-    <div className="relative">
+    <div className={`relative ${isDashboardUser ? '' : 'landing-shell pt-24 pb-12'}`}>
       <div className="max-w-container-max mx-auto">
+
+        {isSignedInNonStudent && (
+          <section
+            aria-label="Account notice"
+            className="mb-6 flex flex-col gap-3 rounded-card border border-hairline bg-surface-raised px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-3">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-pill bg-warning/10 text-warning-ink">
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <p className="text-caption text-ink">
+                {currentUser?.role === 'employer'
+                  ? 'You are browsing as an employer account. Job applications are limited to student accounts.'
+                  : 'You are browsing in read-only mode. Job applications are limited to student accounts.'}
+              </p>
+            </div>
+            {currentUser?.role === 'employer' && (
+              <Link
+                to="/no-portal"
+                className="shrink-0 text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400"
+              >
+                Account status
+              </Link>
+            )}
+          </section>
+        )}
 
         {/* Header Row */}
         <div className="flex flex-col md:flex-row md:items-start md:justify-between mb-6 gap-4">
@@ -963,6 +994,7 @@ export default function JobsPage() {
               isApplying={applyingIds.has(job.id)}
               isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
               isTriageBusy={triageBusyIds.has(job.id)}
+              canApply={canApply}
               showApplicantFeatures={isPersonalizedMode}
               onApply={handleOpenApplyReview}
               onOpenDetails={handleOpenDetails}
@@ -1045,7 +1077,12 @@ export default function JobsPage() {
           title={selectedJob.title}
           footer={(
             <div className="flex flex-wrap items-center gap-3">
-              {appliedJobIds.has(selectedJob.id) ? (
+              {!canApply ? (
+                <span className="inline-flex h-11 flex-1 min-w-[160px] cursor-default select-none items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken px-4 text-sm font-medium text-ink-muted">
+                  <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Student accounts only</span>
+                </span>
+              ) : appliedJobIds.has(selectedJob.id) ? (
                 <button
                   type="button"
                   disabled
