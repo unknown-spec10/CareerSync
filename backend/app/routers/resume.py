@@ -37,6 +37,7 @@ from ..config import (
     MAX_DOCX_UNCOMPRESSED_BYTES,
     MAX_FILE_SIZE_MB,
     MAX_MARKSHEETS_PER_UPLOAD,
+    MAX_PDF_PAGES,
     MAX_TEXT_RESUME_CHARS,
     PARSE_STATUS_ACCEPTED,
     PARSE_STATUS_FAILED,
@@ -53,7 +54,9 @@ from ..db.helpers import latest_applicant_for_user
 from ..resume import profile_view
 from ..resume.ingest import (
     DocxTooLargeError,
+    PdfTooLargeError,
     validate_docx_archive_bounded,
+    validate_pdf_page_count_bounded,
 )
 from ..resume.linkedin_import import parse_linkedin_pdf_bytes
 from ..resume.pdf_generator import VALID_TEMPLATES, generate_resume_pdf
@@ -90,6 +93,10 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
     if extension == ".pdf":
         if not content.startswith(b"%PDF-"):
             return "not a PDF (missing %PDF- header)"
+        try:
+            validate_pdf_page_count_bounded(content, max_pages=MAX_PDF_PAGES)
+        except PdfTooLargeError as exc:
+            return str(exc)
         return None
 
     if extension == ".docx":
@@ -373,6 +380,8 @@ def import_linkedin_pdf(
 
     try:
         imported_normalized = parse_linkedin_pdf_bytes(content)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -571,11 +580,15 @@ async def parse_applicant(
         # 404 body rather than surfacing a storage internals detail.
         raise HTTPException(status_code=404, detail="applicant_id not found") from exc
 
-    from ..tasks.dispatch import ParseInputTooLarge, text_resume_over_limit
+    from ..tasks.dispatch import (
+        ParseInputTooLarge,
+        pdf_resume_over_limit,
+        text_resume_over_limit,
+    )
 
-    # Both the queued and the inline path must refuse a stored text resume that
-    # is too large to parse safely. The upload gate rejects new ones; this is
-    # the guard for a file that predates it (or was written by another caller).
+    # Both the queued and the inline path must refuse a stored resume that is
+    # too large to parse safely. The upload gate rejects new ones; this is the
+    # guard for a file that predates it (or was written by another caller).
     # Without it an explicit re-parse could still wedge this single instance.
     oversized_chars = await asyncio.to_thread(text_resume_over_limit, applicant_dir_str)
     if oversized_chars is not None:
@@ -584,6 +597,14 @@ async def parse_applicant(
             detail=(
                 f"Resume text has {oversized_chars} characters "
                 f"(limit {MAX_TEXT_RESUME_CHARS}). Upload a shorter resume."
+            ),
+        )
+    oversized_pages = await asyncio.to_thread(pdf_resume_over_limit, applicant_dir_str)
+    if oversized_pages is not None:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Resume PDF exceeds the limit of {MAX_PDF_PAGES} pages. Upload a shorter resume."
             ),
         )
 

@@ -20,6 +20,7 @@ Public API:
     result = ingest_resume(file_path)  # -> IngestResult
 """
 
+import io
 import logging
 import re
 import subprocess
@@ -31,10 +32,13 @@ from typing import Any
 
 import pdfplumber  # type: ignore
 from pdfminer.high_level import extract_text
+from pdfminer.pdfpage import PDFPage
 
 from ..config import (
     MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_PDF_PAGES,
     MAX_TEXT_RESUME_CHARS,
+    PDFTOTEXT_TIMEOUT_SECONDS,
     ROUTER_THRESHOLDS,
 )
 from ..core.interfaces import TextExtractor
@@ -82,30 +86,103 @@ def read_text_resume_capped(path: Path) -> str:
     return decoded.replace("\r\n", "\n").replace("\r", "\n")
 
 
+class PdfTooLargeError(ValueError):
+    """A PDF resume exceeds the page count or extracted character budget."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        pages: int | None = None,
+        chars: int | None = None,
+    ) -> None:
+        self.pages = pages
+        self.chars = chars
+        super().__init__(message)
+
+
+def validate_pdf_page_count_bounded(
+    source: bytes | Path | str,
+    *,
+    max_pages: int | None = None,
+) -> int | None:
+    """Count PDF pages up to ``max_pages + 1`` and raise ``PdfTooLargeError`` if exceeded.
+
+    Uses ``pdfminer.pdfpage.PDFPage.get_pages`` with ``maxpages=limit + 1`` so a
+    small compressed PDF declaring hundreds or thousands of pages is rejected
+    after inspecting at most ``limit + 1`` pages instead of materializing every
+    page object. Returns ``None`` when the PDF is encrypted or cannot be parsed
+    by ``pdfminer`` so encrypted and open-error handling remains in ``_ingest_pdf``.
+    """
+    limit = MAX_PDF_PAGES if max_pages is None else max_pages
+
+    def _count_stream(stream) -> int:
+        count = 0
+        for _ in PDFPage.get_pages(stream, maxpages=limit + 1, caching=False):
+            count += 1
+            if count > limit:
+                raise PdfTooLargeError(
+                    f"PDF exceeds the limit of {limit} pages",
+                    pages=count,
+                )
+        return count
+
+    try:
+        if isinstance(source, (bytes, bytearray)):
+            return _count_stream(io.BytesIO(source))
+        with Path(source).open("rb") as handle:
+            return _count_stream(handle)
+    except PdfTooLargeError:
+        raise
+    except Exception:
+        return None
+
+
 class PdfTextExtractor(TextExtractor):
     def extract_text(self, path: str) -> str:
+        validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
         # 1) Try pdfplumber for accurate layout-preserving extraction
         try:
             with pdfplumber.open(path) as pdf:
-                pages_text = []
-                for page in pdf.pages:
-                    pages_text.append(page.extract_text(x_tolerance=2, y_tolerance=2) or "")
+                if len(pdf.pages) > MAX_PDF_PAGES:
+                    raise PdfTooLargeError(
+                        f"PDF has {len(pdf.pages)} pages (limit {MAX_PDF_PAGES})",
+                        pages=len(pdf.pages),
+                    )
+                pages_text: list[str] = []
+                total_chars = 0
+                for page in pdf.pages[:MAX_PDF_PAGES]:
+                    page_text = page.extract_text(x_tolerance=2, y_tolerance=2) or ""
+                    remaining = MAX_TEXT_RESUME_CHARS - total_chars
+                    if remaining <= 0:
+                        break
+                    if len(page_text) > remaining:
+                        pages_text.append(page_text[:remaining])
+                        total_chars = MAX_TEXT_RESUME_CHARS
+                        break
+                    pages_text.append(page_text)
+                    total_chars += len(page_text)
                 text = "\n\n".join(pages_text)
                 if text and len(text.strip()) > 0:
-                    return text
+                    return text[:MAX_TEXT_RESUME_CHARS]
+        except PdfTooLargeError:
+            raise
         except Exception:
             pass
         # 2) Fallback to pdfminer.six
         try:
-            text = extract_text(path)
+            text = extract_text(path, maxpages=MAX_PDF_PAGES)
             if text and len(text.strip()) > 0:
-                return text
+                return text[:MAX_TEXT_RESUME_CHARS]
         except Exception:
             pass
         # 3) Fallback to system pdftotext if available
         try:
-            out = subprocess.check_output(["pdftotext", path, "-"])
-            return out.decode("utf-8", errors="ignore")
+            out = subprocess.check_output(
+                ["pdftotext", path, "-"],
+                timeout=PDFTOTEXT_TIMEOUT_SECONDS,
+            )
+            return out.decode("utf-8", errors="ignore")[:MAX_TEXT_RESUME_CHARS]
         except Exception:
             return ""
 
@@ -193,19 +270,24 @@ def _column_aware_text(page) -> str:
     return "\n".join(line for col in _split_columns(words, width) for line in _column_to_lines(col))
 
 
-def _tables_text(page) -> tuple[str, int]:
-    """Extract tables for tabular resumes; returns (joined_text, table_count)."""
-    try:
-        tables = page.extract_tables() or []
-    except Exception:
-        return "", 0
+def _format_tables_text(tables: list[list[list[str | None]]]) -> str:
+    """Format extracted pdfplumber tables into pipe-delimited text."""
     chunks = []
     for table in tables:
         for row in table:
             cells = [(c or "").strip() for c in row if (c or "").strip()]
             if cells:
                 chunks.append(" | ".join(cells))
-    return "\n".join(chunks), len(tables)
+    return "\n".join(chunks)
+
+
+def _tables_text(page) -> tuple[str, int]:
+    """Extract tables for tabular resumes; returns (joined_text, table_count)."""
+    try:
+        tables = page.extract_tables() or []
+    except Exception:
+        return "", 0
+    return _format_tables_text(tables), len(tables)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -349,6 +431,8 @@ def _ingest_pdf(path: Path) -> IngestResult:
     all_tables: list[list[list[str | None]]] = []
     flags: list[str] = []
 
+    validate_pdf_page_count_bounded(path, max_pages=MAX_PDF_PAGES)
+
     try:
         pdf = pdfplumber.open(str(path))
     except Exception as e:
@@ -368,22 +452,39 @@ def _ingest_pdf(path: Path) -> IngestResult:
         )
 
     with pdf:
-        for i, page in enumerate(pdf.pages, start=1):
+        if len(pdf.pages) > MAX_PDF_PAGES:
+            raise PdfTooLargeError(
+                f"PDF has {len(pdf.pages)} pages (limit {MAX_PDF_PAGES})",
+                pages=len(pdf.pages),
+            )
+        cumulative_chars = 0
+        for i, page in enumerate(pdf.pages[:MAX_PDF_PAGES], start=1):
             page_flags = {"scanned": False, "has_images": False, "encrypted": False}
             try:
                 col_text = _column_aware_text(page)
-                tbl_text, tbl_count = _tables_text(page)
                 try:
                     page_tables = page.extract_tables() or []
-                    all_tables.extend(page_tables)
                 except Exception:
-                    pass
+                    page_tables = []
+                all_tables.extend(page_tables)
+                tbl_text = _format_tables_text(page_tables)
+                tbl_count = len(page_tables)
                 text = col_text + ("\n" + tbl_text if tbl_text else "")
                 has_images = bool(page.images)
             except Exception as e:
                 logger.warning(f"ingest: page {i} of {path.name} failed: {e}")
                 text, tbl_count, has_images = "", 0, False
+
+            truncated = False
+            remaining = MAX_TEXT_RESUME_CHARS - cumulative_chars
+            if len(text) > remaining:
+                text = text[: max(remaining, 0)]
+                truncated = True
+                if "pdf_text_truncated" not in flags:
+                    flags.append("pdf_text_truncated")
+
             chars = len(text)
+            cumulative_chars += chars
             scanned = chars < ROUTER_THRESHOLDS.get("min_chars_per_page", 200)
             page_flags.update(scanned=scanned, has_images=has_images)
             pages.append(
@@ -396,6 +497,8 @@ def _ingest_pdf(path: Path) -> IngestResult:
                     table_count=tbl_count,
                 )
             )
+            if truncated or cumulative_chars >= MAX_TEXT_RESUME_CHARS:
+                break
 
     if not pages:
         return IngestResult(raw_text="", resume_type=ResumeType.TEXT, flags=["no_pages"])
@@ -407,7 +510,7 @@ def _ingest_pdf(path: Path) -> IngestResult:
     has_images = any(p.has_images for p in pages)
     resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)
 
-    raw_text = "\n\n".join(p.text for p in pages if p.text).strip()
+    raw_text = "\n\n".join(p.text for p in pages if p.text).strip()[:MAX_TEXT_RESUME_CHARS]
 
     # Fallback leg: reuse PdfTextExtractor's pdfplumber → pdfminer → pdftotext
     # chain when the layout-aware pass yields thin text.
@@ -415,11 +518,13 @@ def _ingest_pdf(path: Path) -> IngestResult:
         flags.append("thin_text_fallback")
         try:
             fallback = _FALLBACK_EXTRACTOR.extract_text(str(path)) or ""
+        except PdfTooLargeError:
+            raise
         except Exception as e:
             logger.warning(f"ingest: fallback chain failed for {path.name}: {e}")
             fallback = ""
         if len(fallback.strip()) > len(raw_text):
-            raw_text = fallback.strip()
+            raw_text = fallback.strip()[:MAX_TEXT_RESUME_CHARS]
             # Re-check: recovered text changes the scanned verdict, not images.
             avg_chars = len(raw_text) / len(pages)
             resume_type = classify_resume_type(avg_chars, has_images, ws_ratio)

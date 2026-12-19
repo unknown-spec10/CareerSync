@@ -508,3 +508,226 @@ def test_gcs_get_file_url_uses_explicit_signing_credentials(monkeypatch):
 
     client.bucket = Bucket(True)
     assert client.get_file_url("resumes/1/cv.pdf") is None
+
+
+# ------------------------------------------------------------------
+# PDF resume ingestion bounds (page cap, char cap, pdftotext timeout)
+# ------------------------------------------------------------------
+
+
+def _build_multipage_pdf(
+    num_pages: int, line_text: str = "Python FastAPI PostgreSQL " * 14
+) -> bytes:
+    """Build a small syntactically valid PDF with ``num_pages`` sharing one FlateDecode stream."""
+    import zlib
+
+    stream_source = f"BT\n/F1 10 Tf\n50 750 Td\n({line_text}) Tj\nET\n".encode("latin-1")
+    compressed = zlib.compress(stream_source)
+
+    objects: list[bytes] = []
+    # 1: Catalog, 2: Pages, 3: Font, 4: Shared content stream, 5..: Page objects
+    page_refs = " ".join(f"{5 + i} 0 R" for i in range(num_pages))
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{page_refs}] /Count {num_pages} >>\nendobj\n".encode()
+    )
+    objects.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    objects.append(
+        f"4 0 obj\n<< /Length {len(compressed)} /Filter /FlateDecode >>\nstream\n".encode()
+        + compressed
+        + b"\nendstream\nendobj\n"
+    )
+    for i in range(num_pages):
+        obj_num = 5 + i
+        objects.append(
+            (
+                f"{obj_num} 0 obj\n"
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                "/Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>\n"
+                "endobj\n"
+            ).encode()
+        )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode())
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def test_oversized_multipage_pdf_rejected_by_import_linkedin_and_upload(auth_client):
+    """A small 120-page PDF sharing one compressed stream is rejected before storage/parsing."""
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
+    login_as(auth_client, OWNER_STUDENT_ID)
+    pdf_120 = _build_multipage_pdf(120)
+    assert len(pdf_120) < 30_000  # tiny compressed payload
+
+    resp_linkedin = auth_client.post(
+        "/api/student/resumes/import-linkedin",
+        files={"file": ("multipage_120p.pdf", pdf_120, "application/pdf")},
+    )
+    resp_upload = auth_client.post(
+        "/api/upload/resume",
+        files={"resume": ("multipage_120p.pdf", pdf_120, "application/pdf")},
+    )
+
+    assert resp_linkedin.status_code in (400, 413), resp_linkedin.text
+    assert resp_upload.status_code in (400, 413), resp_upload.text
+    assert "pages" in resp_linkedin.json()["detail"].lower()
+    assert "pages" in resp_upload.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("async_enabled", [True, False])
+def test_parse_endpoint_rejects_preexisting_oversized_stored_pdf(
+    auth_client, tmp_path, monkeypatch, async_enabled
+):
+    """POST /parse/{applicant_id} refuses pre-existing stored PDFs over MAX_PDF_PAGES."""
+    import json
+
+    from app.config import settings
+    from app.routers import resume as resume_router
+    from app.routers.deps import rate_limiting_storage
+
+    rate_limiting_storage.clear()
+    login_as(auth_client, OWNER_STUDENT_ID)
+
+    storage_root = tmp_path / "raw_files"
+    applicant_dir = storage_root / "resumes" / "app_owneraaaa"
+    applicant_dir.mkdir(parents=True)
+    pdf_path = applicant_dir / "legacy_120p.pdf"
+    pdf_path.write_bytes(_build_multipage_pdf(120))
+    (applicant_dir / "metadata.json").write_text(
+        json.dumps({"resume_file": str(pdf_path)}), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "ASYNC_PARSE_ENABLED", async_enabled)
+    monkeypatch.setattr(resume_router, "DATA_ROOT", storage_root)
+
+    resp = auth_client.post("/parse/app_owneraaaa")
+    assert resp.status_code == 413, resp.text
+    assert "pages" in resp.json()["detail"].lower()
+
+
+def test_pdf_text_extractor_passes_timeout_to_pdftotext_and_handles_timeout(tmp_path, monkeypatch):
+    """PdfTextExtractor.extract_text passes timeout=PDFTOTEXT_TIMEOUT_SECONDS to subprocess."""
+    import subprocess
+
+    from app.config import MAX_PDF_PAGES, MAX_TEXT_RESUME_CHARS, PDFTOTEXT_TIMEOUT_SECONDS
+    from app.resume import ingest
+
+    dummy_pdf = tmp_path / "fallback.pdf"
+    dummy_pdf.write_bytes(_build_multipage_pdf(1))
+
+    # Force pdfplumber and pdfminer legs to fail/return empty so pdftotext fallback runs.
+    monkeypatch.setattr(
+        ingest.pdfplumber,
+        "open",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("pdfplumber failed")),
+    )
+    seen_pdfminer: dict = {}
+
+    def fake_pdfminer_extract_text(path, **kwargs):
+        seen_pdfminer.update(kwargs)
+        return ""
+
+    monkeypatch.setattr(ingest, "extract_text", fake_pdfminer_extract_text)
+
+    seen_subprocess: dict = {}
+
+    def fake_check_output(cmd, **kwargs):
+        seen_subprocess["cmd"] = cmd
+        seen_subprocess["kwargs"] = kwargs
+        return b"A" * (MAX_TEXT_RESUME_CHARS + 500)
+
+    monkeypatch.setattr(ingest.subprocess, "check_output", fake_check_output)
+
+    extracted = ingest.PdfTextExtractor().extract_text(str(dummy_pdf))
+    assert seen_pdfminer.get("maxpages") == MAX_PDF_PAGES
+    assert seen_subprocess["cmd"] == ["pdftotext", str(dummy_pdf), "-"]
+    assert seen_subprocess["kwargs"].get("timeout") == PDFTOTEXT_TIMEOUT_SECONDS
+    assert len(extracted) == MAX_TEXT_RESUME_CHARS
+
+    # TimeoutExpired must return an empty string cleanly without hanging or crashing.
+    def raise_timeout(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 1))
+
+    monkeypatch.setattr(ingest.subprocess, "check_output", raise_timeout)
+    assert ingest.PdfTextExtractor().extract_text(str(dummy_pdf)) == ""
+
+
+def test_ingest_pdf_bounds_pages_chars_deduplicates_tables_and_preserves_encrypted(
+    tmp_path, monkeypatch
+):
+    """_ingest_pdf rejects >MAX_PDF_PAGES, caps chars, calls extract_tables once, keeps encrypted."""
+    from app.config import MAX_TEXT_RESUME_CHARS
+    from app.resume import ingest
+    from app.resume.rule_parser import RuleBasedParserService
+    from app.routers.resume import _sniff_resume
+
+    # 1. Oversized 120-page PDF raises PdfTooLargeError in ingest_resume and fails cleanly in parser.
+    pdf_120_path = tmp_path / "too_many.pdf"
+    pdf_120_path.write_bytes(_build_multipage_pdf(120))
+    with pytest.raises(ingest.PdfTooLargeError):
+        ingest.ingest_resume(str(pdf_120_path))
+
+    parser_dir = tmp_path / "app_pdf_cap"
+    parser_dir.mkdir()
+    (parser_dir / "resume.pdf").write_bytes(pdf_120_path.read_bytes())
+    parse_result = RuleBasedParserService().run_parse(str(parser_dir), "app_pdf_cap")
+    assert parse_result["parse_status"] == "failed"
+    assert any(flag.startswith("pdf_too_large:") for flag in parse_result["flags"])
+
+    # 2. Single extract_tables() call per page + cumulative character cap.
+    table_calls = 0
+
+    class FakePage:
+        width = 612
+        images: list = []
+
+        def extract_words(self, **_kwargs):
+            return [{"x0": 10, "x1": 100, "top": 10, "text": "X" * 12_000}]
+
+        def extract_tables(self):
+            nonlocal table_calls
+            table_calls += 1
+            return [[["Skill", "Python"]]]
+
+    class FakePdf:
+        pages = [FakePage(), FakePage(), FakePage(), FakePage()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    small_pdf = tmp_path / "dense.pdf"
+    small_pdf.write_bytes(_build_multipage_pdf(4))
+    with patch("app.resume.ingest.pdfplumber.open", return_value=FakePdf()):
+        ingested = ingest.ingest_resume(str(small_pdf))
+
+    assert "pdf_text_truncated" in ingested.flags
+    assert len(ingested.raw_text) <= MAX_TEXT_RESUME_CHARS
+    assert table_calls == len(ingested.pages)  # exactly once per processed page, never twice
+
+    # 3. Encrypted PDFs must not raise 500 in _sniff_resume and keep `encrypted` flag in _ingest_pdf.
+    assert _sniff_resume(b"%PDF-1.4\n% encrypted fixture\n%%EOF\n", ".pdf") is None
+    with patch(
+        "app.resume.ingest.pdfplumber.open",
+        side_effect=RuntimeError("PDFPasswordIncorrect: password required"),
+    ):
+        encrypted_res = ingest.ingest_resume(str(small_pdf))
+    assert "encrypted" in encrypted_res.flags
+    assert encrypted_res.diagnostics.get("encrypted") is True
