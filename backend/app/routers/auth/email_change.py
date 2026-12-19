@@ -41,12 +41,24 @@ _HOURLY_EMAIL_CHANGE_SEND_LIMIT = 3
 _GENERIC_EMAIL_UNAVAILABLE_DETAIL = (
     "Unable to use that email address. Please try a different email."
 )
+_UNIFORM_EMAIL_CHANGE_SENT_MESSAGE = (
+    "If the email address is eligible, a verification code has been sent."
+)
 _GENERIC_INVALID_CODE_DETAIL = "Invalid or expired verification code"
 _LOCKOUT_DETAIL = "Too many incorrect attempts. Request a new verification code."
 
 
 def _email_change_ttl_minutes() -> int:
     return max(1, int(settings.EMAIL_CHANGE_CODE_TTL_MINUTES or 15))
+
+
+def _email_change_pending_response(pending_email: str, ttl: int) -> dict[str, object]:
+    return {
+        "status": "success",
+        "message": _UNIFORM_EMAIL_CHANGE_SENT_MESSAGE,
+        "pending_email": pending_email,
+        "expires_in_minutes": ttl,
+    }
 
 
 _OAUTH_ONLY_EMAIL_CHANGE_DETAIL = (
@@ -136,14 +148,23 @@ def request_email_change(
             detail="Too many email change requests. Please try again later.",
         )
 
+    ttl = _email_change_ttl_minutes()
     existing = db.scalars(select(User).where(User.email == new_email, User.id != user.id)).first()
     if existing is not None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_GENERIC_EMAIL_UNAVAILABLE_DETAIL,
+        # Store an inert pending_email with no confirmation token so /api/auth/me
+        # and subsequent resend/confirm calls cannot distinguish collisions (CWE-204),
+        # while counting the attempt against the user's hourly cap.
+        user.pending_email = new_email
+        user.pending_email_token = None
+        user.pending_email_created_at = None
+        db.commit()
+        _clear_code_attempts(db, f"email-change-confirm:{user.id}")
+        _record_failed_code_attempt(
+            db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
         )
+        logger.info("Email change requested for user %s", user.id)
+        return _email_change_pending_response(new_email, ttl)
 
-    ttl = _email_change_ttl_minutes()
     code = generate_verification_code(length=6, digits_only=True)
     user.pending_email = new_email
     user.pending_email_token = f"{code}-{secrets.token_hex(3)}"
@@ -162,12 +183,10 @@ def request_email_change(
             ttl_minutes=ttl,
         )
     )
-    notice_sent = bool(
-        send_email_change_notice_email(
-            to_email=current_email,
-            new_email=new_email,
-            user_name=user_name,
-        )
+    send_email_change_notice_email(
+        to_email=current_email,
+        new_email=new_email,
+        user_name=user_name,
     )
 
     if code_sent:
@@ -179,14 +198,7 @@ def request_email_change(
         )
 
     logger.info("Email change requested for user %s", user.id)
-    return {
-        "status": "success",
-        "message": f"Verification code sent to {new_email}",
-        "pending_email": new_email,
-        "expires_in_minutes": ttl,
-        "verification_email_sent": code_sent,
-        "notice_email_sent": notice_sent,
-    }
+    return _email_change_pending_response(new_email, ttl)
 
 
 @router.post("/api/auth/email-change/resend")
@@ -223,18 +235,21 @@ def resend_email_change_code(
             detail="Too many email change requests. Please try again later.",
         )
 
+    ttl = _email_change_ttl_minutes()
     existing = db.scalars(
         select(User).where(User.email == pending_email, User.id != user.id)
     ).first()
     if existing is not None:
-        _clear_pending_email_fields(user)
+        user.pending_email_token = None
+        user.pending_email_created_at = None
         db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_GENERIC_EMAIL_UNAVAILABLE_DETAIL,
+        _clear_code_attempts(db, f"email-change-confirm:{user.id}")
+        _record_failed_code_attempt(
+            db, user_throttle_key, window_seconds=EMAIL_THROTTLE_WINDOW_SECONDS
         )
+        logger.info("Email change verification code resent for user %s", user.id)
+        return _email_change_pending_response(pending_email, ttl)
 
-    ttl = _email_change_ttl_minutes()
     code = generate_verification_code(length=6, digits_only=True)
     user.pending_email_token = f"{code}-{secrets.token_hex(3)}"
     user.pending_email_created_at = utcnow()
@@ -261,13 +276,7 @@ def resend_email_change_code(
         )
 
     logger.info("Email change verification code resent for user %s", user.id)
-    return {
-        "status": "success",
-        "message": f"Verification code resent to {pending_email}",
-        "pending_email": pending_email,
-        "expires_in_minutes": ttl,
-        "verification_email_sent": code_sent,
-    }
+    return _email_change_pending_response(pending_email, ttl)
 
 
 @router.post("/api/auth/email-change/confirm")

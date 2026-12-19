@@ -200,10 +200,12 @@ def test_password_user_email_change_end_to_end_preserves_records_and_revokes_tok
 
     assert resp.status_code == 200
     body = resp.json()
+    assert body["status"] == "success"
+    assert "eligible" in body["message"].lower()
     assert body["pending_email"] == "priya.sharma@gmail.com"
     assert body["expires_in_minutes"] == 15
-    assert body["verification_email_sent"] is True
-    assert body["notice_email_sent"] is True
+    assert "verification_email_sent" not in body
+    assert "notice_email_sent" not in body
 
     # Both emails sent: 6-digit code to new address, security notice to old address.
     assert len(sent_codes) == 1
@@ -340,7 +342,8 @@ def test_failed_code_send_does_not_consume_hourly_cap(client, db_session):
             headers=headers,
         )
     assert first.status_code == 200
-    assert first.json()["verification_email_sent"] is False
+    assert "verification_email_sent" not in first.json()
+    assert "notice_email_sent" not in first.json()
 
     with (
         patch(
@@ -348,13 +351,14 @@ def test_failed_code_send_does_not_consume_hourly_cap(client, db_session):
         ) as code_sender,
         patch("app.email_verification.send_email_change_notice_email", return_value=True),
     ):
-        second = client.post(
-            "/api/auth/email-change/request",
-            json={"new_email": "two@gmail.com", "current_password": "OldPassword123!"},
-            headers=headers,
-        )
-    assert second.status_code == 200
-    code_sender.assert_called_once()
+        for idx in range(3):
+            res = client.post(
+                "/api/auth/email-change/request",
+                json={"new_email": f"next{idx}@gmail.com", "current_password": "OldPassword123!"},
+                headers=headers,
+            )
+            assert res.status_code == 200
+    assert code_sender.call_count == 3
 
 
 def test_google_signin_subject_still_resolves_account_after_email_is_unchanged(client, db_session):
@@ -374,20 +378,115 @@ def test_google_signin_subject_still_resolves_account_after_email_is_unchanged(c
 
 def test_duplicate_email_rejected_without_leaking_account_details(client, db_session):
     user = _make_password_user(db_session, email="alice@university.edu")
-    _make_oauth_user(db_session, email="bob@gmail.com", subject="google-sub-bob")
+    other = _make_oauth_user(db_session, email="bob@gmail.com", subject="google-sub-bob")
     headers = _auth_header(user)
 
-    resp = client.post(
-        "/api/auth/email-change/request",
-        json={"new_email": "bob@gmail.com", "current_password": "OldPassword123!"},
+    with (
+        patch("app.email_verification.send_email_change_code_email") as code_sender,
+        patch("app.email_verification.send_email_change_notice_email") as notice_sender,
+    ):
+        resp = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "bob@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "success"
+        assert "eligible" in body["message"].lower()
+        assert body["pending_email"] == "bob@gmail.com"
+        assert body["expires_in_minutes"] == 15
+        assert "verification_email_sent" not in body
+        assert "notice_email_sent" not in body
+        code_sender.assert_not_called()
+        notice_sender.assert_not_called()
+
+        # /api/auth/me reflects the inert pending_email uniformly without storing a valid token.
+        me_resp = client.get("/api/auth/me", headers=headers)
+        assert me_resp.status_code == 200
+        assert me_resp.json()["email"] == "alice@university.edu"
+        assert me_resp.json()["pending_email"] == "bob@gmail.com"
+
+        db_session.expire_all()
+        refreshed_alice = db_session.scalars(select(User).where(User.id == user.id)).first()
+        refreshed_bob = db_session.scalars(select(User).where(User.id == other.id)).first()
+        assert refreshed_alice.pending_email == "bob@gmail.com"
+        assert refreshed_alice.pending_email_token is None
+        assert refreshed_alice.pending_email_created_at is None
+        assert refreshed_bob.email == "bob@gmail.com"
+
+        # Confirming an inert pending_email fails with the generic invalid code error.
+        confirm_resp = client.post(
+            "/api/auth/email-change/confirm",
+            json={"code": "123456"},
+            headers=headers,
+        )
+        assert confirm_resp.status_code == 400
+        assert "invalid or expired" in confirm_resp.json()["detail"].lower()
+
+        # Resending against a colliding pending_email returns the same uniform 200 (2nd/hr)
+        # without sending any mail.
+        resend_resp = client.post("/api/auth/email-change/resend", headers=headers)
+        assert resend_resp.status_code == 200
+        assert resend_resp.json() == body
+        code_sender.assert_not_called()
+
+        # 3rd request within the hour still returns uniform 200.
+        third_resp = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "bob@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+        assert third_resp.status_code == 200
+        assert third_resp.json() == body
+        code_sender.assert_not_called()
+
+        # 4th request within the hour hits the per-user hourly cap (3/hr).
+        fourth_resp = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "bob@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+        assert fourth_resp.status_code == 429
+        code_sender.assert_not_called()
+        notice_sender.assert_not_called()
+
+
+def test_confirm_email_change_still_blocks_race_collision(client, db_session):
+    user = _make_password_user(db_session, email="alice@university.edu")
+    headers = _auth_header(user)
+    sent_codes: list[dict] = []
+
+    with (
+        patch(
+            "app.email_verification.send_email_change_code_email",
+            side_effect=lambda **kw: sent_codes.append(kw) or True,
+        ),
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        req = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "race@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+    assert req.status_code == 200
+    assert len(sent_codes) == 1
+
+    # Another user registers the email before confirmation completes.
+    _make_password_user(db_session, email="race@gmail.com")
+
+    confirm = client.post(
+        "/api/auth/email-change/confirm",
+        json={"code": sent_codes[0]["code"]},
         headers=headers,
     )
-    assert resp.status_code == 400
-    detail = resp.json()["detail"].lower()
-    assert "unable to use that email" in detail
-    assert "google" not in detail
-    assert "bob" not in detail
-    assert "already registered" not in detail
+    assert confirm.status_code == 400
+    assert "unable to use that email" in confirm.json()["detail"].lower()
+
+    db_session.expire_all()
+    refreshed = db_session.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed.email == "alice@university.edu"
+    assert refreshed.pending_email is None
 
 
 def test_invalid_expired_and_five_attempt_lockout_keep_original_email(client, db_session):

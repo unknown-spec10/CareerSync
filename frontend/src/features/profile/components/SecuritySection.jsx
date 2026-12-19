@@ -108,6 +108,9 @@ export default function SecuritySection({
         current_password: emailChangePassword,
       })
       const nextPending = response?.data?.pending_email || trimmedNewEmail.toLowerCase()
+      const message =
+        response?.data?.message ||
+        'If the email address is eligible, a verification code has been sent.'
       setActivePendingEmail(nextPending)
       setNewEmail('')
       setEmailChangePassword('')
@@ -115,7 +118,7 @@ export default function SecuritySection({
       if (typeof onRefreshProfile === 'function') {
         void onRefreshProfile()
       }
-      toast.success(`Verification code sent to ${nextPending}`)
+      toast.success(message)
     } catch (err) {
       logApiFailure('Error requesting email change:', err)
       setEmailChangeError(getApiError(err, 'Failed to request email change'))
@@ -162,8 +165,11 @@ export default function SecuritySection({
     setResendingEmailCode(true)
     setEmailChangeError('')
     try {
-      await api.post('/api/auth/email-change/resend')
-      toast.success(`Verification code resent to ${activePendingEmail}`)
+      const response = await api.post('/api/auth/email-change/resend')
+      const message =
+        response?.data?.message ||
+        'If the email address is eligible, a verification code has been sent.'
+      toast.success(message)
     } catch (err) {
       logApiFailure('Error resending email change code:', err)
       setEmailChangeError(getApiError(err, 'Failed to resend verification code'))
@@ -440,11 +446,12 @@ export default function SecuritySection({
                     aria-hidden="true"
                   />
                   <p className="text-body text-ink">
-                    Verification code sent to{' '}
+                    If{' '}
                     <strong className="font-semibold text-primary-700 dark:text-primary-300">
                       {activePendingEmail}
-                    </strong>
-                    . Enter the 6-digit code within 15 minutes to switch your account email.
+                    </strong>{' '}
+                    is eligible, a verification code has been sent. Enter the 6-digit code within
+                    15 minutes to switch your account email.
                   </p>
                 </div>
 
