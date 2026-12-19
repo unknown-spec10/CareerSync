@@ -2164,6 +2164,114 @@ describe('JobsPage — job listing & application contract', () => {
     }
   })
 
+  it('shows inline modal errors on HTTP 400, 422, and network failures without queueing a toast, and clears on edit or reopen', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+      const nameInput = within(dialog).getByLabelText(/search name/i)
+      await user.clear(nameInput)
+      await user.type(nameInput, 'My Alert')
+
+      // 1. HTTP 400 limit error renders inline inside the open modal
+      const limitMessage = 'You can save at most 10 searches. Delete an existing search to add a new one.'
+      api.post.mockRejectedValueOnce({
+        response: { status: 400, data: { detail: limitMessage } },
+      })
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(limitMessage)
+      expect(screen.getByRole('dialog', { name: /save job search/i })).toBeInTheDocument()
+
+      // Editing the search name clears the inline error
+      await user.type(nameInput, ' 2')
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      // 2. HTTP 422 validation error renders inline inside the open modal
+      api.post.mockRejectedValueOnce({
+        response: {
+          status: 422,
+          data: { detail: [{ loc: ['body', 'name'], msg: 'Saved search name cannot be blank' }] },
+        },
+      })
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        'name: Saved search name cannot be blank'
+      )
+
+      // Closing and reopening clears the inline error and does not reveal a deferred toast
+      await user.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: /save job search/i })).not.toBeInTheDocument()
+      )
+      expect(screen.queryByText(limitMessage)).not.toBeInTheDocument()
+      expect(screen.queryByText(/saved search name cannot be blank/i)).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const reopenedDialog = await screen.findByRole('dialog', { name: /save job search/i })
+      expect(within(reopenedDialog).queryByRole('alert')).not.toBeInTheDocument()
+
+      // 3. Network error renders fallback message inline
+      const reopenedNameInput = within(reopenedDialog).getByLabelText(/search name/i)
+      await user.clear(reopenedNameInput)
+      await user.type(reopenedNameInput, 'Network Test')
+      api.post.mockRejectedValueOnce(new Error('Network Error'))
+      await user.click(within(reopenedDialog).getByRole('button', { name: /^save search$/i }))
+      expect(await within(reopenedDialog).findByRole('alert')).toHaveTextContent('Failed to save search')
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('displays parsed comma-separated skills inside Filters included in the Save job search modal', async () => {
+    const restoreDialog = installBrowserDialog()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+      const keywordInput = screen.getByPlaceholderText(/keyword, title, company, or skills/i)
+      await user.type(keywordInput, 'Python, React')
+
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+
+      expect(within(dialog).getByText('Skills (all required):')).toBeInTheDocument()
+      const skillTags = within(dialog).getByTestId('save-search-skill-tags')
+      expect(within(skillTags).getByText('Python')).toBeInTheDocument()
+      expect(within(skillTags).getByText('React')).toBeInTheDocument()
+      expect(within(dialog).queryByText('Keyword:')).not.toBeInTheDocument()
+    } finally {
+      restoreDialog()
+    }
+  })
+
   it('hides saved-search controls for non-student sessions', async () => {
     sessionStorage.clear()
     renderJobs()
