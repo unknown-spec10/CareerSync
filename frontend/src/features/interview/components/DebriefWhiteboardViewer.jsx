@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
+import { useDocumentDarkMode } from '../../../shared/hooks/useDocumentDarkMode'
 import { parseWhiteboardScene } from '../utils/whiteboardScene'
 
 const READONLY_UI_OPTIONS = {
@@ -16,24 +17,6 @@ const READONLY_UI_OPTIONS = {
   tools: {
     image: false,
   },
-}
-
-function useDocumentDarkMode() {
-  const [isDark, setIsDark] = useState(
-    () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
-  )
-
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined
-    const root = document.documentElement
-    const sync = () => setIsDark(root.classList.contains('dark'))
-    sync()
-    const observer = new MutationObserver(sync)
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
 }
 
 export default function DebriefWhiteboardViewer({ sceneJson = '', describedById }) {
