@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import CoverLetterComposer from './CoverLetterComposer'
 
 vi.mock('../api/api', () => ({
@@ -129,5 +130,54 @@ describe('CoverLetterComposer', () => {
         })
       )
     })
+  })
+
+  it('disables Draft with AI, shows an inline profile link notice, and keeps manual typing and Copy active when canGenerate is false', async () => {
+    render(
+      <MemoryRouter>
+        <ControlledComposer
+          showJobDescriptionInput
+          jobTitle="Software Engineer"
+          companyName="Stripe"
+          canGenerate={false}
+          generateDisabledReason="Upload a resume or complete your profile to unlock AI cover letters."
+        />
+      </MemoryRouter>
+    )
+
+    const draftBtn = screen.getByRole('button', { name: /draft with ai/i })
+    expect(draftBtn).toBeDisabled()
+
+    const notice = screen.getByTestId('cover-letter-ai-gate-notice')
+    expect(notice).toHaveTextContent(
+      'Upload a resume or complete your profile to unlock AI cover letters.'
+    )
+    const profileLink = screen.getByRole('link', { name: /go to profile/i })
+    expect(profileLink).toHaveAttribute('href', '/student/profile')
+
+    // Manual cover letter editing and Copy remain enabled.
+    const textarea = screen.getByLabelText(/cover letter \(optional\)/i)
+    expect(textarea).toBeEnabled()
+    await userEvent.type(textarea, 'My manual cover letter for Stripe.')
+    expect(textarea).toHaveValue('My manual cover letter for Stripe.')
+
+    const copyBtn = screen.getByRole('button', { name: /^copy$/i })
+    expect(copyBtn).toBeEnabled()
+    await userEvent.click(copyBtn)
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      'My manual cover letter for Stripe.'
+    )
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('does not render the profile guidance notice when generateDisabledReason is empty', () => {
+    render(
+      <MemoryRouter>
+        <ControlledComposer canGenerate={false} generateDisabledReason="" />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByRole('button', { name: /draft with ai/i })).toBeDisabled()
+    expect(screen.queryByTestId('cover-letter-ai-gate-notice')).not.toBeInTheDocument()
   })
 })

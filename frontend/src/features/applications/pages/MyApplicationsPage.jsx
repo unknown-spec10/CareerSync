@@ -17,7 +17,7 @@ import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
 import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
-import { loadApplications } from '../../../shared/api/queries'
+import { loadApplications, loadStudentProfile } from '../../../shared/api/queries'
 import ApplicationTracker, {
   formatCalendarDate,
   groupApplicationsByLane,
@@ -86,6 +86,19 @@ export default function MyApplicationsPage() {
     loading,
     refetch: refetchApplications,
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
+
+  const {
+    data: studentProfile,
+    loading: profileLoading,
+    error: profileError,
+  } = useCachedQuery(CACHE_KEYS.studentProfile, loadStudentProfile)
+
+  const hasParsedProfile = Boolean(studentProfile?.applicant_id && studentProfile?.parse_status)
+  const canGenerateCoverLetter = !profileLoading && !profileError && hasParsedProfile
+  const coverLetterDisabledReason =
+    !profileLoading && !profileError && !hasParsedProfile
+      ? 'Upload a resume or complete your profile to unlock AI cover letters.'
+      : ''
 
   const applications = useMemo(() => applicationsData ?? [], [applicationsData])
   // Set only when the list read itself failed. Before anything has loaded it is
@@ -330,6 +343,7 @@ export default function MyApplicationsPage() {
     setExternalFieldErrors({})
     setExternalSubmitError('')
     setCreatingExternal(true)
+    const hadNoApplicant = !studentProfile?.applicant_id
     try {
       await api.post('/api/student/applications/external', {
         external_title: title,
@@ -347,6 +361,11 @@ export default function MyApplicationsPage() {
       setExternalFieldErrors({})
       setExternalSubmitError('')
       invalidate(CACHE_KEYS.applications)
+      if (hadNoApplicant) {
+        invalidate(CACHE_KEYS.studentProfile)
+        invalidate(CACHE_KEYS.studentApplicant)
+        invalidate(CACHE_KEYS.credits)
+      }
       await refetchApplications()
     } catch (err) {
       console.error(err)
@@ -844,6 +863,8 @@ export default function MyApplicationsPage() {
             onChange={(val) => setExternalForm((prev) => ({ ...prev, cover_letter: val }))}
             disabled={creatingExternal || externalCoverGenerating}
             onGeneratingChange={setExternalCoverGenerating}
+            canGenerate={canGenerateCoverLetter}
+            generateDisabledReason={coverLetterDisabledReason}
             rows={5}
             helperText="Draft, refine, and copy your cover letter for the external career portal, then save it with this application."
           />
@@ -930,6 +951,8 @@ export default function MyApplicationsPage() {
             }}
             disabled={savingDetails || deletingExternal || detailCoverGenerating}
             onGeneratingChange={setDetailCoverGenerating}
+            canGenerate={canGenerateCoverLetter}
+            generateDisabledReason={coverLetterDisabledReason}
             rows={5}
             helperText={
               detailIsExternal

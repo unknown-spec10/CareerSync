@@ -9,7 +9,15 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+
+vi.mock('../../../shared/hooks/useCachedQuery', async () => {
+  const actual = await vi.importActual('../../../shared/hooks/useCachedQuery')
+  return {
+    ...actual,
+    invalidate: vi.fn((...args) => actual.invalidate(...args)),
+  }
+})
 
 function InterviewCoachProbe() {
   const location = useLocation()
@@ -907,5 +915,130 @@ describe('MyApplicationsPage — board layout contract', () => {
 
     const deleteAlert = await within(confirmDialog).findByRole('alert')
     expect(deleteAlert).toHaveTextContent('Could not delete external role.')
+  })
+
+  it('gates AI cover letter drafting for resume-less students, allows manual external job save, and invalidates profile and credits caches', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: { applicant_id: null, id: null, parse_status: null, skills: [] },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockResolvedValueOnce({
+      data: {
+        application_id: 91,
+        job_id: null,
+        is_external: true,
+        job_title: 'Software Engineer',
+        company: 'Stripe',
+        status: 'applied',
+        cover_letter: 'Manual cover letter text.',
+      },
+    })
+
+    renderApplications()
+
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+    const dialog = await screen.findByRole('dialog')
+
+    // AI draft control is disabled with an inline link to /student/profile.
+    const draftBtn = await within(dialog).findByRole('button', { name: /draft with ai/i })
+    expect(draftBtn).toBeDisabled()
+    const profileLink = within(dialog).getByRole('link', { name: /go to profile/i })
+    expect(profileLink).toHaveAttribute('href', '/student/profile')
+
+    // Manual form fields and cover letter textarea remain active and submit cleanly.
+    fireEvent.change(within(dialog).getByLabelText('Job Title'), {
+      target: { value: 'Software Engineer' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('Company'), {
+      target: { value: 'Stripe' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/cover letter \(optional\)/i), {
+      target: { value: 'Manual cover letter text.' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add Application' }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/applications/external',
+        expect.objectContaining({
+          external_title: 'Software Engineer',
+          external_company: 'Stripe',
+          cover_letter: 'Manual cover letter text.',
+        })
+      )
+    )
+
+    expect(invalidate).toHaveBeenCalledWith(CACHE_KEYS.applications)
+    expect(invalidate).toHaveBeenCalledWith(CACHE_KEYS.studentProfile)
+    expect(invalidate).toHaveBeenCalledWith(CACHE_KEYS.studentApplicant)
+    expect(invalidate).toHaveBeenCalledWith(CACHE_KEYS.credits)
+  })
+
+  it('keeps AI cover letter drafting disabled in details modal when Applicant exists without parsed profile data, and enables it when parsed', async () => {
+    const externalApp = {
+      application_id: 92,
+      job_id: null,
+      is_external: true,
+      job_title: 'Backend Engineer',
+      company: 'Linear',
+      status: 'applied',
+      cover_letter: '',
+    }
+
+    // Case 1: Applicant exists lazily, but parse_status is null -> AI still gated.
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [externalApp] } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: { applicant_id: 'app_lazy_123', id: 10, parse_status: null, skills: [] },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { unmount } = renderApplications()
+    const appliedLane = await screen.findByRole('region', { name: 'Applied' })
+    fireEvent.click(within(appliedLane).getByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+
+    expect(within(detailDialog).getByRole('button', { name: /draft with ai/i })).toBeDisabled()
+    expect(within(detailDialog).getByRole('link', { name: /go to profile/i })).toHaveAttribute(
+      'href',
+      '/student/profile'
+    )
+    unmount()
+    clearQueryCache()
+
+    // Case 2: Parsed profile present -> AI draft enabled and no profile guidance strip.
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [externalApp] } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({
+          data: { applicant_id: 'app_parsed_123', id: 10, parse_status: 'accepted', skills: [] },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderApplications()
+    const appliedLane2 = await screen.findByRole('region', { name: 'Applied' })
+    fireEvent.click(within(appliedLane2).getByRole('button', { name: /details & notes/i }))
+    const detailDialog2 = await screen.findByRole('dialog')
+
+    await waitFor(() =>
+      expect(within(detailDialog2).getByRole('button', { name: /draft with ai/i })).toBeEnabled()
+    )
+    expect(within(detailDialog2).queryByTestId('cover-letter-ai-gate-notice')).not.toBeInTheDocument()
   })
 })

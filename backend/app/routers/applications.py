@@ -38,6 +38,7 @@ from ..schemas import (
     JobApplicationCreate,
     JobApplicationResponse,
 )
+from .deps import get_or_create_applicant_for_user
 
 logger = logging.getLogger(__name__)
 
@@ -325,9 +326,7 @@ def create_external_job_application(
     current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Log an external (off-platform) job application for the current student."""
-    applicant = latest_applicant_for_user(db, current_user.id)
-    if not applicant:
-        raise HTTPException(status_code=404, detail="Please upload your resume first")
+    applicant = get_or_create_applicant_for_user(db, current_user)
 
     now = utcnow()
     application = JobApplication(

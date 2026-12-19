@@ -493,3 +493,35 @@ def get_user_or_404(db: Session, user_id: int):
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
+
+
+def get_or_create_applicant_for_user(
+    db: Session,
+    user,
+    *,
+    with_parsed: bool = False,
+) -> Applicant:
+    """Return the user's latest Applicant row, lazily creating Applicant and CreditAccount if absent.
+
+    Deliberately does not create an ``LLMParsedRecord`` so AI features requiring parsed
+    profile data still detect that no resume or manual profile exists yet.
+    """
+    from uuid import uuid4
+
+    from ..core.credit_service import CreditService
+    from ..db.helpers import latest_applicant_for_user
+
+    applicant = latest_applicant_for_user(db, user.id, with_parsed=with_parsed)
+    if applicant is not None:
+        return applicant
+
+    new_applicant_id = f"app_{uuid4().hex}"
+    applicant = Applicant(
+        user_id=user.id,
+        applicant_id=new_applicant_id,
+        display_name=(user.name or "").strip() or f"Applicant {new_applicant_id[:8]}",
+    )
+    db.add(applicant)
+    db.flush()
+    CreditService(db).get_or_create_account(applicant.id)
+    return applicant

@@ -7,7 +7,6 @@ import json
 import logging
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
@@ -22,7 +21,6 @@ from ..auth import (
     require_role,
 )
 from ..config import MAX_RESUMES_PER_APPLICANT, PARSE_STATUS_ACCEPTED, settings
-from ..core.credit_service import CreditService
 from ..core.time import utcnow
 from ..db import (
     Applicant,
@@ -56,7 +54,12 @@ from ..schemas import (
     StudentProfileUpdateRequest,
 )
 from .auth.session import clean_profile_text
-from .deps import DATA_ROOT, authorize_applicant_access, rate_limit
+from .deps import (
+    DATA_ROOT,
+    authorize_applicant_access,
+    get_or_create_applicant_for_user,
+    rate_limit,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -333,17 +336,7 @@ def update_student_profile(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-    applicant = latest_applicant_for_user(db, current_user.id, with_parsed=True)
-    if applicant is None:
-        new_applicant_id = f"app_{uuid4().hex}"
-        applicant = Applicant(
-            user_id=current_user.id,
-            applicant_id=new_applicant_id,
-            display_name=(user.name or "").strip() or f"Applicant {new_applicant_id[:8]}",
-        )
-        db.add(applicant)
-        db.flush()
-        CreditService(db).get_or_create_account(applicant.id)
+    applicant = get_or_create_applicant_for_user(db, user, with_parsed=True)
 
     authorize_applicant_access(db, current_user, applicant, employer_scoped=False)
 

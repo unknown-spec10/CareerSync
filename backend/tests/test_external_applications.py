@@ -10,7 +10,19 @@ from sqlalchemy.pool import StaticPool
 
 from app.api_deps import get_db
 from app.auth import get_current_user
-from app.db import Applicant, AuditLog, Base, Employer, Job, JobApplication, User
+from app.config import API_MESSAGES
+from app.db import (
+    Applicant,
+    AuditLog,
+    Base,
+    CreditAccount,
+    Employer,
+    Job,
+    JobApplication,
+    LLMParsedRecord,
+    Upload,
+    User,
+)
 from app.main import app
 
 
@@ -485,3 +497,139 @@ def test_student_application_update_model_fields_set():
     assert explicit_null.model_fields_set == {"external_title", "external_company"}
     assert explicit_null.external_title is None
     assert explicit_null.external_company is None
+
+
+def test_external_application_lazily_provisions_applicant_and_credits(env):
+    client = env["client"]
+    db = env["db"]
+
+    fresh_student = User(
+        id=199,
+        email="fresh@example.com",
+        password_hash="x",
+        role="student",
+        name="  Fresh Student  ",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(fresh_student)
+    db.commit()
+    env["active_user"]["user"] = fresh_student
+
+    # Confirm no Applicant exists initially and internal apply still rejects with 404.
+    assert (
+        db.scalars(select(Applicant).where(Applicant.user_id == fresh_student.id)).first() is None
+    )
+    internal_before = client.post(
+        f"/api/jobs/{env['job'].id}/apply",
+        json={"cover_letter": "Trying internal before resume"},
+    )
+    assert internal_before.status_code == 404
+
+    # Creating an external job application lazily provisions Applicant + CreditAccount.
+    create_res = client.post(
+        "/api/student/applications/external",
+        json={
+            "external_title": "Software Engineer",
+            "external_company": "Stripe",
+            "status": "applied",
+            "salary_range": "$135k - $155k",
+            "external_url": "https://stripe.com/jobs",
+            "student_notes": "Applied directly",
+            "cover_letter": "Excited to contribute to Stripe.",
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    assert created["is_external"] is True
+    assert created["job_id"] is None
+    assert created["upload_id"] is None
+    assert created["resume_label"] is None
+    assert created["resume_filename"] is None
+    assert created["cover_letter"] == "Excited to contribute to Stripe."
+
+    applicant = db.scalars(select(Applicant).where(Applicant.user_id == fresh_student.id)).first()
+    assert applicant is not None
+    assert applicant.applicant_id.startswith("app_")
+    assert applicant.display_name == "Fresh Student"
+
+    credit_account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant.id)
+    ).first()
+    assert credit_account is not None
+    assert credit_account.current_credits > 0
+
+    # Lazy provisioning must not create an LLMParsedRecord or Upload row.
+    assert (
+        db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).first()
+        is None
+    )
+    assert db.scalars(select(Upload).where(Upload.applicant_id == applicant.id)).first() is None
+
+    # Profile reports applicant_id present but parse_status=None, and AI cover letter still gates.
+    profile_res = client.get("/api/student/profile")
+    assert profile_res.status_code == 200, profile_res.text
+    assert profile_res.json()["applicant_id"] == applicant.applicant_id
+    assert profile_res.json()["parse_status"] is None
+
+    ai_res = client.post(
+        "/api/student/cover-letter/generate",
+        json={"job_title": "Software Engineer", "company_name": "Stripe"},
+    )
+    assert ai_res.status_code == 400
+    assert ai_res.json()["detail"] == API_MESSAGES["NO_PARSED_DATA"]
+
+    # Subsequent list, status update, detail edit, and delete all succeed.
+    app_id = created["application_id"]
+    list_res = client.get("/api/student/applications/jobs")
+    assert list_res.status_code == 200
+    assert [a["application_id"] for a in list_res.json()["applications"]] == [app_id]
+
+    status_res = client.patch(
+        f"/api/student/applications/{app_id}/status",
+        json="interviewing",
+    )
+    assert status_res.status_code == 200, status_res.text
+
+    detail_res = client.patch(
+        f"/api/student/applications/{app_id}",
+        json={"student_notes": "Updated notes", "cover_letter": "Refined manual cover letter."},
+    )
+    assert detail_res.status_code == 200, detail_res.text
+    assert detail_res.json()["student_notes"] == "Updated notes"
+    assert detail_res.json()["cover_letter"] == "Refined manual cover letter."
+
+    del_res = client.delete(f"/api/student/applications/{app_id}")
+    assert del_res.status_code == 200, del_res.text
+
+
+def test_external_application_lazy_applicant_display_name_fallback(env):
+    client = env["client"]
+    db = env["db"]
+
+    nameless_student = User(
+        id=200,
+        email="noname@example.com",
+        password_hash="x",
+        role="student",
+        name="   ",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(nameless_student)
+    db.commit()
+    env["active_user"]["user"] = nameless_student
+
+    res = client.post(
+        "/api/student/applications/external",
+        json={"external_title": "Product Intern", "external_company": "Linear"},
+    )
+    assert res.status_code == 201, res.text
+
+    applicant = db.scalars(
+        select(Applicant).where(Applicant.user_id == nameless_student.id)
+    ).first()
+    assert applicant is not None
+    assert applicant.display_name == f"Applicant {applicant.applicant_id[:8]}"

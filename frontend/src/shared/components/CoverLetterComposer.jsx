@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AlertCircle, Check, Copy, Loader2, Sparkles } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { AlertCircle, Check, Copy, Info, Loader2, Sparkles } from 'lucide-react'
 import api from '../api/api'
 import { CACHE_KEYS, invalidate } from '../hooks/useCachedQuery'
 import { getApiError } from '../utils/apiError'
@@ -243,9 +244,13 @@ export default function CoverLetterComposer({
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || !canGenerate}
             aria-busy={generating}
-            className="inline-flex items-center gap-1.5 rounded-card bg-primary-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            className={`inline-flex items-center gap-1.5 rounded-card px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed ${
+              !canGenerate
+                ? 'border border-hairline bg-surface-raised text-ink-muted opacity-60'
+                : 'bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-60'
+            }`}
           >
             {generating ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -270,6 +275,25 @@ export default function CoverLetterComposer({
           </button>
         </div>
       </div>
+
+      {/* Inline profile-readiness guidance when AI drafting is gated */}
+      {!canGenerate && generateDisabledReason && (
+        <div
+          data-testid="cover-letter-ai-gate-notice"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-card border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-warning-ink"
+        >
+          <div className="flex items-center gap-2">
+            <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{generateDisabledReason}</span>
+          </div>
+          <Link
+            to="/student/profile"
+            className="shrink-0 whitespace-nowrap font-semibold text-primary-700 hover:underline dark:text-primary-300"
+          >
+            Go to Profile
+          </Link>
+        </div>
+      )}
 
       {/* Inline error notice (preserves existing draft text) */}
       {error && (
