@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -42,7 +44,7 @@ class JobEmbedding(Base):
         DateTime, default=utcnow, onupdate=utcnow
     )
 
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 class JobEmbeddingsCache(Base):
@@ -59,7 +61,7 @@ class JobEmbeddingsCache(Base):
     )  # vector(384) via pgvector
     computed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 # ============================================================
@@ -106,18 +108,18 @@ class Job(Base):
     expires_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
-    employer: Mapped[Optional["Employer"]] = relationship("Employer", back_populates="jobs")
-    reviewer: Mapped[Optional["User"]] = relationship("User", foreign_keys=[reviewed_by])
-    meta: Mapped[Optional["JobMetadata"]] = relationship(
+    employer: Mapped[Employer | None] = relationship("Employer", back_populates="jobs")
+    reviewer: Mapped[User | None] = relationship("User", foreign_keys=[reviewed_by])
+    meta: Mapped[JobMetadata | None] = relationship(
         "JobMetadata", back_populates="job", uselist=False, cascade="all, delete-orphan"
     )
-    recommendations: Mapped[list["JobRecommendation"]] = relationship(
+    recommendations: Mapped[list[JobRecommendation]] = relationship(
         "JobRecommendation", back_populates="job", cascade="all, delete-orphan"
     )
-    applications: Mapped[list["JobApplication"]] = relationship(
+    applications: Mapped[list[JobApplication]] = relationship(
         "JobApplication", back_populates="job", passive_deletes=True
     )
-    learning_paths: Mapped[list["LearningPath"]] = relationship(
+    learning_paths: Mapped[list[LearningPath]] = relationship(
         "LearningPath", back_populates="job", cascade="all, delete-orphan"
     )
 
@@ -143,7 +145,7 @@ class JobMetadata(Base):
     popularity: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     # Relationships
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="meta")
+    job: Mapped[Job | None] = relationship("Job", back_populates="meta")
 
 
 class JobRecommendation(Base):
@@ -189,10 +191,10 @@ class JobRecommendation(Base):
     fallback_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="job_recommendations"
     )
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="recommendations")
+    job: Mapped[Job | None] = relationship("Job", back_populates="recommendations")
 
     __table_args__ = (
         # One row per (applicant, job). Declared here so a fresh create_all database
@@ -222,8 +224,8 @@ class UserFeedback(Base):
     )  # 'click', 'apply', 'dismiss', 'save'
     timestamp: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
-    applicant: Mapped[Optional["Applicant"]] = relationship("Applicant")
-    job: Mapped[Optional["Job"]] = relationship("Job")
+    applicant: Mapped[Applicant | None] = relationship("Applicant")
+    job: Mapped[Job | None] = relationship("Job")
 
 
 class JobApplication(Base):
@@ -271,11 +273,11 @@ class JobApplication(Base):
     )
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="job_applications"
     )
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="applications")
-    upload: Mapped[Optional["Upload"]] = relationship("Upload", foreign_keys=[upload_id])
+    job: Mapped[Job | None] = relationship("Job", back_populates="applications")
+    upload: Mapped[Upload | None] = relationship("Upload", foreign_keys=[upload_id])
 
     __table_args__ = (
         # Starts with applicant_id, so applicant-only lookups use it too; scoped
@@ -317,10 +319,8 @@ class HumanReview(Base):
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
-        "Applicant", back_populates="human_reviews"
-    )
-    reviewer: Mapped[Optional["User"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship("Applicant", back_populates="human_reviews")
+    reviewer: Mapped[User | None] = relationship(
         "User", back_populates="human_reviews", foreign_keys=[reviewer_id]
     )
 
@@ -347,7 +347,7 @@ class SavedSearch(Base):
         DateTime, default=utcnow, onupdate=utcnow
     )
 
-    user: Mapped[Optional["User"]] = relationship("User")
+    user: Mapped[User | None] = relationship("User")
 
     __table_args__ = (Index("ix_saved_searches_alerts_enabled", "alerts_enabled", "user_id"),)
 
@@ -375,9 +375,9 @@ class JobAlertNotification(Base):
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
     read_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
-    user: Mapped[Optional["User"]] = relationship("User")
-    job: Mapped[Optional["Job"]] = relationship("Job")
-    saved_search: Mapped[Optional["SavedSearch"]] = relationship("SavedSearch")
+    user: Mapped[User | None] = relationship("User")
+    job: Mapped[Job | None] = relationship("Job")
+    saved_search: Mapped[SavedSearch | None] = relationship("SavedSearch")
 
     __table_args__ = (
         Index("uq_job_alert_notifications_user_job", "user_id", "job_id", unique=True),

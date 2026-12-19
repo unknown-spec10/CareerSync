@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 import datetime
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -71,13 +73,13 @@ class InterviewSession(Base):
     completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
+    applicant: Mapped[Applicant | None] = relationship(
         "Applicant", back_populates="interview_sessions"
     )
-    questions: Mapped[list["InterviewQuestion"]] = relationship(
+    questions: Mapped[list[InterviewQuestion]] = relationship(
         "InterviewQuestion", back_populates="session", cascade="all, delete-orphan"
     )
-    answers: Mapped[list["InterviewAnswer"]] = relationship(
+    answers: Mapped[list[InterviewAnswer]] = relationship(
         "InterviewAnswer", back_populates="session", cascade="all, delete-orphan"
     )
 
@@ -122,10 +124,10 @@ class InterviewQuestion(Base):
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
 
     # Relationships
-    session: Mapped[Optional["InterviewSession"]] = relationship(
+    session: Mapped[InterviewSession | None] = relationship(
         "InterviewSession", back_populates="questions"
     )
-    answer: Mapped[Optional["InterviewAnswer"]] = relationship(
+    answer: Mapped[InterviewAnswer | None] = relationship(
         "InterviewAnswer", back_populates="question", uselist=False, cascade="all, delete-orphan"
     )
 
@@ -176,10 +178,10 @@ class InterviewAnswer(Base):
     evaluated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Relationships
-    session: Mapped[Optional["InterviewSession"]] = relationship(
+    session: Mapped[InterviewSession | None] = relationship(
         "InterviewSession", back_populates="answers"
     )
-    question: Mapped[Optional["InterviewQuestion"]] = relationship(
+    question: Mapped[InterviewQuestion | None] = relationship(
         "InterviewQuestion", back_populates="answer"
     )
 
@@ -274,10 +276,8 @@ class LearningPath(Base):
     )
 
     # Relationships
-    applicant: Mapped[Optional["Applicant"]] = relationship(
-        "Applicant", back_populates="learning_paths"
-    )
-    job: Mapped[Optional["Job"]] = relationship("Job", back_populates="learning_paths")
+    applicant: Mapped[Applicant | None] = relationship("Applicant", back_populates="learning_paths")
+    job: Mapped[Job | None] = relationship("Job", back_populates="learning_paths")
 
     __table_args__ = (
         # One learning path per source interview session. The generator reads this
