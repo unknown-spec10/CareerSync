@@ -688,3 +688,199 @@ def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
         files={"file": ("Profile.pdf", _build_linkedin_sample_pdf(), "application/pdf")},
     )
     assert denied.status_code == 403
+
+
+def test_preview_resume_returns_pdf_with_page_count_without_saving_upload(
+    make_client, db_session, tmp_path
+):
+    client = make_client(4101)
+    before_count = len(db_session.scalars(select(Upload)).all())
+
+    with patch("app.routers.profile.store_generated_resume") as mock_store:
+        resp = client.post(
+            "/api/student/resumes/preview",
+            json={
+                "template": "technical",
+                "overrides": {
+                    "summary": "Preview-only tailored backend summary.",
+                    "experience": [
+                        {
+                            "title": "Backend Engineering Intern",
+                            "company": "Acme R&D Labs",
+                            "start_date": "May 2025",
+                            "end_date": "Aug 2025",
+                            "responsibilities": [
+                                "Built tailored Go microservices cutting p95 latency by 38%."
+                            ],
+                        }
+                    ],
+                    "projects": [],
+                    "section_order": [
+                        "experience",
+                        "skills",
+                        "summary",
+                        "education",
+                        "projects",
+                        "certifications",
+                    ],
+                },
+            },
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("application/pdf")
+    assert resp.content.startswith(b"%PDF-")
+    assert int(resp.headers["x-resume-page-count"]) == 1
+    mock_store.assert_not_called()
+
+    # No Upload rows created and no files written to storage
+    after_count = len(db_session.scalars(select(Upload)).all())
+    assert after_count == before_count
+    assert list(tmp_path.rglob("*.pdf")) == []
+
+    # Master profile remains untouched
+    parsed = db_session.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == 5101)
+    ).first()
+    assert parsed is not None
+    assert parsed.normalized["summary"] == SAMPLE_NORMALIZED["summary"]
+
+    # Verify tailored content, omitted projects, and custom section_order in rendered PDF
+    with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+        assert len(pdf.pages) == 1
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert "Preview-only tailored backend summary." in text
+    assert "Built tailored Go microservices cutting p95 latency by 38%." in text
+    assert "CareerSync ATS Builder" not in text
+    assert text.index("EXPERIENCE") < text.index("SKILLS") < text.index("SUMMARY")
+
+
+def test_preview_resume_succeeds_at_10_resume_cap_and_reports_multipage_count(
+    make_client, db_session, tmp_path
+):
+    for idx in range(MAX_RESUMES_PER_APPLICANT):
+        p = tmp_path / f"resumes/app_pdf_builder_test_001/cap_{idx}.pdf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"%PDF-1.4\n%existing\n")
+        db_session.add(
+            Upload(
+                applicant_id=5101,
+                file_name=f"cap_{idx}.pdf",
+                file_type="resume",
+                storage_path=str(p),
+                file_hash=f"caphash_{idx:056d}",
+                label=f"Resume {idx + 1}",
+                is_primary=(idx == 0),
+            )
+        )
+    db_session.commit()
+
+    long_experience = [
+        {
+            "title": f"Backend Engineer Role {idx}",
+            "company": f"Scale Systems {idx}",
+            "start_date": "2023",
+            "end_date": "2025",
+            "responsibilities": [
+                f"Scaled API gateway #{idx} to 50k RPS with sub-20ms p95 latency across regions.",
+                f"Automated zero-downtime database migrations for {idx + 5} core services.",
+            ],
+        }
+        for idx in range(1, 16)
+    ]
+
+    client = make_client(4101)
+    resp = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "technical", "overrides": {"experience": long_experience}},
+    )
+    assert resp.status_code == 200, resp.text
+    page_count = int(resp.headers["x-resume-page-count"])
+    with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+        assert len(pdf.pages) == page_count
+        assert page_count >= 2
+
+    # Active resume count stays at 10
+    assert len(db_session.scalars(select(Upload)).all()) == MAX_RESUMES_PER_APPLICANT
+
+
+def test_preview_and_generate_validate_section_order_and_honor_item_reordering(make_client):
+    client = make_client(4101)
+
+    # Reject unknown section key
+    bad_key = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "classic", "overrides": {"section_order": ["summary", "hobbies"]}},
+    )
+    assert bad_key.status_code == 422
+
+    # Reject duplicate section key
+    dup_key = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "classic", "overrides": {"section_order": ["summary", "summary"]}},
+    )
+    assert dup_key.status_code == 422
+
+    # Reject non-student role
+    employer_client = make_client(4103)
+    denied = employer_client.post("/api/student/resumes/preview", json={"template": "classic"})
+    assert denied.status_code == 403
+
+    # Verify custom section_order and reordered projects in generate output
+    client = make_client(4101)
+    gen_resp = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "label": "Projects First CV",
+            "overrides": {
+                "section_order": [
+                    "projects",
+                    "experience",
+                    "skills",
+                    "education",
+                    "summary",
+                    "certifications",
+                ],
+                "projects": [
+                    {
+                        "name": "Distributed KV Store",
+                        "description": "Implemented Raft consensus in Go.",
+                    },
+                    {
+                        "name": "CareerSync ATS Builder",
+                        "description": "Server-rendered resume generator.",
+                    },
+                ],
+            },
+        },
+    )
+    assert gen_resp.status_code == 200, gen_resp.text
+    upload_id = gen_resp.json()["id"]
+    token_resp = client.post(f"/api/student/resume/preview-token?upload_id={upload_id}")
+    preview_token = token_resp.json()["preview_token"]
+    saved_pdf = client.get(
+        f"/api/student/resume/preview?upload_id={upload_id}&token={preview_token}"
+    )
+    assert saved_pdf.status_code == 200
+    with pdfplumber.open(io.BytesIO(saved_pdf.content)) as pdf:
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert text.index("PROJECTS") < text.index("EXPERIENCE") < text.index("EDUCATION")
+    assert text.index("Distributed KV Store") < text.index("CareerSync ATS Builder")
+
+
+def test_preview_resume_enforces_dedicated_rate_limit_separate_from_generate(make_client):
+    client = make_client(4101)
+    for _ in range(30):
+        resp = client.post("/api/student/resumes/preview", json={"template": "classic"})
+        assert resp.status_code == 200
+
+    throttled = client.post("/api/student/resumes/preview", json={"template": "classic"})
+    assert throttled.status_code == 429
+
+    # Generate endpoint has its own separate rate-limit bucket and still succeeds
+    gen = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "label": "After Preview Burst"},
+    )
+    assert gen.status_code == 200, gen.text

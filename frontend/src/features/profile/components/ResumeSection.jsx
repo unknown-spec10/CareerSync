@@ -231,8 +231,12 @@ export default function ResumeSection({
               <button
                 type="button"
                 onClick={onOpenBuilderModal}
-                disabled={uploadBusy || atCap}
-                title={atCap ? `Maximum of ${maxResumes} active resumes reached` : undefined}
+                disabled={uploadBusy}
+                title={
+                  atCap
+                    ? `Library at ${maxResumes}-resume limit — you can still preview tailored PDFs`
+                    : undefined
+                }
                 className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4" aria-hidden="true" />
@@ -479,7 +483,7 @@ export default function ResumeSection({
                     <button
                       type="button"
                       onClick={onOpenBuilderModal}
-                      disabled={uploadBusy || atCap}
+                      disabled={uploadBusy}
                       className="app-btn-primary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <Sparkles className="w-4 h-4" aria-hidden="true" />

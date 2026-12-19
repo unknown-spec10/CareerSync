@@ -110,6 +110,14 @@ export default function StudentProfile() {
     () => (Array.isArray(resumeData?.experience) ? resumeData.experience : []),
     [resumeData?.experience]
   )
+  const serverProjects = useMemo(
+    () => (Array.isArray(resumeData?.projects) ? resumeData.projects : []),
+    [resumeData?.projects]
+  )
+  const serverCertifications = useMemo(
+    () => (Array.isArray(resumeData?.certifications) ? resumeData.certifications : []),
+    [resumeData?.certifications]
+  )
   const serverSummary = resumeData?.summary || ''
 
   const startEditing = useCallback(
@@ -803,6 +811,10 @@ export default function StudentProfile() {
         onClose={() => setShowBuilderModal(false)}
         profileSummary={activeSummary}
         profileSkills={activeSkills}
+        profileExperience={activeExperience}
+        profileProjects={serverProjects}
+        profileEducation={activeEducation}
+        profileCertifications={serverCertifications}
         defaultLabel={
           selectedJobId
             ? (() => {
@@ -817,6 +829,7 @@ export default function StudentProfile() {
         generating={resumeLibrary.generating}
         atCap={resumeLibrary.resumes.length >= resumeLibrary.maxResumes}
         maxResumes={resumeLibrary.maxResumes}
+        onPreview={resumeLibrary.previewResume}
         onGenerate={handleGenerateResume}
       />
 

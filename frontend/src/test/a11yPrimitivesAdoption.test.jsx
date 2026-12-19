@@ -852,7 +852,7 @@ describe('Accessible primitives adoption across feature modules', () => {
       />
     )
 
-    const toggle = screen.getByRole('button', { name: /tailor this pdf version/i })
+    const toggle = screen.getByRole('button', { name: /^summary$/i })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).not.toHaveAttribute('aria-controls')
 
