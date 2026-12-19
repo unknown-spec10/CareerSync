@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
+import { useDocumentDarkMode } from '../../../shared/hooks/useDocumentDarkMode'
 import {
   parseWhiteboardScene,
   serializeWhiteboardScene,
@@ -17,24 +18,6 @@ const WHITEBOARD_UI_OPTIONS = {
   tools: {
     image: false,
   },
-}
-
-function useDocumentDarkMode() {
-  const [isDark, setIsDark] = useState(
-    () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
-  )
-
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined
-    const root = document.documentElement
-    const sync = () => setIsDark(root.classList.contains('dark'))
-    sync()
-    const observer = new MutationObserver(sync)
-    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
 }
 
 const WhiteboardPane = memo(function WhiteboardPane({
