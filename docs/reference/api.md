@@ -91,6 +91,8 @@ silently drift.
 | `GET` | `/api/credits/balance` | `get_credit_balance` | user |
 | `POST` | `/api/credits/downgrade` | `downgrade_to_free` | user |
 | `GET` | `/api/credits/transactions` | `get_credit_transactions` | user |
+| `GET` | `/api/credits/transactions/export` | `export_credit_transactions_csv` | user |
+| `GET` | `/api/credits/transactions/ledger` | `get_credit_transactions_ledger` | user |
 | `POST` | `/api/credits/upgrade` | `upgrade_to_premium` | user |
 
 ## Jobs
@@ -172,6 +174,9 @@ silently drift.
 
 | Method | Path | Handler | Auth |
 |---|---|---|---|
+| `POST` | `/api/billing/checkout-session` | `post_billing_checkout_session` | user |
+| `POST` | `/api/billing/portal-session` | `post_billing_portal_session` | user |
+| `POST` | `/api/billing/webhook` | `post_billing_webhook` | - |
 | `GET` | `/api/interview/ai-guru` | `get_ai_guru_legacy` | user |
 | `POST` | `/api/interview/ai-guru/coach` | `coach_ai_guru_legacy` | user |
 | `POST` | `/api/interview/ai-guru/refresh` | `refresh_ai_guru_legacy` | user |
@@ -198,4 +203,4 @@ silently drift.
 
 ---
 
-**118 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**123 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

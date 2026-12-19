@@ -603,8 +603,29 @@ describe('Accessible primitives adoption across feature modules', () => {
 
   it('TransactionHistoryPage announces loading, type filter counts, and empty states without moving focus', async () => {
     const user = userEvent.setup()
+    const sampleRows = [
+      { id: 1, transaction_type: 'spend', activity_type: 'interview', amount: -10, balance_after: 90, created_at: '2026-10-01T10:00:00Z' },
+      { id: 2, transaction_type: 'refill', activity_type: 'weekly_refill', amount: 100, balance_after: 100, created_at: '2026-09-25T10:00:00Z' },
+    ]
     let resolveTx
-    api.get.mockImplementationOnce(() => new Promise((res) => { resolveTx = res }))
+    api.get
+      .mockImplementationOnce(() => new Promise((res) => { resolveTx = res }))
+      .mockImplementation((_url, config) => {
+        const txType = config?.params?.transaction_type
+        const filtered = txType
+          ? sampleRows.filter((row) => row.transaction_type === txType)
+          : sampleRows
+        return Promise.resolve({
+          data: {
+            items: filtered,
+            total_count: filtered.length,
+            skip: 0,
+            limit: 50,
+            has_more: false,
+            summary: { total_spent: 10, total_refilled: 100, total_bonuses: 0, total_refunded: 0 },
+          },
+        })
+      })
 
     render(
       <MemoryRouter>
@@ -614,12 +635,7 @@ describe('Accessible primitives adoption across feature modules', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading credit transactions...')
 
-    resolveTx({
-      data: [
-        { id: 1, transaction_type: 'spend', activity_type: 'interview', amount: -10, balance_after: 90, created_at: '2026-10-01T10:00:00Z' },
-        { id: 2, transaction_type: 'refill', activity_type: 'weekly_refill', amount: 100, balance_after: 100, created_at: '2026-09-25T10:00:00Z' },
-      ],
-    })
+    resolveTx({ data: sampleRows })
 
     const spendBtn = await screen.findByRole('button', { name: 'Spend' })
     const refundBtn = screen.getByRole('button', { name: 'Refund' })
@@ -631,11 +647,15 @@ describe('Accessible primitives adoption across feature modules', () => {
 
     await user.click(spendBtn)
     expect(spendBtn).toHaveFocus()
-    expect(liveRegion).toHaveTextContent('Showing 1 spend transaction.')
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('Showing 1 spend transaction.')
+    })
 
     await user.click(refundBtn)
     expect(refundBtn).toHaveFocus()
-    expect(liveRegion).toHaveTextContent('No refund transactions found.')
+    await waitFor(() => {
+      expect(liveRegion).toHaveTextContent('No refund transactions found.')
+    })
   })
 
   it('AdminJobsPage and AdminUsersPage avoid double-announcing empty states via EmptyState', async () => {

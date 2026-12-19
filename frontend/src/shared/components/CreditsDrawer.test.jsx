@@ -72,6 +72,30 @@ describe('CreditsDrawer — live activity synchronization', () => {
     vi.restoreAllMocks()
   })
 
+  it('requests only 4 preview rows instead of 50 when opened and omits demo label for live Pro subscribers', async () => {
+    api.get.mockResolvedValue({ data: INITIAL_TX })
+
+    renderDrawer({
+      credits: {
+        current_credits: 300,
+        weekly_limit: 300,
+        is_premium: true,
+        demo_switching_enabled: false,
+        next_refill_days: 5,
+        next_refill_hours: 3,
+      },
+    })
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/credits/transactions', {
+        params: { limit: 4 },
+        cacheFor: 0,
+      })
+    )
+    expect(screen.getByText('Practice Pro')).toBeInTheDocument()
+    expect(screen.queryByText('Practice Pro (demo)')).not.toBeInTheDocument()
+  })
+
   it('refreshes recent activity in the background when credits balance changes while open without blanking rows', async () => {
     const secondRead = createDeferred()
     api.get
@@ -211,7 +235,10 @@ describe('CreditsDrawer — live activity synchronization', () => {
 
     expect(await screen.findByText('Full Interview')).toBeInTheDocument()
     expect(api.get).toHaveBeenCalledTimes(2)
-    expect(api.get).toHaveBeenLastCalledWith('/api/credits/transactions', { cacheFor: 0 })
+    expect(api.get).toHaveBeenLastCalledWith('/api/credits/transactions', {
+      params: { limit: 4 },
+      cacheFor: 0,
+    })
   })
 
   it('shows inline error with Retry if a refresh fails while preserving previously loaded rows', async () => {
