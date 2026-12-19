@@ -18,10 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...api_deps import get_db
-from ...auth import create_access_token
+from ...auth import create_access_token, get_current_user, has_password
 from ...config import settings
 from ...core.time import utcnow
-from ..deps import rate_limit
+from ..deps import get_user_or_404, rate_limit
 from .refusals import CodedRefusalRoute, refuse_login
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,37 @@ def verify_oauth_state(state: str) -> str:
     return _parse_oauth_state(state)[0]
 
 
+def sign_oauth_link_state(user_id: int, nonce: str | None = None) -> str:
+    """Mint a timestamped HMAC-signed state token for linking Google to ``user_id``.
+
+    Format: ``link:user_id:unix_ts:nonce:hex_hmac``.
+    """
+    nonce = nonce or secrets.token_hex(16)
+    body = f"link:{int(user_id)}:{int(time.time())}:{nonce}"
+    sig = hmac.new(_oauth_hmac_key(), body.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{body}:{sig}"
+
+
+def _parse_oauth_link_state(state: str) -> tuple[int, str]:
+    """Verify a signed link state token; return ``(user_id, nonce)`` or raise ValueError."""
+    parts = (state or "").split(":")
+    if len(parts) != 5 or parts[0] != "link":
+        raise ValueError("malformed link state")
+    _, user_id_raw, ts_raw, nonce, sig = parts
+    try:
+        user_id = int(user_id_raw)
+        ts = int(ts_raw)
+    except ValueError:
+        raise ValueError("invalid link state payload")
+    body = f"link:{user_id_raw}:{ts_raw}:{nonce}"
+    expected = hmac.new(_oauth_hmac_key(), body.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        raise ValueError("bad signature")
+    if abs(time.time() - ts) > OAUTH_STATE_TTL_SECONDS:
+        raise ValueError("expired state")
+    return user_id, nonce
+
+
 def _oauth_state_refusal() -> JSONResponse:
     """400 with generic prose, clearing the state cookie so it cannot be replayed."""
     response = JSONResponse(
@@ -186,6 +217,37 @@ def _login_error_url(code: str, message: str) -> str:
         f"{settings.FRONTEND_URL}/login?error={urllib.parse.quote(message)}"
         f"&code={urllib.parse.quote(code)}"
     )
+
+
+def _link_error_url(message: str) -> str:
+    """Build the profile security redirect for a failed Google account link."""
+    import urllib.parse
+
+    return (
+        f"{settings.FRONTEND_URL}/student/profile"
+        f"?google_link_error={urllib.parse.quote(message)}#security"
+    )
+
+
+def _link_google_subject(db: Session, *, user_id: int, subject: str) -> tuple[bool, str]:
+    """Attach a verified Google subject to an existing active user."""
+    from ...db import User
+
+    user = db.scalar(select(User).where(User.id == user_id))
+    if user is None or not getattr(user, "is_active", True):
+        return False, "Account is no longer available. Please sign in again."
+
+    existing = db.scalar(select(User).where(User.login_subject == subject, User.id != user.id))
+    if existing is not None:
+        return False, "This Google account is already linked to another account."
+
+    if user.login_subject != subject:
+        user.login_subject = subject
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    logger.info("Linked Google account for user_id=%s", user.id)
+    return True, ""
 
 
 @router.get("/api/auth/google/login")
@@ -338,16 +400,22 @@ async def google_callback(
     import httpx
 
     # The callback only proceeds for a state that is signed, unexpired, and
-    # bound to this browser by the nonce cookie set at /google/login. A
-    # missing, unknown or mismatched state is refused before any token
-    # exchange — otherwise an attacker who obtained a state could mint a
-    # login exchange code (login CSRF).
+    # bound to this browser by the nonce cookie set at /google/login or
+    # /google/link/start. A missing, unknown or mismatched state is refused
+    # before any token exchange — otherwise an attacker who obtained a state
+    # could mint a login exchange code or link their Google account (CSRF).
     cookie_nonce = request.cookies.get(OAUTH_STATE_COOKIE)
     if not state or not cookie_nonce:
         logger.warning("Rejecting Google OAuth callback without a state or state cookie")
         return _oauth_state_refusal()
+
+    link_user_id: int | None = None
+    role = "student"
     try:
-        role, state_nonce = _parse_oauth_state(state)
+        if state.startswith("link:"):
+            link_user_id, state_nonce = _parse_oauth_link_state(state)
+        else:
+            role, state_nonce = _parse_oauth_state(state)
     except ValueError as exc:
         logger.warning("Rejecting Google OAuth callback with invalid state: %s", exc)
         return _oauth_state_refusal()
@@ -355,13 +423,18 @@ async def google_callback(
         logger.warning("Rejecting Google OAuth callback with state/cookie mismatch")
         return _oauth_state_refusal()
 
+    is_link_flow = link_user_id is not None
+
+    def _error_redirect(code: str, message: str) -> RedirectResponse:
+        if is_link_flow:
+            return _callback_redirect(_link_error_url(message))
+        return _callback_redirect(_login_error_url(code, message))
+
     # Check if Google Client ID is configured
     if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
-        # Redirect to frontend with error
-        error_url = _login_error_url(
+        return _error_redirect(
             "oauth_not_configured", "Google OAuth is not configured on this server."
         )
-        return _callback_redirect(error_url)
 
     # Redirect URI must match the one sent in login request exactly
     redirect_uri = f"{settings.BACKEND_URL}/api/auth/google/callback"
@@ -385,10 +458,9 @@ async def google_callback(
                     "Google OAuth token exchange failed (status %s)",
                     token_response.status_code,
                 )
-                error_url = _login_error_url(
+                return _error_redirect(
                     "oauth_exchange_failed", "Failed to retrieve access token from Google."
                 )
-                return _callback_redirect(error_url)
 
             tokens = token_response.json()
             access_token = tokens.get("access_token")
@@ -402,18 +474,35 @@ async def google_callback(
                     "Google Userinfo API failed (status %s)",
                     userinfo_response.status_code,
                 )
-                error_url = _login_error_url(
+                return _error_redirect(
                     "oauth_userinfo_failed", "Failed to fetch user details from Google."
                 )
-                return _callback_redirect(error_url)
 
             user_info = userinfo_response.json()
+
+            if is_link_flow:
+                subject = user_info.get("sub")
+                if not subject:
+                    return _callback_redirect(
+                        _link_error_url("Could not verify your Google account identity.")
+                    )
+                linked, error_msg = await asyncio.to_thread(
+                    _link_google_subject,
+                    db,
+                    user_id=link_user_id,
+                    subject=subject,
+                )
+                if not linked:
+                    return _callback_redirect(_link_error_url(error_msg))
+                return _callback_redirect(
+                    f"{settings.FRONTEND_URL}/student/profile?google_linked=1#security"
+                )
+
             email = user_info.get("email")
             # Check the required claim before deriving the display name from it:
             # email.split() on None raised here and turned this refusal into a 500.
             if not email:
-                error_url = _login_error_url("oauth_no_email", "Google account email is required.")
-                return _callback_redirect(error_url)
+                return _error_redirect("oauth_no_email", "Google account email is required.")
 
             if user_info.get("email_verified") is not True:
                 logger.warning("Rejecting Google OAuth callback: email is not verified by provider")
@@ -442,10 +531,7 @@ async def google_callback(
             except LoginMethodMismatch:
                 from ...auth import LOGIN_METHOD_MISMATCH_MESSAGE
 
-                mismatch_url = _login_error_url(
-                    "login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE
-                )
-                return _callback_redirect(mismatch_url)
+                return _error_redirect("login_method_mismatch", LOGIN_METHOD_MISMATCH_MESSAGE)
 
             # No long-lived JWT is ever placed in the URL. Instead, mint a
             # short-lived (10-min) single-use exchange code, bound to the
@@ -462,8 +548,7 @@ async def google_callback(
         # Never put provider/exception text in a URL or a log line: both are
         # observable by the browser and by anyone holding the redirect link.
         logger.error("Google OAuth callback processing failed: %s", type(exc).__name__)
-        error_url = _login_error_url("oauth_callback_failed", OAUTH_CALLBACK_FAILURE)
-        return _callback_redirect(error_url)
+        return _error_redirect("oauth_callback_failed", OAUTH_CALLBACK_FAILURE)
 
 
 @router.post("/api/auth/google/exchange")
@@ -530,3 +615,82 @@ def google_exchange(
         samesite=security["samesite"],
     )
     return response
+
+
+@router.post("/api/auth/google/link/start")
+def google_link_start(
+    request: Request,
+    current_user=Depends(get_current_user),
+):
+    """Start an authenticated Google account-linking OAuth flow.
+
+    Mints an HMAC-signed link state bound to the browser via ``OAUTH_STATE_COOKIE``
+    and returns the Google authorization URL so the SPA can redirect the user.
+    """
+    import urllib.parse
+
+    rate_limit(request, max_requests=10, window=300)
+
+    if not settings.GOOGLE_CLIENT_ID or not settings.GOOGLE_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Google OAuth is not configured on this server.",
+        )
+
+    nonce = secrets.token_hex(16)
+    state_payload = sign_oauth_link_state(current_user.id, nonce)
+    redirect_uri = f"{settings.BACKEND_URL}/api/auth/google/callback"
+
+    params = {
+        "client_id": settings.GOOGLE_CLIENT_ID,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state_payload,
+        "access_type": "online",
+        "prompt": "consent",
+    }
+    auth_uri = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+
+    response = JSONResponse({"auth_url": auth_uri})
+    response.set_cookie(
+        key=OAUTH_STATE_COOKIE,
+        value=nonce,
+        max_age=OAUTH_STATE_TTL_SECONDS,
+        path=OAUTH_STATE_COOKIE_PATH,
+        httponly=True,
+        **_exchange_cookie_security(),
+    )
+    return response
+
+
+@router.delete("/api/auth/google/link")
+def google_unlink(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    current_user=Depends(get_current_user),
+):
+    """Unlink Google sign-in from the current account.
+
+    Refuses with 400 when the account has no password set so the user cannot
+    lock themselves out of their own account.
+    """
+    rate_limit(request, max_requests=10, window=300)
+
+    user = get_user_or_404(db, current_user.id)
+    if not has_password(user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Set a password first before unlinking Google.",
+        )
+
+    if getattr(user, "login_subject", None) is not None:
+        setattr(user, "login_subject", None)
+    setattr(user, "login_method", "password")
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": "Google account unlinked.",
+        "google_linked": False,
+    }

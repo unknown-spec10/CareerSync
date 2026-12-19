@@ -46,6 +46,8 @@ silently drift.
 | `POST` | `/api/auth/forgot-password` | `forgot_password` | - |
 | `GET` | `/api/auth/google/callback` | `google_callback` | - |
 | `POST` | `/api/auth/google/exchange` | `google_exchange` | - |
+| `DELETE` | `/api/auth/google/link` | `google_unlink` | user |
+| `POST` | `/api/auth/google/link/start` | `google_link_start` | user |
 | `GET` | `/api/auth/google/login` | `google_login` | - |
 | `POST` | `/api/auth/login` | `login` | - |
 | `GET` | `/api/auth/me` | `get_current_user_info` | user |
@@ -198,4 +200,4 @@ silently drift.
 
 ---
 
-**118 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**120 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

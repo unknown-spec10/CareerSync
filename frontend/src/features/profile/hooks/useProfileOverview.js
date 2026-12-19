@@ -268,6 +268,8 @@ export function useProfileOverview({ editing = false }) {
       pendingEmail: user?.pending_email || '',
       isVerified: user ? user.is_verified !== false : true,
       hasPassword: user ? user.has_password !== false : true,
+      loginMethod: user?.login_method || 'password',
+      googleLinked: Boolean(user?.google_linked),
       resumeData,
       recommendations,
       hasParsedResume: hasParsedResumeData(resumeData),
