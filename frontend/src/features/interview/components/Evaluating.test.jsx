@@ -377,6 +377,79 @@ describe('Evaluating sequential polling', () => {
     expect(api.get).toHaveBeenCalledTimes(3)
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
   })
+
+  it('announces phase transitions via persistent LiveRegion, sets semantic roles, keeps Retry Evaluation focusable, and focuses phase heading on view swaps', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-focus' },
+    })
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-focus" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    // Initial mount does not hijack focus.
+    const initialHeading = screen.getByRole('heading', { level: 1 })
+    expect(initialHeading).not.toHaveFocus()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const notEndedHeading = screen.getByRole('heading', { level: 1, name: /Interview still in progress/i })
+    expect(notEndedHeading).toHaveAttribute('tabindex', '-1')
+    expect(notEndedHeading).toHaveFocus()
+    expect(notEndedHeading.closest('[role="status"]')).not.toBeNull()
+    const liveRegions = screen.getAllByRole('status')
+    expect(
+      liveRegions.some((el) => el.getAttribute('aria-live') === 'polite' && el.textContent.includes('session is still active'))
+    ).toBe(true)
+    unmount()
+
+    // Error -> Retry Evaluation stays focusable with aria-disabled/aria-busy -> pending focuses heading
+    const retryDeferred = deferred()
+    api.get
+      .mockResolvedValueOnce({
+        data: { status: 'ERROR', session_id: 'sess-retry', message: 'Temporary error.' },
+      })
+      .mockImplementationOnce(() => deferred().promise)
+    api.post.mockImplementationOnce(() => retryDeferred.promise)
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-retry" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const errorHeading = screen.getByRole('heading', { level: 1, name: /Evaluation failed/i })
+    expect(errorHeading).toHaveFocus()
+
+    const retryBtn = screen.getByRole('button', { name: /Retry Evaluation/i })
+    retryBtn.focus()
+    fireEvent.click(retryBtn)
+
+    expect(retryBtn).not.toBeDisabled()
+    expect(retryBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(retryBtn).toHaveAttribute('aria-busy', 'true')
+    expect(retryBtn).toHaveFocus()
+
+    // Duplicate click while retrying is ignored.
+    fireEvent.click(retryBtn)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      retryDeferred.resolve({ data: { ok: true } })
+      await Promise.resolve()
+    })
+
+    const pendingHeading = screen.getByRole('heading', { level: 1, name: /Evaluating session/i })
+    expect(pendingHeading).toHaveFocus()
+  })
 })
 
 describe('Evaluating heading hierarchy (WCAG 2.2 SC 1.3.1)', () => {

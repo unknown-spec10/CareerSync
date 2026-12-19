@@ -25,8 +25,8 @@ import {
 } from '../utils/debriefExport'
 import { LANGS, LANG_LABEL, MODE_LABEL } from '../utils/interviewConfig'
 import { parseWhiteboardScene, summarizeWhiteboardElements } from '../utils/whiteboardScene'
-import { copyTextToClipboard } from '../../../shared/utils/clipboard'
 import { downloadBlob } from '../../../shared/utils/downloadBlob'
+import { useCopyStatus } from '../../../shared/hooks/useCopyStatus'
 
 const REFERENCE_LANG_SHORT = {
   python: 'Python',
@@ -72,8 +72,6 @@ export default function Debrief({
   const [openMoment, setOpenMoment] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedTurn, setHighlightedTurn] = useState(null)
-  const [copied, setCopied] = useState(false)
-  const [refCopied, setRefCopied] = useState(false)
   const turnRefs = useRef({})
   const pendingScrollRef = useRef(null)
   const whiteboardSummaryId = useId()
@@ -208,13 +206,21 @@ export default function Debrief({
     downloadBlob(blob, `careersync-debrief-${debrief.session_id}.md`)
   }
 
+  const finalCodeCopy = useCopyStatus({
+    copiedMessage: isNonCoding ? 'Notes copied to clipboard.' : 'Submitted code copied to clipboard.',
+    failedMessage: 'Copy failed. Select and copy the text manually.',
+  })
+  const referenceCopy = useCopyStatus({
+    copiedMessage: isDiscussion
+      ? 'Model guide copied to clipboard.'
+      : 'Reference solution copied to clipboard.',
+    failedMessage: 'Copy failed. Select and copy the text manually.',
+  })
+
   const copyFinalCode = async () => {
     if (!finalCode) return
-    const ok = await copyTextToClipboard(finalCode)
-    if (ok) {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }
+    referenceCopy.reset()
+    await finalCodeCopy.copy(finalCode)
   }
 
   const activeReferenceCode = referenceCodeMap[refLang] || ''
@@ -223,12 +229,11 @@ export default function Debrief({
       ? referenceSolution?.guide_markdown || ''
       : activeReferenceCode
     if (!textToCopy) return
-    const ok = await copyTextToClipboard(textToCopy)
-    if (ok) {
-      setRefCopied(true)
-      setTimeout(() => setRefCopied(false), 1500)
-    }
+    finalCodeCopy.reset()
+    await referenceCopy.copy(textToCopy)
   }
+
+  const copyLiveMessage = finalCodeCopy.liveMessage || referenceCopy.liveMessage
 
   const scored = getScoredRubric(debrief.rubric ?? {}, mode)
   const overallPercent = computeOverallPercent(scored)
@@ -579,12 +584,20 @@ export default function Debrief({
                   onClick={() => void copyFinalCode()}
                   className="app-btn-secondary app-btn-sm"
                 >
-                  {copied ? (
+                  {finalCodeCopy.copied ? (
                     <Check size={15} aria-hidden="true" />
                   ) : (
                     <Copy size={15} aria-hidden="true" />
                   )}
-                  <span>{copied ? 'Copied' : isNonCoding ? 'Copy notes' : 'Copy code'}</span>
+                  <span>
+                    {finalCodeCopy.failed
+                      ? 'Copy failed'
+                      : finalCodeCopy.copied
+                        ? 'Copied'
+                        : isNonCoding
+                          ? 'Copy notes'
+                          : 'Copy code'}
+                  </span>
                 </button>
               )}
             </div>
@@ -741,13 +754,19 @@ export default function Debrief({
                     onClick={() => void copyReference()}
                     className="app-btn-secondary app-btn-sm"
                   >
-                    {refCopied ? (
+                    {referenceCopy.copied ? (
                       <Check size={15} aria-hidden="true" />
                     ) : (
                       <Copy size={15} aria-hidden="true" />
                     )}
                     <span>
-                      {refCopied ? 'Copied' : isDiscussion ? 'Copy guide' : 'Copy reference'}
+                      {referenceCopy.failed
+                        ? 'Copy failed'
+                        : referenceCopy.copied
+                          ? 'Copied'
+                          : isDiscussion
+                            ? 'Copy guide'
+                            : 'Copy reference'}
                     </span>
                   </button>
                 )}
@@ -1046,6 +1065,7 @@ export default function Debrief({
             )}
           </TabPanel>
         </Tabs>
+        <LiveRegion message={copyLiveMessage} />
       </div>
     </div>
   )

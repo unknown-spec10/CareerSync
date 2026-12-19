@@ -37,7 +37,7 @@ const renderTracker = (props = {}) =>
 
 const lane = (name) => screen.getByRole('region', { name })
 
-describe('ApplicationTracker — lane mapping', () => {
+describe('ApplicationTracker â€” lane mapping', () => {
   it('maps every status the backend can store onto a lane, defaulting unknown values to Applied', () => {
     expect(mapStatusToColumn('applied')).toBe('applied')
     expect(mapStatusToColumn('reviewing')).toBe('interviewing')
@@ -96,7 +96,7 @@ describe('ApplicationTracker — lane mapping', () => {
   })
 })
 
-describe('ApplicationTracker — empty and loading states', () => {
+describe('ApplicationTracker â€” empty and loading states', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -106,8 +106,8 @@ describe('ApplicationTracker — empty and loading states', () => {
 
     expect(within(lane('Applied')).getByText('No applications yet')).toBeInTheDocument()
     expect(within(lane('Interviewing')).getByText('No active interviews')).toBeInTheDocument()
-    expect(within(lane('Offered')).getByText('No offers yet — keep going!')).toBeInTheDocument()
-    expect(within(lane('Rejected')).getByText('No rejections — great!')).toBeInTheDocument()
+    expect(within(lane('Offered')).getByText('No offers yet â€” keep going!')).toBeInTheDocument()
+    expect(within(lane('Rejected')).getByText('No rejections â€” great!')).toBeInTheDocument()
     expect(within(lane('Closed')).getByText('Nothing accepted or withdrawn yet')).toBeInTheDocument()
 
     expect(lane('Applied').querySelector('h4')).toBeNull()
@@ -124,12 +124,12 @@ describe('ApplicationTracker — empty and loading states', () => {
       // Each lane announces that it is loading and shows an unknown count
       // rather than a fabricated 0.
       expect(region).toHaveAttribute('aria-busy', 'true')
-      expect(within(region).getByText('—')).toBeInTheDocument()
+      expect(within(region).getByText('â€”')).toBeInTheDocument()
       // While loading, no lane falls through to its "nothing here" copy.
       expect(within(region).queryByText('No applications yet')).not.toBeInTheDocument()
       expect(within(region).queryByText('No active interviews')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No offers yet — keep going!')).not.toBeInTheDocument()
-      expect(within(region).queryByText('No rejections — great!')).not.toBeInTheDocument()
+      expect(within(region).queryByText('No offers yet â€” keep going!')).not.toBeInTheDocument()
+      expect(within(region).queryByText('No rejections â€” great!')).not.toBeInTheDocument()
       expect(within(region).queryByText('Nothing accepted or withdrawn yet')).not.toBeInTheDocument()
     })
   })
@@ -144,7 +144,7 @@ describe('ApplicationTracker — empty and loading states', () => {
   })
 })
 
-describe('ApplicationTracker — status-change boundary', () => {
+describe('ApplicationTracker â€” status-change boundary', () => {
   let onOfferDecision
 
   beforeEach(() => {
@@ -423,7 +423,7 @@ describe('ApplicationTracker — status-change boundary', () => {
 
     const interviewing = lane('Interviewing')
     expect(within(interviewing).getByText('External')).toBeInTheDocument()
-    expect(within(interviewing).getByText('Interviewing • Dec 18')).toBeInTheDocument()
+    expect(within(interviewing).getByText('Interviewing â€¢ Dec 18')).toBeInTheDocument()
 
     const applied = lane('Applied')
     expect(within(applied).queryByText('External')).not.toBeInTheDocument()
@@ -505,7 +505,7 @@ describe('ApplicationTracker — status-change boundary', () => {
     renderTracker({ applications: timed })
 
     const interviewing = lane('Interviewing')
-    expect(within(interviewing).getByText(/Interviewing • Dec 20, /)).toBeInTheDocument()
+    expect(within(interviewing).getByText(/Interviewing â€¢ Dec 20, /)).toBeInTheDocument()
 
     const googleLink = within(interviewing).getByRole('link', {
       name: 'Add Frontend Engineer interview to Google Calendar',
@@ -526,5 +526,44 @@ describe('ApplicationTracker — status-change boundary', () => {
         name: /Add Unscheduled Role interview to Google Calendar/i,
       })
     ).toBeNull()
+  })
+
+it('announces cover letter copy success and failure via LiveRegion while keeping focus on Copy', async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    renderTracker({
+      applications: [
+        {
+          application_id: 401,
+          job_id: 60,
+          job_title: 'Frontend Engineer',
+          company: 'Vercel',
+          status: 'applied',
+          cover_letter: 'Saved cover letter content.',
+        },
+      ],
+    })
+
+    const applied = lane('Applied')
+    const liveRegion = within(applied).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    await userEvent.click(within(applied).getByRole('button', { name: /view cover letter/i }))
+    const copyBtn = within(applied).getByRole('button', { name: /^copy$/i })
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Cover letter copied to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copied')
+    expect(copyBtn).toHaveFocus()
+
+    await userEvent.click(copyBtn)
+    expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
+    expect(copyBtn).toHaveTextContent('Copy failed')
+    expect(copyBtn).toHaveFocus()
   })
 })

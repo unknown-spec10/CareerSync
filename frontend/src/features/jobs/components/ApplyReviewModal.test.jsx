@@ -120,13 +120,44 @@ describe('ApplyReviewModal', () => {
     expect(onSubmit).toHaveBeenCalledWith(null)
   })
 
-  it('disables actions while submission is in flight', async () => {
+  it('keeps busy footer actions focusable with aria-disabled/aria-busy and announces submission and paused close via LiveRegion', async () => {
     const onClose = vi.fn()
-    renderModal({ initialProfile: sampleProfile, isSubmitting: true, onClose })
+    const onSubmit = vi.fn()
+    renderModal({ initialProfile: sampleProfile, isSubmitting: true, onClose, onSubmit })
 
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('button', { name: /cancel/i })).toBeDisabled()
-    expect(within(dialog).getByRole('button', { name: /submitting/i })).toBeDisabled()
+    const cancelBtn = within(dialog).getByRole('button', { name: /cancel/i })
+    const submitBtn = within(dialog).getByRole('button', { name: /submitting/i })
+    const closeBtn = within(dialog).getByRole('button', { name: /close dialog/i })
+
+    expect(cancelBtn).not.toBeDisabled()
+    expect(cancelBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(cancelBtn).toHaveAttribute('aria-busy', 'true')
+
+    expect(submitBtn).not.toBeDisabled()
+    expect(submitBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(submitBtn).toHaveAttribute('aria-busy', 'true')
+
+    submitBtn.focus()
+    expect(submitBtn).toHaveFocus()
+    fireEvent.click(submitBtn)
+    fireEvent.click(cancelBtn)
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    const liveRegions = within(dialog).getAllByRole('status')
+    expect(
+      liveRegions.some((el) => el.textContent.includes('Submitting your application…'))
+    ).toBe(true)
+
+    // Close control stays accessible and announces that closing is paused while submitting.
+    fireEvent.click(closeBtn)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(
+      within(dialog)
+        .getAllByRole('status')
+        .some((el) => el.textContent.includes('Submission in progress. Closing is paused'))
+    ).toBe(true)
 
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()

@@ -13,6 +13,7 @@ import ScrollableRegion from './ScrollableRegion'
 import Drawer from './Drawer'
 import ErrorBoundary from './ErrorBoundary'
 import HelpSupportModal from './HelpSupportModal'
+import LiveRegion from './LiveRegion'
 import Tooltip from './Tooltip'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
@@ -146,6 +147,7 @@ export default function DashboardLayout({ children }) {
   const [notifications, setNotifications] = useState([])
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
+  const [notificationStatusMessage, setNotificationStatusMessage] = useState('')
   const [collapsed, setCollapsed] = useState(() => {
     return localStorage.getItem('sidebar-collapsed') === 'true'
   })
@@ -781,13 +783,20 @@ export default function DashboardLayout({ children }) {
                   {...notificationPanelProps}
                   className="notification-panel rounded-panel border border-hairline bg-surface-overlay shadow-soft-lg p-sm"
                 >
+                      <LiveRegion message={notificationStatusMessage} />
                       <div className="px-sm py-xs border-b border-hairline mb-xs flex justify-between items-center">
                         <span className="font-body text-caption font-semibold text-ink">Notifications</span>
                         <button
                           type="button"
                           onClick={() => {
+                            const hadNotifications = notifications.length > 0
                             setNotifications([])
                             markNotificationsSeen()
+                            setNotificationStatusMessage(
+                              hadNotifications
+                                ? 'All notifications marked as read.'
+                                : 'Notifications are already cleared.'
+                            )
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
                         >

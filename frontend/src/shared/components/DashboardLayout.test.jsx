@@ -1496,6 +1496,32 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     expect(mobilePathsLink).toHaveAttribute('aria-current', 'page')
     expect(within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
   })
+
+  it('announces cleared notifications via a persistent LiveRegion inside the notifications panel while keeping focus on Mark read', async () => {
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = await screen.findByRole('button', { name: /notifications/i })
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    expect(panel).not.toBeNull()
+
+    const liveRegion = within(panel).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    markReadBtn.focus()
+    await act(async () => {
+      fireEvent.click(markReadBtn)
+    })
+
+    expect(liveRegion).toHaveTextContent(
+      /all notifications marked as read\.|notifications are already cleared\./i
+    )
+    expect(markReadBtn).toHaveFocus()
+    expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
+  })
 })
 
 describe('DashboardLayout header avatar trigger', () => {

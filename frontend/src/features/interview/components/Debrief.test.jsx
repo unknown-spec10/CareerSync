@@ -117,7 +117,7 @@ describe('Debrief', () => {
     // The coding-only rubric never appears in a discussion report.
     expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
     expect(screen.queryByText('AI Collaboration')).not.toBeInTheDocument()
-    expect(screen.getByText(/ML \/ AI Engineer · Acme — System design & discussion/)).toBeInTheDocument()
+    expect(screen.getByText(/ML \/ AI Engineer Â· Acme â€” System design & discussion/)).toBeInTheDocument()
   })
 
   it('keeps reader labels for an older debrief whose keys are outside the mode list', () => {
@@ -158,7 +158,7 @@ describe('Debrief', () => {
     expect(screen.getByText(/sliding window counter in Redis/i)).toBeInTheDocument()
     expect(screen.queryByText(/eviction complexity/i)).not.toBeInTheDocument()
 
-    // Switch to Submitted code tab — lazy code viewer renders and Copy code works.
+    // Switch to Submitted code tab â€” lazy code viewer renders and Copy code works.
     await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
     const submittedViewer = await screen.findByTestId('mock-code-viewer')
     expect(submittedViewer).toHaveAttribute('data-language', 'python')
@@ -201,7 +201,7 @@ describe('Debrief', () => {
     expect(md).toContain('# Rate Limiter')
     expect(md).toContain('**Overall score:** 73%')
     expect(md).toContain('## Rubric Breakdown')
-    expect(md).toContain('### Problem Solving — 4.0 / 5 (80%)')
+    expect(md).toContain('### Problem Solving â€” 4.0 / 5 (80%)')
     expect(md).toContain('## Key Moments')
     expect(md).toContain('[03:12] Pasted the eviction helper')
     expect(md).toContain('## Recommended Study Plan')
@@ -244,7 +244,7 @@ describe('Debrief', () => {
       mode: 'coding',
     })
     expect(md).toContain('## AI Assistant')
-    expect(md).toContain('### Prompt (02:40) — Copied snippet')
+    expect(md).toContain('### Prompt (02:40) â€” Copied snippet')
     expect(md).toContain('How should I evict old timestamps in O(1)?')
     expect(md).toContain('#### AI Assistant')
     expect(md).toContain('collections.deque')
@@ -482,7 +482,7 @@ describe('Debrief', () => {
     expect(screen.getByText('Communication')).toBeInTheDocument()
     expect(screen.queryByText('Code Quality')).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: 'AI Assistant' })).not.toBeInTheDocument()
-    expect(screen.getByText(/Product Manager — Behavioral \(STAR\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Product Manager â€” Behavioral \(STAR\)/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Story notes' }))
     expect(screen.getByText(/Q3 roadmap conflict/)).toBeInTheDocument()
@@ -497,9 +497,9 @@ describe('Debrief', () => {
     })
     expect(md).toContain('- **Interview type:** Behavioral (STAR)')
     expect(md).not.toContain('- **Language:**')
-    expect(md).toContain('### STAR Story Structure — 4.5 / 5 (90%)')
-    expect(md).toContain('### Ownership & Impact — 4.0 / 5 (80%)')
-    expect(md).toContain('### Reflection & Growth — 3.5 / 5 (70%)')
+    expect(md).toContain('### STAR Story Structure â€” 4.5 / 5 (90%)')
+    expect(md).toContain('### Ownership & Impact â€” 4.0 / 5 (80%)')
+    expect(md).toContain('### Reflection & Growth â€” 3.5 / 5 (70%)')
     expect(md).toContain('## Story Notes')
     expect(md).toContain('Situation: Q3 roadmap conflict.')
     expect(md).not.toContain('## AI Assistant')
@@ -552,7 +552,7 @@ describe('Debrief', () => {
     expect(initialViewers[0]).toHaveAttribute('data-aria-label', 'Your submission (JavaScript), read-only')
     expect(initialViewers[1]).toHaveAttribute('data-aria-label', 'Optimal reference (JavaScript), read-only')
 
-    // Switch reference language to C++ — submission pane stays JavaScript, reference switches to C++.
+    // Switch reference language to C++ â€” submission pane stays JavaScript, reference switches to C++.
     await user.click(screen.getByRole('button', { name: 'C++' }))
     expect(screen.getByRole('button', { name: 'C++' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('heading', { level: 3, name: 'Optimal reference (C++)' })).toBeInTheDocument()
@@ -881,5 +881,79 @@ describe('Debrief', () => {
       URL.revokeObjectURL = origRevoke
       clickSpy.mockRestore()
     }
+  })
+
+it('announces submitted code and reference solution copy success and failure via persistent LiveRegion without moving focus', async () => {
+    const user = userEvent.setup()
+    const writeText = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    render(
+      <Debrief
+        title="Rate Limiter"
+        debrief={{
+          ...debrief,
+          final_code: 'def allow(): return True',
+          reference_solution: {
+            summary: 'Token bucket.',
+            code: { python: 'class Bucket:\n    pass' },
+          },
+        }}
+        onNewMock={vi.fn()}
+      />
+    )
+
+    // Submitted code copy
+    await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
+    const copyCodeBtn = screen.getByRole('button', { name: /copy code/i })
+    await user.click(copyCodeBtn)
+
+    const liveRegions = screen.getAllByRole('status')
+    expect(
+      liveRegions.some(
+        (el) =>
+          el.getAttribute('aria-live') === 'polite' &&
+          el.textContent.includes('Submitted code copied to clipboard.')
+      )
+    ).toBe(true)
+    expect(copyCodeBtn).toHaveTextContent('Copied')
+    expect(copyCodeBtn).toHaveFocus()
+
+    // Reference solution copy success and failure
+    await user.click(screen.getByRole('tab', { name: 'Reference solution' }))
+    const copyRefBtn = screen.getByRole('button', { name: /copy reference/i })
+    await user.click(copyRefBtn)
+
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(
+          (el) =>
+            el.getAttribute('aria-live') === 'polite' &&
+            el.textContent.includes('Reference solution copied to clipboard.')
+        )
+    ).toBe(true)
+    expect(copyRefBtn).toHaveTextContent('Copied')
+    expect(copyRefBtn).toHaveFocus()
+
+    await user.click(copyRefBtn)
+    expect(
+      screen
+        .getAllByRole('status')
+        .some(
+          (el) =>
+            el.getAttribute('aria-live') === 'polite' &&
+            el.textContent.includes('Copy failed. Select and copy the text manually.')
+        )
+    ).toBe(true)
+    expect(copyRefBtn).toHaveTextContent('Copy failed')
+    expect(copyRefBtn).toHaveFocus()
   })
 })
