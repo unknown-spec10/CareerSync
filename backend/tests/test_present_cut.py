@@ -11,7 +11,7 @@ import os
 import sys
 from unittest.mock import MagicMock, patch
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select, update
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -342,7 +342,7 @@ def _seed_route_db(rows: int):
         )
         jobs.append(job)
     db.commit()
-    return db, applicant, db.query(User).filter(User.id == 1).one(), jobs
+    return db, applicant, db.scalars(select(User).where(User.id == 1)).one(), jobs
 
 
 def _get_route(db, applicant, user, **kwargs) -> dict:
@@ -416,7 +416,9 @@ def test_route_entry_has_the_exact_public_key_set():
 def test_route_omits_internal_ml_keys_and_returns_plain_match_factors():
     """GET /api/recommendations maps raw score_breakdown to curated match_factors."""
     db, applicant, user, jobs = _seed_route_db(1)
-    rec = db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).one()
+    rec = db.scalars(
+        select(JobRecommendation).where(JobRecommendation.applicant_id == applicant.id)
+    ).one()
     rec.score_breakdown = {
         "tfidf_score": 0.72,
         "semantic_skill_score": 0.88,
@@ -718,8 +720,10 @@ def test_route_projects_job_application_columns_for_fetched_jobs_only():
 def test_route_tied_scores_paginate_deterministically():
     db, applicant, user, jobs = _seed_route_db(30)
     # Give all rows identical scores so tie-breaking by JobRecommendation.id is exercised.
-    db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).update(
-        {JobRecommendation.score: 80.0}
+    db.execute(
+        update(JobRecommendation)
+        .where(JobRecommendation.applicant_id == applicant.id)
+        .values({JobRecommendation.score: 80.0})
     )
     db.commit()
 

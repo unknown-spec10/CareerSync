@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -144,7 +144,7 @@ def env(monkeypatch):
         live_sessions_module, "generate_live_ai_guru_profile", lambda *a, **k: {"ok": True}
     )
 
-    holder = {"user": db.query(User).filter(User.id == STUDENT_ID).first()}
+    holder = {"user": db.scalars(select(User).where(User.id == STUDENT_ID)).first()}
     previous_overrides = dict(app.dependency_overrides)
 
     def override_db():
@@ -172,7 +172,7 @@ def env(monkeypatch):
 
 def _credits(db, applicant_id) -> int:
     db.expire_all()
-    account = db.query(CreditAccount).filter_by(applicant_id=applicant_id).first()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=applicant_id)).first()
     return account.current_credits
 
 
@@ -274,12 +274,12 @@ def test_create_charge_failure_deletes_session_and_returns_402(env, monkeypatch)
     response = _create(env["client"])
     assert response.status_code == 402, response.text
     env["db"].expire_all()
-    assert env["db"].query(LiveSession).count() == 0
+    assert env["db"].scalar(select(func.count()).select_from(LiveSession)) == 0
 
 
 def test_create_insufficient_credits_returns_402_without_session(env):
     db = env["db"]
-    account = db.query(CreditAccount).filter_by(applicant_id=env["applicant"].id).first()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=env["applicant"].id)).first()
     account.current_credits = 5
     db.commit()
 
@@ -287,7 +287,7 @@ def test_create_insufficient_credits_returns_402_without_session(env):
     assert response.status_code == 402, response.text
     assert "Insufficient credits" in response.text
     db.expire_all()
-    assert db.query(LiveSession).count() == 0
+    assert db.scalar(select(func.count()).select_from(LiveSession)) == 0
 
 
 def test_unknown_problem_and_language_are_rejected(env):
@@ -302,7 +302,7 @@ def test_ownership_404_before_403(env):
     missing = client.post(f"/api/live-interview/{uuid.uuid4()}/start")
     assert missing.status_code == 404
 
-    env["holder"]["user"] = env["db"].query(User).filter(User.id == OTHER_ID).first()
+    env["holder"]["user"] = env["db"].scalars(select(User).where(User.id == OTHER_ID)).first()
     forbidden = client.post(f"/api/live-interview/{sid}/abandon")
     assert forbidden.status_code == 403
 
@@ -346,7 +346,7 @@ def test_problems_listing_suggests_from_resume_without_gating(env):
 
 def test_resume_hint_respects_the_experience_band(env):
     db = env["db"]
-    record = db.query(LLMParsedRecord).filter_by(applicant_id=env["applicant"].id).first()
+    record = db.scalars(select(LLMParsedRecord).filter_by(applicant_id=env["applicant"].id)).first()
     original = dict(record.normalized)
 
     try:
@@ -510,7 +510,7 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     assert turn_id
 
     db.expire_all()
-    turns = db.query(LiveTurn).filter_by(session_id=sid).order_by(LiveTurn.id).all()
+    turns = db.scalars(select(LiveTurn).filter_by(session_id=sid).order_by(LiveTurn.id)).all()
     assert [(t.role, t.text) for t in turns] == [
         ("candidate", "I would use a deque."),
         ("interviewer", "Hello. Walk me through the eviction."),
@@ -532,7 +532,7 @@ def test_events_turn_copilot_and_pacing(env, monkeypatch):
     )
     assert barge.status_code == 200, barge.text
     db.expire_all()
-    first_reply = db.query(LiveTurn).filter_by(id=int(turn_id)).first()
+    first_reply = db.scalars(select(LiveTurn).filter_by(id=int(turn_id))).first()
     assert first_reply.text == "Hello. [INTERRUPTED BY CANDIDATE]"
 
     # Copilot: completes, logs usage; immediate repeat is paced.
@@ -576,7 +576,7 @@ def test_turn_after_aborted_stream_does_not_stall(env, monkeypatch):
     # Backdate for pacing, then a follow-up turn must complete (lock released
     # in the aborted stream's finally, producer stopped promptly).
     db.expire_all()
-    for turn in db.query(LiveTurn).filter_by(session_id=sid).all():
+    for turn in db.scalars(select(LiveTurn).filter_by(session_id=sid)).all():
         turn.ts = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
     monkeypatch.setattr(
@@ -632,7 +632,7 @@ def test_copilot_concurrent_requests_serialize_and_reject_with_429(env, monkeypa
     assert calls["n"] == 1
 
     db.expire_all()
-    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    events = db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT")).all()
     assert len(events) == 1
     assert events[0].payload == {"chars": len("Try a deque.")}
     stored = db.get(LiveSession, sid)
@@ -680,7 +680,7 @@ def test_copilot_aborted_stream_releases_lock_and_enforces_pacing(env, monkeypat
     db.expire_all()
     stored = db.get(LiveSession, sid)
     assert stored.notepad["copilot_log"] == []
-    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    events = db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT")).all()
     assert len(events) == 1
 
     # After the 2s pacing window, a follow-up request succeeds.
@@ -716,7 +716,7 @@ def test_copilot_provider_error_releases_lock_and_enforces_pacing(env, monkeypat
     db.expire_all()
     stored = db.get(LiveSession, sid)
     assert stored.notepad["copilot_log"] == []
-    events = db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all()
+    events = db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT")).all()
     assert len(events) == 1
 
     events[0].created_at = utcnow() - datetime.timedelta(seconds=10)
@@ -740,7 +740,9 @@ def test_copilot_per_session_call_cap_returns_429(env, monkeypatch):
         resp = client.post(f"/api/live-interview/{sid}/copilot", json={"prompt": f"hint {i}"})
         assert resp.status_code == 200, resp.text
         db.expire_all()
-        for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+        for ev in db.scalars(
+            select(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT")
+        ).all():
             ev.created_at = utcnow() - datetime.timedelta(seconds=10)
         db.commit()
 
@@ -802,7 +804,9 @@ def test_events_rejects_client_code_run(env):
     assert mixed.status_code == 422, mixed.text
 
     db.expire_all()
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid).count() == 0
+    assert (
+        db.scalar(select(func.count()).select_from(LiveSessionEvent).filter_by(session_id=sid)) == 0
+    )
     stored = db.get(LiveSession, sid)
     assert stored.notepad["execution_state"]["total_runs"] == 0
     assert stored.notepad["execution_state"]["consecutive_failures"] == 0
@@ -839,7 +843,14 @@ def test_execute_with_runner_records_run(env, monkeypatch):
     db.expire_all()
     stored = db.get(LiveSession, sid)
     assert stored.notepad["execution_state"]["consecutive_failures"] == 1
-    assert db.query(LiveSessionEvent).filter_by(session_id=sid, type="CODE_RUN").count() == 1
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(LiveSessionEvent)
+            .filter_by(session_id=sid, type="CODE_RUN")
+        )
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1274,7 +1285,7 @@ def test_debrief_ready_returns_discussion_notes_and_enforces_ownership(env, monk
     assert client.get(f"/api/live-interview/{uuid.uuid4()}/debrief").status_code == 404
 
     # Another student's session -> 403.
-    env["holder"]["user"] = db.query(User).filter(User.id == OTHER_ID).first()
+    env["holder"]["user"] = db.scalars(select(User).where(User.id == OTHER_ID)).first()
     assert client.get(f"/api/live-interview/{sid}/debrief").status_code == 403
 
 
@@ -1441,7 +1452,7 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
             for _ in range(10)
         ],
     }
-    problem_ids = [row.id for row in db.query(LiveProblem.id).order_by(LiveProblem.id).all()]
+    problem_ids = list(db.scalars(select(LiveProblem.id).order_by(LiveProblem.id)).all())
     assert len(problem_ids) == 23
 
     # Seed 55 sessions to verify the 50-row limit alongside large notepad payloads.
@@ -1481,14 +1492,13 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
             "started_at": s.started_at.isoformat() if s.started_at else None,
             "completed_at": s.completed_at.isoformat() if s.completed_at else None,
         }
-        for s, p in (
-            db.query(LiveSession, LiveProblem)
+        for s, p in db.execute(
+            select(LiveSession, LiveProblem)
             .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
-            .filter(LiveSession.applicant_id == applicant.id)
+            .where(LiveSession.applicant_id == applicant.id)
             .order_by(LiveSession.created_at.desc())
             .limit(50)
-            .all()
-        )
+        ).all()
     ]
     actual_history = env["client"].get("/api/live-interview/history").json()
     assert len(actual_history) == 50
@@ -1502,7 +1512,7 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
             "duration_sec": p.duration_sec,
             "mode": p.mode or "coding",
         }
-        for p in db.query(LiveProblem).order_by(LiveProblem.id).all()
+        for p in db.scalars(select(LiveProblem).order_by(LiveProblem.id)).all()
     }
     actual_problems = env["client"].get("/api/live-interview/problems").json()["problems"]
     assert len(actual_problems) == 23
@@ -1516,11 +1526,13 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         s_full = TestingSessionLocal()
         try:
             t0 = time.perf_counter()
-            s_full.query(LiveSession, LiveProblem).join(
-                LiveProblem, LiveProblem.id == LiveSession.problem_id
-            ).filter(LiveSession.applicant_id == applicant.id).order_by(
-                LiveSession.created_at.desc()
-            ).limit(50).all()
+            s_full.execute(
+                select(LiveSession, LiveProblem)
+                .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+                .where(LiveSession.applicant_id == applicant.id)
+                .order_by(LiveSession.created_at.desc())
+                .limit(50)
+            ).all()
             full_elapsed += time.perf_counter() - t0
         finally:
             s_full.close()
@@ -1528,23 +1540,27 @@ def test_live_list_projection_payload_parity_and_latency_benchmark(env):
         s_proj = TestingSessionLocal()
         try:
             t0 = time.perf_counter()
-            s_proj.query(
-                LiveSession.id.label("session_id"),
-                LiveSession.status,
-                LiveSession.mode.label("session_mode"),
-                LiveSession.role_title,
-                LiveSession.role_context,
-                LiveSession.overall_score,
-                LiveSession.created_at,
-                LiveSession.started_at,
-                LiveSession.completed_at,
-                LiveProblem.id.label("problem_id"),
-                LiveProblem.title.label("problem_title"),
-                LiveProblem.difficulty,
-                LiveProblem.mode.label("problem_mode"),
-            ).join(LiveProblem, LiveProblem.id == LiveSession.problem_id).filter(
-                LiveSession.applicant_id == applicant.id
-            ).order_by(LiveSession.created_at.desc()).limit(50).all()
+            s_proj.execute(
+                select(
+                    LiveSession.id.label("session_id"),
+                    LiveSession.status,
+                    LiveSession.mode.label("session_mode"),
+                    LiveSession.role_title,
+                    LiveSession.role_context,
+                    LiveSession.overall_score,
+                    LiveSession.created_at,
+                    LiveSession.started_at,
+                    LiveSession.completed_at,
+                    LiveProblem.id.label("problem_id"),
+                    LiveProblem.title.label("problem_title"),
+                    LiveProblem.difficulty,
+                    LiveProblem.mode.label("problem_mode"),
+                )
+                .join(LiveProblem, LiveProblem.id == LiveSession.problem_id)
+                .where(LiveSession.applicant_id == applicant.id)
+                .order_by(LiveSession.created_at.desc())
+                .limit(50)
+            ).all()
             projected_elapsed += time.perf_counter() - t0
         finally:
             s_proj.close()
@@ -1580,7 +1596,7 @@ def test_copilot_multi_turn_context_reload_and_debrief_log(env, monkeypatch):
 
     # Backdate pacing event so the second copilot call runs immediately.
     db.expire_all()
-    for ev in db.query(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT").all():
+    for ev in db.scalars(select(LiveSessionEvent).filter_by(session_id=sid, type="COPILOT")).all():
         ev.created_at = utcnow() - datetime.timedelta(seconds=10)
     db.commit()
 

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import BackgroundTasks
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.datastructures import UploadFile
@@ -146,12 +146,12 @@ def db(monkeypatch, tmp_path):
 
 @pytest.fixture()
 def owner(db):
-    return db.query(User).filter(User.id == OWNER_ID).first()
+    return db.scalars(select(User).where(User.id == OWNER_ID)).first()
 
 
 @pytest.fixture()
 def second_owner(db):
-    return db.query(User).filter(User.id == SECOND_OWNER_ID).first()
+    return db.scalars(select(User).where(User.id == SECOND_OWNER_ID)).first()
 
 
 def _patch_parser(monkeypatch, canned: dict) -> None:
@@ -242,14 +242,12 @@ def test_both_paths_persist_identical_state_for_pending_review(
     assert "auto_recommendations_generated" not in body
 
     db.expire_all()
-    background_record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == background_applicant.id)
-        .one()
-    )
-    sync_record = (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == sync_applicant.id).one()
-    )
+    background_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == background_applicant.id)
+    ).one()
+    sync_record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == sync_applicant.id)
+    ).one()
 
     for field in PERSISTED_FIELDS:
         assert getattr(background_record, field) == getattr(sync_record, field), field
@@ -261,14 +259,16 @@ def test_both_paths_persist_identical_state_for_pending_review(
 
     # Contact fields are copied onto the applicant by both paths.
     for applicant in (background_applicant, sync_applicant):
-        refreshed = db.query(Applicant).filter(Applicant.id == applicant.id).one()
+        refreshed = db.scalars(select(Applicant).where(Applicant.id == applicant.id)).one()
         assert refreshed.display_name == "Ada Lovelace"
         assert refreshed.location_city == "Pune"
         assert refreshed.location_state == "Maharashtra"
 
     # The human_reviews row the sync path used to skip.
     for applicant in (background_applicant, sync_applicant):
-        reviews = db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).all()
+        reviews = db.scalars(
+            select(HumanReview).where(HumanReview.applicant_id == applicant.id)
+        ).all()
         assert len(reviews) == 1, "one review row per pending_review parse"
         assert reviews[0].field == "parse_confidence"
         flagged = json.loads(reviews[0].original_value)
@@ -327,7 +327,14 @@ def test_sync_path_runs_the_same_follow_up_chain_for_an_accepted_parse(
     ]
 
     db.expire_all()
-    assert db.query(HumanReview).filter(HumanReview.applicant_id == applicant.id).count() == 0
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(HumanReview)
+            .where(HumanReview.applicant_id == applicant.id)
+        )
+        == 0
+    )
 
 
 def test_sync_parse_failure_response_carries_a_failed_status(db, owner, monkeypatch, tmp_path):
@@ -397,14 +404,18 @@ def test_upload_creates_the_credit_account_from_config(db, owner, monkeypatch, t
     body = json.loads(response.body)
     assert body["status"] == "ok"
 
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == body["db_id"]).one()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == body["db_id"])
+    ).one()
     assert account.current_credits == 17, "must come from CREDIT_CONFIG, not the literal 60"
     assert account.total_earned == 17
     assert account.total_spent == 0
     assert account.weekly_credit_limit == 17
 
     # The inline bootstrap omitted this row entirely; the service creates it.
-    stats = db.query(CreditUsageStats).filter(CreditUsageStats.account_id == account.id).one()
+    stats = db.scalars(
+        select(CreditUsageStats).where(CreditUsageStats.account_id == account.id)
+    ).one()
     assert stats.credits_used_today == 0
 
     refill_window = account.next_refill_at - account.last_refill_at

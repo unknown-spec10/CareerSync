@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -156,7 +156,7 @@ def role_client(db_session):
     state = {"user_id": STUDENT_ID}
 
     def override_current_user():
-        return db_session.query(User).filter(User.id == state["user_id"]).first()
+        return db_session.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = _override_db(db_session)
     app.dependency_overrides[get_current_user] = override_current_user

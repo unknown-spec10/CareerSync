@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -79,7 +79,7 @@ def env(tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == USER_ID).first()
+        return db.scalars(select(User).where(User.id == USER_ID)).first()
 
     def anonymous():
         # Simulate a browser/embed with no Authorization header: only ?token=
@@ -134,7 +134,7 @@ def test_download_is_bearer_only_and_uses_attachment(env):
             payload = decode_access_token(grant)
             if payload.get("purpose"):
                 return None
-            return env["db"].query(User).filter(User.id == int(payload["sub"])).first()
+            return env["db"].scalars(select(User).where(User.id == int(payload["sub"]))).first()
         except Exception:
             return None
 
@@ -195,7 +195,7 @@ def test_preview_route_binds_the_preview_specific_dependency():
 
 def test_preview_token_returns_404_without_resume_upload(env):
     """Manual profiles without an Upload(file_type='resume') row must not mint preview tokens."""
-    env["db"].query(Upload).delete()
+    env["db"].execute(delete(Upload))
     env["db"].commit()
 
     response = env["client"].post("/api/student/resume/preview-token")
@@ -204,8 +204,8 @@ def test_preview_token_returns_404_without_resume_upload(env):
 
 
 def test_preview_token_returns_404_without_applicant(env):
-    env["db"].query(Upload).delete()
-    env["db"].query(Applicant).delete()
+    env["db"].execute(delete(Upload))
+    env["db"].execute(delete(Applicant))
     env["db"].commit()
 
     response = env["client"].post("/api/student/resume/preview-token")

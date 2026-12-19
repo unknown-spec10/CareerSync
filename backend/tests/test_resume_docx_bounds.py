@@ -10,7 +10,7 @@ import zlib
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -172,8 +172,8 @@ def test_forged_header_docx_upload_returns_400_with_bounded_memory(upload_env):
 
     assert response.status_code == 400, response.text
     assert peak <= MAX_DOCX_UNCOMPRESSED_BYTES
-    assert upload_env["db"].query(Upload).count() == 0
-    assert upload_env["db"].query(Applicant).count() == 0
+    assert upload_env["db"].scalar(select(func.count()).select_from(Upload)) == 0
+    assert upload_env["db"].scalar(select(func.count()).select_from(Applicant)) == 0
 
 
 def test_streamed_bytes_exceeding_cap_returns_docx_too_large_even_with_small_header(

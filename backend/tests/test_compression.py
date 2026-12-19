@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -292,7 +292,7 @@ def test_live_interview_sse_stream_is_not_gzip_compressed(monkeypatch):
     seed_live_problems(db)
     from app.db import LiveProblem
 
-    problem = db.query(LiveProblem).first()
+    problem = db.scalars(select(LiveProblem)).first()
     assert problem is not None
 
     session_id = f"live_gzip_{uuid.uuid4().hex[:12]}"

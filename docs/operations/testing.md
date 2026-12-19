@@ -126,7 +126,7 @@ collects and passes.
 
 | Suite | Protects |
 |---|---|
-| `test_sqlalchemy_query_guard.py` | AST guard rejecting legacy `Session.query()` calls anywhere under `backend/app/` and `backend/scripts/` (SQLAlchemy 2.0 `select`/`update`/`delete` only) |
+| `test_sqlalchemy_query_guard.py` | AST guard rejecting legacy `Session.query()` calls anywhere under `backend/app/`, `backend/scripts/`, and `backend/tests/` (SQLAlchemy 2.0 `select`/`update`/`delete` only) |
 | `test_credit_plan_switching_security.py` | Demo plan switching gate (off by default; explicit opt-in works on Cloud Run), one upgrade top-up per weekly window, repeat upgrade/downgrade anti-loop, and per-user rate limit |
 | `test_resume_library.py` | Multi-resume library: append/protect master profile, failed-parse retry sync, library-only upload skips marksheets/metadata, hard cap, rename/primary/ownership, archive reuse history, preview/download by id |
 | `test_application_reapply_and_cover_letter.py` | Cover-letter trim/5,000-char validation, withdrawn application reactivation with audit row, terminal statuses stay 409 |

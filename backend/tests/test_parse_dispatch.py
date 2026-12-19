@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -300,24 +300,24 @@ def test_parse_resume_task_persists_an_accepted_record(parse_env):
 
     db = TestingSessionLocal()
     try:
-        record = (
-            db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == db_applicant_id).one()
-        )
+        record = db.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == db_applicant_id)
+        ).one()
         assert record.parse_status == "accepted"
         assert record.needs_review is False
         assert record.normalized["personal"]["name"] == "Grace Hopper"
         assert record.raw_llm_output["llm_provenance"]["provider"] == "canned-test-double"
 
-        applicant = db.query(Applicant).filter(Applicant.id == db_applicant_id).one()
+        applicant = db.scalars(select(Applicant).where(Applicant.id == db_applicant_id)).one()
         assert applicant.display_name == "Grace Hopper"
         assert applicant.location_city == "Pune"
         assert applicant.location_state == "MH"
 
         # An accepted parse must not leave review or credit side effects behind.
-        assert db.query(HumanReview).count() == 0
-        assert db.query(CreditTransaction).count() == 0
-        assert db.query(CreditAccount).count() == 0
-        assert db.query(CreditUsageStats).count() == 0
+        assert db.scalar(select(func.count()).select_from(HumanReview)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditTransaction)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditAccount)) == 0
+        assert db.scalar(select(func.count()).select_from(CreditUsageStats)) == 0
     finally:
         db.close()
 
@@ -339,7 +339,7 @@ def test_parse_resume_task_reports_a_missing_applicant(parse_env):
     }
     db = TestingSessionLocal()
     try:
-        assert db.query(LLMParsedRecord).count() == 0
+        assert db.scalar(select(func.count()).select_from(LLMParsedRecord)) == 0
     finally:
         db.close()
 
@@ -392,7 +392,7 @@ def upload_env(monkeypatch, tmp_path):
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == 1).first()
+        return db.scalars(select(User).where(User.id == 1)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -433,6 +433,9 @@ def test_upload_queues_a_parse_only_when_async_parse_is_enabled(
 
     # The upload itself is persisted in both modes.
     db = upload_env["db"]
-    applicant = db.query(Applicant).filter_by(applicant_id=body["applicant_id"]).one()
-    assert db.query(Upload).filter_by(applicant_id=applicant.id).count() >= 1
+    applicant = db.scalars(select(Applicant).filter_by(applicant_id=body["applicant_id"])).one()
+    assert (
+        db.scalar(select(func.count()).select_from(Upload).filter_by(applicant_id=applicant.id))
+        >= 1
+    )
     assert upload_env["storage"].uploaded  # files went through the storage client

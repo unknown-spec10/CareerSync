@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
@@ -76,7 +76,7 @@ def env(monkeypatch, tmp_path):
             "db": db,
             "applicant": applicant,
             "root": tmp_path,
-            "user": db.query(User).filter(User.id == STUDENT_ID).one(),
+            "user": db.scalars(select(User).where(User.id == STUDENT_ID)).one(),
         }
     finally:
         db.close()

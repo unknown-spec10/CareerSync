@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -152,7 +152,7 @@ def fixture_auth_client(db_session):
     state = {"user_id": OWNER_STUDENT_ID}
 
     def override_get_current_user():
-        return db_session["db"].query(User).filter(User.id == state["user_id"]).first()
+        return db_session["db"].scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = _override_get_db(db_session)
     app.dependency_overrides[interview_get_db] = _override_get_db(db_session)
@@ -370,9 +370,11 @@ def test_recommendations_employer_cannot_charge_applicant_credits(
 
     rec_ids_before = sorted(
         r.id
-        for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+        for r in db.scalars(
+            select(JobRecommendation).where(JobRecommendation.applicant_id == aid)
+        ).all()
     )
-    ledger_before = db.query(CreditTransaction).count()
+    ledger_before = db.scalar(select(func.count()).select_from(CreditTransaction))
 
     import app.recommendation.service as rec_service_module
 
@@ -382,13 +384,15 @@ def test_recommendations_employer_cannot_charge_applicant_credits(
     assert resp.status_code == 403
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
+    account = db.scalars(select(CreditAccount).where(CreditAccount.applicant_id == aid)).one()
     assert account.current_credits == 42
-    assert db.query(CreditTransaction).count() == ledger_before
+    assert db.scalar(select(func.count()).select_from(CreditTransaction)) == ledger_before
     assert (
         sorted(
             r.id
-            for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+            for r in db.scalars(
+                select(JobRecommendation).where(JobRecommendation.applicant_id == aid)
+            ).all()
         )
         == rec_ids_before
     )
@@ -405,7 +409,9 @@ def test_recommendations_owner_student_bypass_charges_own_credits(
 
     rec_ids_before = sorted(
         r.id
-        for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+        for r in db.scalars(
+            select(JobRecommendation).where(JobRecommendation.applicant_id == aid)
+        ).all()
     )
 
     import app.recommendation.service as rec_service_module
@@ -417,13 +423,11 @@ def test_recommendations_owner_student_bypass_charges_own_credits(
     assert resp.json()["credits_spent"] == 5
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == aid).one()
+    account = db.scalars(select(CreditAccount).where(CreditAccount.applicant_id == aid)).one()
     assert account.current_credits == 37
-    spends = (
-        db.query(CreditTransaction)
-        .filter(CreditTransaction.activity_type == "recommendation_refresh")
-        .all()
-    )
+    spends = db.scalars(
+        select(CreditTransaction).where(CreditTransaction.activity_type == "recommendation_refresh")
+    ).all()
     assert [(t.transaction_type, t.amount) for t in spends] == [("spend", -5)]
     # The route no longer clears rows before generating: the stand-in persists nothing,
     # so the pre-existing row must be untouched. The actual rewrite is
@@ -431,7 +435,9 @@ def test_recommendations_owner_student_bypass_charges_own_credits(
     assert (
         sorted(
             r.id
-            for r in db.query(JobRecommendation).filter(JobRecommendation.applicant_id == aid).all()
+            for r in db.scalars(
+                select(JobRecommendation).where(JobRecommendation.applicant_id == aid)
+            ).all()
         )
         == rec_ids_before
     )
