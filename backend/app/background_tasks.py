@@ -231,3 +231,20 @@ def purge_expired_learning_paths_async() -> int:
         "purged_count",
         purge_expired,
     )
+
+
+def purge_due_scheduled_deletions_async() -> int:
+    """Permanently purge accounts whose scheduled deletion grace period has elapsed.
+
+    Logins no longer run this sweep synchronously, so the startup lifespan owns
+    a best-effort pass alongside ``POST /api/admin/users/purge-deleted`` and
+    ``backend/scripts/purge_deleted_accounts.py``. Best effort: a failure is
+    logged and returns 0 rather than failing startup.
+    """
+    from .account_lifecycle import purge_due_scheduled_deletions
+
+    return _run_db_maintenance_task(
+        "purge_due_scheduled_deletions",
+        "purged_count",
+        lambda db: len(purge_due_scheduled_deletions(db)),
+    )

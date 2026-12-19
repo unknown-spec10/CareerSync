@@ -8,7 +8,11 @@ Covers:
 - DELETE /api/auth/account for password accounts (wrong password 400; right password 200,
   immediate deactivation + 7-day schedule, emailed cancellation link, JWT invalidation)
 - Cancellation by emailed token (single-use, expired rejected) and purge due via
-  login sweep and the admin purge endpoint (full cascade + storage cleanup)
+  startup/scheduled sweeps and the admin purge endpoint (never during login)
+- Login isolation: POST /api/auth/login does not invoke purge_due_scheduled_deletions
+  or filter on users.deletion_scheduled_for
+- Single Applicant.id lookup, batched Upload.storage_path check with no open DB
+  transaction during storage_client.delete_file, and PostgreSQL FOR UPDATE SKIP LOCKED
 - DELETE /api/auth/account for OAuth accounts (email + DELETE phrase validation, scheduling)
 - DELETE /api/auth/account refuses admin accounts (400) and employers with active jobs (409)
 - DELETE /api/admin/users/{user_id}?force=true reuses the shared storage cleanup helper
@@ -28,7 +32,8 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -675,7 +680,7 @@ def test_due_scheduled_deletion_is_purged_on_authenticated_request_and_admin_pur
     assert purge_due_scheduled_deletions(db) == []
     assert db.scalars(select(User).where(User.id == user_id)).first() is not None
 
-    # Move the deadline into the past; another user's successful login sweeps it.
+    # Move the deadline into the past; another user's login must NOT purge it.
     user.deletion_scheduled_for = utcnow() - timedelta(minutes=1)
     db.commit()
 
@@ -695,6 +700,13 @@ def test_due_scheduled_deletion_is_purged_on_authenticated_request_and_admin_pur
         data={"username": "other@example.com", "password": "OtherPass123!"},
     )
     assert login.status_code == 200, login.text
+
+    db.expire_all()
+    assert db.scalars(select(User).where(User.id == user_id)).first() is not None
+
+    # Running the scheduled sweep (startup/CLI/admin path) purges the due account.
+    purged_first = purge_due_scheduled_deletions(db)
+    assert purged_first == [{"user_id": user_id, "email": user.email}]
 
     db.expire_all()
     assert db.scalars(select(User).where(User.id == user_id)).first() is None
@@ -964,3 +976,256 @@ def test_export_skips_oversized_files_without_reading_them_into_archive(env, mon
     assert "files/resumes/" not in " ".join(names)
     reasons = {row["reason"] for row in manifest["skipped_files"]}
     assert "file_too_large" in reasons
+
+
+def test_login_does_not_trigger_scheduled_deletion_sweep_or_query_deletion_column(env, monkeypatch):
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(
+        db, storage, email="due.student@example.com", password="MySecretPassword1!"
+    )
+    due_user = seeded["user"]
+    due_user.is_active = False
+    due_user.deletion_requested_at = utcnow() - timedelta(days=8)
+    due_user.deletion_scheduled_for = utcnow() - timedelta(minutes=5)
+
+    active = User(
+        email="fast.login@example.com",
+        password_hash=get_password_hash("FastPass123!"),
+        role="student",
+        name="Fast Login",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(active)
+    db.commit()
+
+    def _forbid_purge(*_args, **_kwargs):
+        raise AssertionError("POST /api/auth/login must not call purge_due_scheduled_deletions")
+
+    monkeypatch.setattr("app.account_lifecycle.purge_due_scheduled_deletions", _forbid_purge)
+
+    executed_sql: list[str] = []
+    bind = db.get_bind()
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    event.listen(bind, "before_cursor_execute", _capture_sql)
+    try:
+        ok = env["client"].post(
+            "/api/auth/login",
+            data={"username": "fast.login@example.com", "password": "FastPass123!"},
+        )
+        assert ok.status_code == 200, ok.text
+        assert not any("deletion_scheduled_for <=" in sql for sql in executed_sql)
+        assert not any("deletion_scheduled_for IS NOT NULL" in sql for sql in executed_sql)
+
+        # Deactivated user with an expired deletion deadline is still refused with exact error.
+        refused = env["client"].post(
+            "/api/auth/login",
+            data={"username": "due.student@example.com", "password": "MySecretPassword1!"},
+        )
+        assert refused.status_code in (401, 403)
+        assert "Account is deactivated" in refused.text
+    finally:
+        event.remove(bind, "before_cursor_execute", _capture_sql)
+
+    db.expire_all()
+    assert db.scalars(select(User).where(User.id == due_user.id)).first() is not None
+
+
+def test_delete_user_rows_queries_applicant_once_and_storage_cleanup_batches_without_open_tx(
+    env, monkeypatch
+):
+    from app.account_lifecycle import cleanup_user_storage_objects, delete_user_rows_and_commit
+
+    db = env["db"]
+    storage = env["storage"]
+    seeded = _seed_full_student(db, storage, email="batch.student@example.com")
+    user = seeded["user"]
+    applicant = seeded["applicant"]
+
+    # Add a second unreferenced upload and a third upload shared with another applicant.
+    extra_key = "resumes/extra_unreferenced.pdf"
+    shared_key = "resumes/shared_resume.pdf"
+    storage.upload_fileobj(io.BytesIO(b"extra"), extra_key)
+    storage.upload_fileobj(io.BytesIO(b"shared"), shared_key)
+    db.add_all(
+        [
+            Upload(
+                applicant_id=applicant.id,
+                file_name="extra.pdf",
+                file_type="resume",
+                storage_path=extra_key,
+            ),
+            Upload(
+                applicant_id=applicant.id,
+                file_name="shared.pdf",
+                file_type="resume",
+                storage_path=shared_key,
+            ),
+        ]
+    )
+
+    other_user = User(
+        email="shared.owner@example.com",
+        password_hash=get_password_hash("OtherPass123!"),
+        role="student",
+        name="Shared Owner",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(other_user)
+    db.flush()
+    other_applicant = Applicant(
+        applicant_id="app_shared_owner_0000000000000001",
+        user_id=other_user.id,
+        display_name="Shared Owner",
+    )
+    db.add(other_applicant)
+    db.flush()
+    db.add(
+        Upload(
+            applicant_id=other_applicant.id,
+            file_name="shared.pdf",
+            file_type="resume",
+            storage_path=shared_key,
+        )
+    )
+    db.commit()
+
+    bind = db.get_bind()
+    delete_queries: list[str] = []
+
+    def _capture_delete(_conn, _cursor, statement, _parameters, _context, _executemany):
+        delete_queries.append(statement)
+
+    event.listen(bind, "before_cursor_execute", _capture_delete)
+    try:
+        upload_paths, avatar_key = delete_user_rows_and_commit(db, user)
+    finally:
+        event.remove(bind, "before_cursor_execute", _capture_delete)
+
+    applicant_id_selects = [
+        sql
+        for sql in delete_queries
+        if sql.lstrip().startswith("SELECT applicants.id ")
+        and "FROM applicants" in sql
+        and "applicants.user_id," not in sql
+    ]
+    assert len(applicant_id_selects) == 1
+
+    # Spy on storage_client.delete_file to verify no DB transaction is open during storage I/O.
+    tx_states_during_delete: list[tuple[str, bool]] = []
+    real_delete = storage.delete_file
+
+    def _spy_delete_file(key: str) -> None:
+        tx_states_during_delete.append((key, db.in_transaction()))
+        real_delete(key)
+
+    monkeypatch.setattr(storage, "delete_file", _spy_delete_file)
+
+    cleanup_queries: list[str] = []
+
+    def _capture_cleanup(_conn, _cursor, statement, _parameters, _context, _executemany):
+        cleanup_queries.append(statement)
+
+    event.listen(bind, "before_cursor_execute", _capture_cleanup)
+    try:
+        cleanup_user_storage_objects(db, upload_paths, avatar_key)
+    finally:
+        event.remove(bind, "before_cursor_execute", _capture_cleanup)
+
+    upload_ref_selects = [
+        sql for sql in cleanup_queries if "FROM uploads" in sql and "SELECT" in sql
+    ]
+    assert len(upload_ref_selects) == 1
+    assert tx_states_during_delete
+    assert all(in_tx is False for _key, in_tx in tx_states_during_delete)
+    deleted_keys = {key for key, _in_tx in tx_states_during_delete}
+    assert seeded["resume_key"] in deleted_keys
+    assert extra_key in deleted_keys
+    assert seeded["avatar_key"] in deleted_keys
+    assert shared_key not in deleted_keys
+    assert storage.read_bytes(shared_key) == b"shared"
+
+
+def test_purge_due_scheduled_deletions_skip_locked_sql_and_disjoint_concurrent_claims(
+    env, monkeypatch
+):
+    from app.account_lifecycle import _select_next_due_user_stmt, purge_due_scheduled_deletions
+
+    cutoff = utcnow()
+    pg_sql = str(
+        _select_next_due_user_stmt(cutoff, excluded_user_ids=set(), use_skip_locked=True).compile(
+            dialect=postgresql.dialect()
+        )
+    )
+    assert "FOR UPDATE SKIP LOCKED" in pg_sql
+
+    sqlite_sql = str(
+        _select_next_due_user_stmt(cutoff, excluded_user_ids=set(), use_skip_locked=False).compile(
+            dialect=sqlite.dialect()
+        )
+    )
+    assert "FOR UPDATE" not in sqlite_sql
+
+    # Seed two due student accounts plus one due admin (which must be skipped and not loop).
+    db = env["db"]
+    past = utcnow() - timedelta(minutes=10)
+    u1 = User(
+        email="concurrent1@example.com",
+        password_hash=get_password_hash("Pass123!"),
+        role="student",
+        name="Concurrent 1",
+        is_active=False,
+        is_verified=True,
+        deletion_scheduled_for=past - timedelta(minutes=2),
+    )
+    u2 = User(
+        email="concurrent2@example.com",
+        password_hash=get_password_hash("Pass123!"),
+        role="student",
+        name="Concurrent 2",
+        is_active=False,
+        is_verified=True,
+        deletion_scheduled_for=past - timedelta(minutes=1),
+    )
+    due_admin = User(
+        email="due.admin@example.com",
+        password_hash=get_password_hash("AdminPass123!"),
+        role="admin",
+        name="Due Admin",
+        is_active=False,
+        is_verified=True,
+        deletion_scheduled_for=past - timedelta(minutes=3),
+    )
+    db.add_all([u1, u2, due_admin])
+    db.commit()
+
+    # Simulate PostgreSQL SKIP LOCKED where worker B runs while worker A holds a row lock on u1:
+    # worker B's claim query skips u1 and claims u2, then worker A finishes u1.
+    locked_ids = {u1.id}
+    real_select = _select_next_due_user_stmt
+
+    def _sim_skip_locked_stmt(c, *, excluded_user_ids, use_skip_locked):
+        return real_select(
+            c,
+            excluded_user_ids=excluded_user_ids | locked_ids,
+            use_skip_locked=False,
+        )
+
+    monkeypatch.setattr("app.account_lifecycle._select_next_due_user_stmt", _sim_skip_locked_stmt)
+    purged_by_worker_b = purge_due_scheduled_deletions(db, limit=10)
+    assert [row["user_id"] for row in purged_by_worker_b] == [u2.id]
+
+    # Release simulated lock on u1; worker A now purges u1 and skips due_admin.
+    locked_ids.clear()
+    purged_by_worker_a = purge_due_scheduled_deletions(db, limit=10)
+    assert [row["user_id"] for row in purged_by_worker_a] == [u1.id]
+
+    db.expire_all()
+    assert db.scalars(select(User).where(User.id == u1.id)).first() is None
+    assert db.scalars(select(User).where(User.id == u2.id)).first() is None
+    assert db.scalars(select(User).where(User.id == due_admin.id)).first() is not None

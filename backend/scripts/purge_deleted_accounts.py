@@ -2,8 +2,8 @@
 
 Self-service account deletion deactivates the account immediately, emails a
 cancellation link, and sets ``users.deletion_scheduled_for``. Cloud Run throttles
-CPU after a response, so the purge is swept inside requests (login and the admin
-purge endpoint) or by this offline script - never a background task.
+CPU after a response, so the purge is swept at startup (lifespan), by the admin
+purge endpoint, or by this offline script - never a post-response background task.
 
 Usage, from ``backend/``:
 

@@ -158,3 +158,78 @@ def test_cleanup_expired_jobs_async_rolls_back_closes_and_returns_zero_on_failur
         "Background task failed: cleanup_expired_jobs - database locked" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_purge_due_scheduled_deletions_async_purges_due_accounts_and_logs(
+    job_db, monkeypatch, caplog
+):
+    db, _employer_id = job_db
+    now = utcnow()
+
+    due_user = User(
+        email="due.sweep@example.com",
+        password_hash="not-a-real-hash",
+        role="student",
+        name="Due Sweep",
+        is_active=False,
+        is_verified=True,
+        deletion_requested_at=now - dt.timedelta(days=8),
+        deletion_scheduled_for=now - dt.timedelta(minutes=5),
+    )
+    future_user = User(
+        email="future.sweep@example.com",
+        password_hash="not-a-real-hash",
+        role="student",
+        name="Future Sweep",
+        is_active=False,
+        is_verified=True,
+        deletion_requested_at=now,
+        deletion_scheduled_for=now + dt.timedelta(days=6),
+    )
+    db.add_all([due_user, future_user])
+    db.commit()
+    due_id = due_user.id
+    future_id = future_user.id
+
+    monkeypatch.setattr(background_tasks, "SessionLocal", TestingSessionLocal)
+
+    with caplog.at_level(logging.INFO, logger=background_tasks.__name__):
+        assert background_tasks.purge_due_scheduled_deletions_async() == 1
+
+    db.expire_all()
+    assert db.get(User, due_id) is None
+    assert db.get(User, future_id) is not None
+
+    completed_records = [
+        record
+        for record in caplog.records
+        if "Background task completed: purge_due_scheduled_deletions" in record.getMessage()
+    ]
+    assert len(completed_records) == 1
+    assert completed_records[0].details == {"purged_count": 1}
+
+    # Idempotent: second run finds nothing left to purge.
+    assert background_tasks.purge_due_scheduled_deletions_async() == 0
+
+
+def test_purge_due_scheduled_deletions_async_rolls_back_closes_and_returns_zero_on_failure(
+    monkeypatch, caplog
+):
+    fake_session = MagicMock()
+    monkeypatch.setattr(background_tasks, "SessionLocal", lambda: fake_session)
+    monkeypatch.setattr(
+        "app.account_lifecycle.purge_due_scheduled_deletions",
+        MagicMock(side_effect=RuntimeError("purge failed")),
+    )
+
+    with caplog.at_level(logging.ERROR, logger=background_tasks.__name__):
+        result = background_tasks.purge_due_scheduled_deletions_async()
+
+    assert result == 0
+    fake_session.rollback.assert_called_once_with()
+    fake_session.close.assert_called_once_with()
+    assert any(
+        "Background task failed: purge_due_scheduled_deletions - purge failed"
+        in record.getMessage()
+        for record in caplog.records
+    )

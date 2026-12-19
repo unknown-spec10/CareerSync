@@ -87,6 +87,7 @@ def isolated_startup(monkeypatch):
     monkeypatch.setattr(background_tasks, "cleanup_expired_jobs_async", lambda: 0)
     monkeypatch.setattr(background_tasks, "normalize_learning_path_bookkeeping", lambda: 0)
     monkeypatch.setattr(background_tasks, "purge_expired_learning_paths_async", lambda: 0)
+    monkeypatch.setattr(background_tasks, "purge_due_scheduled_deletions_async", lambda: 0)
     monkeypatch.setattr(llm_budget, "prune_llm_budget", lambda: 0)
     # Shutdown disposes the app engine when the CI flag is off; give it a private
     # one so the shared in-memory test stub survives.
@@ -121,3 +122,11 @@ def test_lifespan_propagates_a_schema_failure(isolated_startup):
         with TestClient(_app_with_lifespan()):
             pass
     isolated_startup.assert_called_once_with()
+
+
+def test_lifespan_runs_scheduled_deletion_sweep_best_effort(isolated_startup, monkeypatch):
+    sweep = MagicMock(side_effect=RuntimeError("transient purge error"))
+    monkeypatch.setattr(background_tasks, "purge_due_scheduled_deletions_async", sweep)
+    with TestClient(_app_with_lifespan()) as client:
+        assert client.get("/does-not-exist").status_code == 404
+    sweep.assert_called_once_with()

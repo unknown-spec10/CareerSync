@@ -124,7 +124,7 @@ in-memory SQLite stub). Test-only.
 | `VERIFICATION_CODE_TTL_MINUTES` | `30` | Validity of a verification code (`or 30`). Used by both the resend and verify paths. |
 | `EMAIL_CHANGE_CODE_TTL_MINUTES` | `15` | Validity of a 6-digit primary email-change verification code (`or 15`). Used by `POST /api/auth/email-change/request`, `/resend`, and `/confirm`. |
 | `PASSWORD_RESET_CODE_TTL_MINUTES` | `10` | Validity of a reset code (`or 10`). Deliberately shorter than the verification TTL. |
-| `ACCOUNT_DELETION_GRACE_DAYS` | `7` | Days between self-service deletion scheduling (the account is deactivated immediately and a cancellation link is emailed) and permanent purge. Sweeps run inside login requests, the admin purge endpoint and `backend/scripts/purge_deleted_accounts.py` — never a background task. |
+| `ACCOUNT_DELETION_GRACE_DAYS` | `7` | Days between self-service deletion scheduling (the account is deactivated immediately and a cancellation link is emailed) and permanent purge. Sweeps run at application startup (lifespan), via the admin purge endpoint, and via `backend/scripts/purge_deleted_accounts.py` — never in login requests or a post-response background task. |
 
 ---
 

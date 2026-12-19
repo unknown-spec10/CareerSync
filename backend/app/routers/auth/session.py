@@ -32,7 +32,6 @@ from ...account_lifecycle import (
     build_user_data_export_archive,
     cancel_scheduled_deletion,
     count_employer_owned_jobs,
-    purge_due_scheduled_deletions,
     schedule_account_deletion,
 )
 from ...api_deps import get_db
@@ -239,11 +238,6 @@ def login(
     rate_limit(request, max_requests=10, window=60)
 
     from ...db import User
-
-    # Opportunistic sweep for accounts whose deletion grace period elapsed.
-    # Cloud Run throttles post-response CPU, so purges run inside requests
-    # (or the admin purge endpoint / offline script), never a background task.
-    purge_due_scheduled_deletions(db)
 
     # Registration and OAuth both store a normalised email; normalise here too
     # or a user who types "Deep@Gmail.com" gets a 401 for an account that exists.

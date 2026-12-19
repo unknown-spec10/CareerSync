@@ -95,13 +95,21 @@ def _normalize_storage_key(storage_path: str) -> str:
     return raw
 
 
-def collect_user_storage_keys(db: Session, user: User) -> tuple[list[str], str]:
+def collect_user_storage_keys(
+    db: Session,
+    user: User,
+    *,
+    applicant_ids: list[int] | None = None,
+) -> tuple[list[str], str]:
     """Collect all upload paths and the avatar object key owned by ``user``.
 
     Must be called *before* deleting the user's database rows so the object
     keys are available for post-commit storage cleanup.
     """
-    applicant_ids = list(db.scalars(select(Applicant.id).where(Applicant.user_id == user.id)).all())
+    if applicant_ids is None:
+        applicant_ids = list(
+            db.scalars(select(Applicant.id).where(Applicant.user_id == user.id)).all()
+        )
     upload_paths: list[str] = []
     if applicant_ids:
         raw_paths = db.scalars(
@@ -135,8 +143,8 @@ def delete_user_rows_and_commit(
     Returns ``(upload_paths, avatar_key)`` collected prior to deletion so the
     caller can invoke :func:`cleanup_user_storage_objects` after the commit.
     """
-    upload_paths, avatar_key = collect_user_storage_keys(db, user)
     applicant_ids = list(db.scalars(select(Applicant.id).where(Applicant.user_id == user.id)).all())
+    upload_paths, avatar_key = collect_user_storage_keys(db, user, applicant_ids=applicant_ids)
 
     if applicant_ids:
         for model in (ApplicantEmbedding, UserFeedback):
@@ -168,11 +176,24 @@ def cleanup_user_storage_objects(
     """Remove a deleted user's resume and avatar objects from storage.
 
     Intended to run *after* the database deletion transaction has committed.
-    Storage errors are logged as warnings and never raised so an already
-    committed account deletion does not fail.
+    Batches the remaining ``Upload.storage_path`` reference check into a single
+    query and closes the read transaction before calling synchronous storage
+    APIs so no database transaction or pooled connection is held open during
+    network I/O. Storage errors are logged as warnings and never raised so an
+    already committed account deletion does not fail.
     """
     if not upload_paths and not avatar_key:
         return
+
+    referenced_paths: set[str] = set()
+    if upload_paths:
+        referenced_paths = set(
+            db.scalars(
+                select(Upload.storage_path).where(Upload.storage_path.in_(upload_paths)).distinct()
+            ).all()
+        )
+    if getattr(db, "in_transaction", None) and db.in_transaction():
+        db.rollback()
 
     try:
         storage_client = get_storage_client()
@@ -181,11 +202,7 @@ def cleanup_user_storage_objects(
         return
 
     for raw_path in upload_paths:
-        still_referenced = (
-            db.scalars(select(Upload.id).where(Upload.storage_path == raw_path).limit(1)).first()
-            is not None
-        )
-        if still_referenced:
+        if raw_path in referenced_paths:
             continue
         key = _normalize_storage_key(raw_path)
         if not key:
@@ -252,6 +269,38 @@ def cancel_scheduled_deletion(db: Session, token: str) -> User | None:
     return user
 
 
+def _is_postgresql(db: Session) -> bool:
+    """Return True when ``db`` is bound to a PostgreSQL engine/connection."""
+    try:
+        bind = db.get_bind()
+    except Exception:  # noqa: BLE001
+        return False
+    return getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+
+
+def _select_next_due_user_stmt(
+    cutoff: dt.datetime,
+    *,
+    excluded_user_ids: set[int],
+    use_skip_locked: bool,
+):
+    """Build the query for the next due scheduled-deletion user row.
+
+    On PostgreSQL, ``FOR UPDATE SKIP LOCKED`` ensures concurrent purge runs
+    claim disjoint user rows without racing or blocking on each other.
+    """
+    stmt = select(User).where(
+        User.deletion_scheduled_for.is_not(None),
+        User.deletion_scheduled_for <= cutoff,
+    )
+    if excluded_user_ids:
+        stmt = stmt.where(User.id.not_in(excluded_user_ids))
+    stmt = stmt.order_by(User.deletion_scheduled_for.asc(), User.id.asc()).limit(1)
+    if use_skip_locked:
+        stmt = stmt.with_for_update(skip_locked=True)
+    return stmt
+
+
 def purge_due_scheduled_deletions(
     db: Session,
     *,
@@ -260,29 +309,39 @@ def purge_due_scheduled_deletions(
 ) -> list[dict[str, Any]]:
     """Permanently delete accounts whose grace period has elapsed.
 
-    Runs inside the request or script that calls it (Cloud Run throttles
-    post-response CPU, so there is no background task). Admin accounts and
-    employers that still own job listings are skipped and logged.
+    Invoked by startup lifespan sweeps, ``POST /api/admin/users/purge-deleted``,
+    or ``backend/scripts/purge_deleted_accounts.py`` (Cloud Run throttles
+    post-response CPU, so there is no post-response background task). Claims
+    one due row per transaction using ``FOR UPDATE SKIP LOCKED`` on PostgreSQL
+    so concurrent sweeps process disjoint accounts without racing. Admin
+    accounts and employers that still own job listings are skipped and logged.
     """
     cutoff = now or utcnow()
-    due = db.scalars(
-        select(User)
-        .where(
-            User.deletion_scheduled_for.is_not(None),
-            User.deletion_scheduled_for <= cutoff,
-        )
-        .order_by(User.deletion_scheduled_for.asc(), User.id.asc())
-        .limit(max(1, limit))
-    ).all()
+    use_skip_locked = _is_postgresql(db)
+    max_attempts = max(1, limit)
+    skipped_ids: set[int] = set()
     purged: list[dict[str, Any]] = []
-    for user in due:
+
+    for _ in range(max_attempts):
+        stmt = _select_next_due_user_stmt(
+            cutoff,
+            excluded_user_ids=skipped_ids,
+            use_skip_locked=use_skip_locked,
+        )
+        user = db.scalars(stmt).first()
+        if user is None:
+            break
         if (user.role or "").lower() == "admin":
             logger.warning("Skipping scheduled purge of admin account %s", user.id)
+            skipped_ids.add(user.id)
+            db.rollback()
             continue
         if count_employer_owned_jobs(db, user):
             logger.warning(
                 "Skipping scheduled purge of user %s: employer still owns job listings", user.id
             )
+            skipped_ids.add(user.id)
+            db.rollback()
             continue
         user_id = user.id
         email = user.email
@@ -290,6 +349,7 @@ def purge_due_scheduled_deletions(
             upload_paths, avatar_key = delete_user_rows_and_commit(db, user)
         except Exception as exc:  # noqa: BLE001
             db.rollback()
+            skipped_ids.add(user_id)
             logger.error("Failed to purge scheduled account %s: %s", user_id, type(exc).__name__)
             continue
         cleanup_user_storage_objects(db, upload_paths, avatar_key)

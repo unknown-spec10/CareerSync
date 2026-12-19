@@ -128,6 +128,22 @@ async def lifespan(_app: FastAPI):
         except Exception as e:
             logger.warning(f"Startup learning-path sweep failed: {e}")
 
+        # Scheduled account-deletion sweep: permanently purge accounts whose
+        # grace period has elapsed. Logins no longer run this synchronously;
+        # periodic sweeps also run via POST /api/admin/users/purge-deleted or
+        # backend/scripts/purge_deleted_accounts.py.
+        try:
+            from .background_tasks import purge_due_scheduled_deletions_async
+
+            purged_accounts = purge_due_scheduled_deletions_async()
+            if purged_accounts:
+                logger.info(
+                    "✓ Startup scheduled-deletion sweep purged %d account(s)",
+                    purged_accounts,
+                )
+        except Exception as e:
+            logger.warning(f"Startup scheduled-deletion sweep failed: {e}")
+
         # LLM budget retention: keep a week of daily rows for diagnosis; the
         # current day is the only one the limiter reads.
         try:
