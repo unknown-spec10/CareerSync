@@ -27,7 +27,7 @@ export default [
   {
     files: ['**/*.{js,jsx}'],
     linterOptions: {
-      reportUnusedDisableDirectives: 'off',
+      reportUnusedDisableDirectives: 'error',
     },
     languageOptions: {
       ecmaVersion: 'latest',
@@ -56,15 +56,11 @@ export default [
         caughtErrors: 'none',
       }],
       'no-undef': 'error',
-      'no-useless-escape': 'off',
       'react/react-in-jsx-scope': 'off',
       'react/no-unescaped-entities': 'off',
-      'no-empty': 'off',
       'no-extra-semi': 'off',
-      'react/jsx-no-target-blank': 'off',
       'react-refresh/only-export-components': 'off',
       'react/prop-types': 'off',
-      'no-constant-condition': 'off',
       'react/jsx-no-undef': 'error',
       'react-hooks/exhaustive-deps': 'error',
       // Newly shipped HTML attribute for native dialog light dismiss. React 18
