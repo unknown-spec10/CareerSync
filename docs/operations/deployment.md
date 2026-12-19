@@ -188,8 +188,10 @@ read failed, or misreport an outage as "not found", and none of that fails a uni
    script exits non-zero rather than leaving a broken revision live.
 7. **Web deploy** — deploys the pre-built `@sha256:` web image (built with
    `--build-arg VITE_API_URL=<api url>`) through the same traffic-gated canary rollout.
-8. **Follow-up revision** — if either service URL changed, the API is updated once more so
-   `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin.
+8. **Follow-up revision** — if either service URL changed, the API env file is rewritten so
+   `BACKEND_URL`, `FRONTEND_URL` and `CORS_ORIGINS` match the new origin and deployed through the
+   same traffic-gated canary rollout (`--no-traffic`, `/health` and `/health/deep` canary probes,
+   traffic shift, post-shift verification, and rollback).
 9. **Release manifest** — writes `release-<tag>.json` and its `release-<tag>.json.sha256`
    checksum under `deploy/cloudrun/.generated/` (gitignored) recording the release tag, UTC
    timestamp, git commit, deployed `@sha256` image digests, and Cloud Run revision names. No
