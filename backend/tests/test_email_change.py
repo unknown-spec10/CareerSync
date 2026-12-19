@@ -574,3 +574,142 @@ def test_post_change_password_reset_and_deletion_cancel_email_deliver_to_new_ema
     assert del_resp.status_code == 200
     assert len(deletion_calls) == 1
     assert deletion_calls[0]["to_email"] == "alumni@gmail.com"
+
+
+def test_resend_email_collision_clears_pending_fields(client, db_session):
+    user = _make_password_user(db_session, email="alice@university.edu")
+    headers = _auth_header(user)
+
+    with (
+        patch("app.email_verification.send_email_change_code_email", return_value=True),
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        req = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "taken@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+    assert req.status_code == 200
+
+    # Another user claims the pending email before resend.
+    _make_password_user(db_session, email="taken@gmail.com")
+
+    with patch("app.email_verification.send_email_change_code_email") as code_sender:
+        resend = client.post("/api/auth/email-change/resend", headers=headers)
+
+    assert resend.status_code == 400
+    assert "unable to use that email" in resend.json()["detail"].lower()
+    code_sender.assert_not_called()
+
+    db_session.expire_all()
+    refreshed = db_session.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed.email == "alice@university.edu"
+    assert refreshed.pending_email is None
+    assert refreshed.pending_email_token is None
+    assert refreshed.pending_email_created_at is None
+
+
+def test_confirm_email_collision_clears_pending_fields(client, db_session):
+    user = _make_password_user(db_session, email="alice@university.edu")
+    headers = _auth_header(user)
+
+    sent_codes: list[dict] = []
+    with (
+        patch(
+            "app.email_verification.send_email_change_code_email",
+            side_effect=lambda **kw: sent_codes.append(kw) or True,
+        ),
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        req = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "claimed@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+    assert req.status_code == 200
+
+    # Another user claims the pending email before confirmation.
+    _make_password_user(db_session, email="claimed@gmail.com")
+
+    confirm = client.post(
+        "/api/auth/email-change/confirm",
+        json={"code": sent_codes[0]["code"]},
+        headers=headers,
+    )
+    assert confirm.status_code == 400
+    assert "unable to use that email" in confirm.json()["detail"].lower()
+
+    db_session.expire_all()
+    refreshed = db_session.scalars(select(User).where(User.id == user.id)).first()
+    assert refreshed.email == "alice@university.edu"
+    assert refreshed.pending_email is None
+    assert refreshed.pending_email_token is None
+    assert refreshed.pending_email_created_at is None
+
+
+def test_resend_enforces_hourly_send_limit(client, db_session):
+    user = _make_password_user(db_session)
+    headers = _auth_header(user)
+
+    with (
+        patch(
+            "app.email_verification.send_email_change_code_email", return_value=True
+        ) as code_sender,
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        # 1st send via request
+        r1 = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "capped@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+
+        # 2nd and 3rd sends via resend
+        r2 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r2.status_code == 200
+        r3 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r3.status_code == 200
+
+        # 4th send via resend hits the hourly send limit (3/hr)
+        r4 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r4.status_code == 429
+        assert "too many email change requests" in r4.json()["detail"].lower()
+        assert code_sender.call_count == 3
+
+
+def test_failed_resend_does_not_consume_hourly_cap(client, db_session):
+    user = _make_password_user(db_session)
+    headers = _auth_header(user)
+
+    with (
+        patch("app.email_verification.send_email_change_code_email", return_value=True),
+        patch("app.email_verification.send_email_change_notice_email", return_value=True),
+    ):
+        # 1st successful send via request
+        r1 = client.post(
+            "/api/auth/email-change/request",
+            json={"new_email": "retry@gmail.com", "current_password": "OldPassword123!"},
+            headers=headers,
+        )
+        assert r1.status_code == 200
+
+    # Failed resend delivery should not increment hourly send counters.
+    with patch("app.email_verification.send_email_change_code_email", return_value=False):
+        failed = client.post("/api/auth/email-change/resend", headers=headers)
+    assert failed.status_code == 200
+    assert failed.json()["verification_email_sent"] is False
+
+    # Two more successful resends should still fit within the 3/hr cap.
+    with patch("app.email_verification.send_email_change_code_email", return_value=True):
+        r2 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r2.status_code == 200
+        assert r2.json()["verification_email_sent"] is True
+
+        r3 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r3.status_code == 200
+        assert r3.json()["verification_email_sent"] is True
+
+        # Only after 3 successful deliveries should the next resend be throttled.
+        r4 = client.post("/api/auth/email-change/resend", headers=headers)
+        assert r4.status_code == 429
