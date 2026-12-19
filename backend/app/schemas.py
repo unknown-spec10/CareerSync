@@ -690,6 +690,16 @@ class StudentProfileResponse(BaseModel):
     recommendations_refresh_needed: bool = False
 
 
+VALID_RESUME_SECTION_KEYS = (
+    "summary",
+    "skills",
+    "experience",
+    "projects",
+    "education",
+    "certifications",
+)
+
+
 class ResumeGenerateOverrides(BaseModel):
     """Optional per-version section overrides for tailored PDF generation."""
 
@@ -700,6 +710,28 @@ class ResumeGenerateOverrides(BaseModel):
     experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
     projects: list[dict[str, Any]] | None = Field(None, max_length=30)
     certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
+    section_order: list[str] | None = Field(None, max_length=6)
+
+    @field_validator("section_order")
+    @classmethod
+    def _validate_section_order(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        allowed = set(VALID_RESUME_SECTION_KEYS)
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw_key in value:
+            key = str(raw_key or "").strip().lower()
+            if key not in allowed:
+                raise ValueError(
+                    f"Unsupported section '{raw_key}'. Must be one of: "
+                    f"{', '.join(VALID_RESUME_SECTION_KEYS)}"
+                )
+            if key in seen:
+                raise ValueError(f"Duplicate section '{key}' in section_order")
+            seen.add(key)
+            cleaned.append(key)
+        return cleaned
 
     @field_validator("skills", "projects", "certifications")
     @classmethod
