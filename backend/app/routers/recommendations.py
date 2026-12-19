@@ -444,6 +444,7 @@ def get_applicant_recommendations(
                 select(JobApplication.job_id, JobApplication.status).where(
                     JobApplication.applicant_id == resolved_id,
                     JobApplication.job_id.in_(target_job_ids),
+                    JobApplication.status.notin_(("saved", "in_progress")),
                 )
             ).all()
             app_status_map = {job_id: status for job_id, status in app_rows}

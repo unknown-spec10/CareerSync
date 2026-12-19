@@ -44,6 +44,7 @@ const MyApplicationsPage = lazy(() => import('../features/applications/pages/MyA
 const AdminDashboardPage = lazy(() => import('../features/admin/pages/AdminDashboardPage'))
 const AdminUsersPage = lazy(() => import('../features/admin/pages/AdminUsersPage'))
 const AdminJobsPage = lazy(() => import('../features/admin/pages/AdminJobsPage'))
+const PendingApplyPrompt = lazy(() => import('../features/jobs/components/PendingApplyPrompt'))
 
 // Route labels live in `shared/utils/routeTitles` so the dashboard header and
 // this tab title cannot drift. Anything unlisted is an honest "Not found"
@@ -320,6 +321,9 @@ function AppContent() {
           <Footer />
         </Suspense>
       )}
+      <Suspense fallback={null}>
+        <PendingApplyPrompt />
+      </Suspense>
     </div>
   )
 }

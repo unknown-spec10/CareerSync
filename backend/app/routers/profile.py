@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..api_deps import get_db
@@ -28,6 +28,7 @@ from ..db import (
     Applicant,
     AuditLog,
     Employer,
+    ExternalJobSource,
     Job,
     JobApplication,
     LLMParsedRecord,
@@ -942,45 +943,200 @@ def get_current_student_applicant(
     }
 
 
+def _serialize_student_application(app, job, employer, upload, external_source) -> dict:
+    now = utcnow()
+    active = bool(job.status == "approved" and (job.expires_at is None or job.expires_at > now))
+    if getattr(job, "source_type", "internal") == "external":
+        active = bool(
+            active
+            and external_source is not None
+            and external_source.is_active
+            and external_source.is_india_eligible
+        )
+    return {
+        "id": app.id,
+        "application_id": app.id,
+        "job_id": job.id,
+        "job_title": job.title,
+        "company": employer.company_name if employer is not None else "Unknown",
+        "company_id": job.employer_id,
+        "source_type": getattr(job, "source_type", "internal") or "internal",
+        "apply_url": external_source.apply_url if external_source is not None else None,
+        "cover_letter": app.cover_letter,
+        "notes": app.notes,
+        "status": app.status,
+        "clicked_at": app.clicked_at.isoformat() if app.clicked_at else None,
+        "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+        "updated_at": app.updated_at.isoformat() if app.updated_at else None,
+        "job_is_active": active,
+        "is_active": active,
+        "experience_tier": getattr(job, "experience_tier", "unknown"),
+        "location_city": job.location_city,
+        "location_state": job.location_state,
+        "work_type": job.work_type,
+        "upload_id": app.upload_id,
+        "resume_label": (
+            (upload.label or "").strip() or default_resume_label(upload.file_name)
+            if upload is not None
+            else None
+        ),
+        "resume_filename": upload.file_name if upload is not None else None,
+    }
+
+
+def _list_student_applications(db: Session, current_user, status_filter: str | None = None) -> dict:
+    applicant = latest_applicant_for_user(db, current_user.id)
+    owner_conditions = [JobApplication.user_id == current_user.id]
+    if applicant is not None:
+        owner_conditions.append(JobApplication.applicant_id == applicant.id)
+
+    stmt = (
+        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
+        .join(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
+        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+        .where(or_(*owner_conditions))
+    )
+    if status_filter:
+        normalized = "in_progress" if status_filter == "clicked" else status_filter
+        stmt = stmt.where(JobApplication.status == normalized)
+    rows = db.execute(
+        stmt.order_by(JobApplication.updated_at.desc(), JobApplication.id.desc())
+    ).all()
+    result = [
+        _serialize_student_application(app, job, employer, upload, external_source)
+        for app, job, employer, upload, external_source in rows
+    ]
+    return {"applications": result, "total": len(result)}
+
+
 @router.get("/api/student/applications/jobs")
 def get_student_job_applications(
     current_user=Depends(require_role("student")), db: Session = Depends(get_db)
 ):
-    """Get all job applications by current student"""
-    applicant = latest_applicant_for_user(db, current_user.id)
-    if not applicant:
-        return {"applications": [], "total": 0}
+    """Get all tracked applications (internal and external) for the current student."""
+    return _list_student_applications(db, current_user)
 
-    applications = db.execute(
-        select(JobApplication, Job, Employer, Upload)
-        .join(Job, JobApplication.job_id == Job.id)
-        .join(Employer, Job.employer_id == Employer.id)
-        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
-        .where(JobApplication.applicant_id == applicant.id)
-    ).all()
 
-    result = []
-    for app, job, employer, upload in applications:
-        result.append(
-            {
-                "application_id": app.id,
-                "job_id": job.id,
-                "job_title": job.title,
-                "company": employer.company_name,
-                "cover_letter": app.cover_letter,
-                "status": app.status,
-                "applied_at": app.applied_at.isoformat() if app.applied_at else None,
-                "upload_id": app.upload_id,
-                "resume_label": (
-                    (upload.label or "").strip() or default_resume_label(upload.file_name)
-                    if upload is not None
-                    else None
-                ),
-                "resume_filename": upload.file_name if upload is not None else None,
-            }
+@router.get("/api/me/applications")
+def get_my_applications(
+    status_filter: str | None = Query(default=None, alias="status"),
+    current_user=Depends(require_role("student")),
+    db: Session = Depends(get_db),
+):
+    """Unified application tracker feed, including closed listings and no-resume rows."""
+    if status_filter is not None:
+        status_filter = status_filter.strip().lower()
+        if status_filter not in {
+            "saved",
+            "in_progress",
+            "clicked",
+            "applied",
+            "under_review",
+            "shortlisted",
+            "interviewing",
+            "offered",
+            "accepted",
+            "declined",
+            "rejected",
+            "withdrawn",
+        }:
+            raise HTTPException(status_code=400, detail="Invalid application status filter")
+    return _list_student_applications(db, current_user, status_filter=status_filter)
+
+
+@router.patch("/api/jobs/{job_id}/application")
+def upsert_external_job_application(
+    job_id: int,
+    payload: dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user=Depends(require_role("student")),
+):
+    """Manually update a tracked external application status and/or notes."""
+    job = db.scalars(select(Job).where(Job.id == job_id)).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if getattr(job, "source_type", "internal") != "external":
+        raise HTTPException(
+            status_code=400,
+            detail="Use the student application status endpoint for internal jobs.",
         )
 
-    return {"applications": result, "total": len(result)}
+    valid_statuses = {
+        "saved",
+        "in_progress",
+        "applied",
+        "interviewing",
+        "offered",
+        "rejected",
+        "withdrawn",
+        "accepted",
+        "declined",
+    }
+    raw_status = payload.get("status")
+    new_status = str(raw_status).strip().lower() if raw_status is not None else None
+    if new_status is not None and new_status not in valid_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=("Invalid status. Must be one of: " + ", ".join(sorted(valid_statuses))),
+        )
+    if "notes" in payload:
+        notes = payload.get("notes")
+        if notes is not None:
+            notes = str(notes).strip()
+            if len(notes) > 4000:
+                raise HTTPException(
+                    status_code=400, detail="Notes must be 4000 characters or fewer"
+                )
+            notes = notes or None
+    else:
+        notes = None
+
+    now = utcnow()
+    application = db.scalars(
+        select(JobApplication).where(
+            JobApplication.user_id == current_user.id,
+            JobApplication.job_id == job_id,
+        )
+    ).first()
+    if application is None:
+        if new_status is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        applicant = latest_applicant_for_user(db, current_user.id)
+        application = JobApplication(
+            user_id=current_user.id,
+            applicant_id=applicant.id if applicant is not None else None,
+            job_id=job_id,
+            status=new_status,
+            notes=notes,
+            applied_at=now if new_status == "applied" else None,
+        )
+        db.add(application)
+    else:
+        if new_status is not None:
+            application.status = new_status
+            if new_status == "applied" and application.applied_at is None:
+                application.applied_at = now
+        if "notes" in payload:
+            application.notes = notes
+        application.updated_at = now
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(application)
+    return {
+        "id": application.id,
+        "application_id": application.id,
+        "job_id": application.job_id,
+        "status": application.status,
+        "notes": application.notes,
+        "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
+    }
 
 
 @router.patch("/api/student/applications/{application_id}/status")
@@ -997,7 +1153,11 @@ def update_student_job_application_status(
 
     application = db.scalars(
         select(JobApplication).where(
-            JobApplication.id == application_id, JobApplication.applicant_id == applicant.id
+            JobApplication.id == application_id,
+            or_(
+                JobApplication.applicant_id == applicant.id,
+                JobApplication.user_id == current_user.id,
+            ),
         )
     ).first()
     if not application:

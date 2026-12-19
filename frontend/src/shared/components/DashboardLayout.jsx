@@ -17,6 +17,7 @@ import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { useDialog } from '../hooks/useDialog'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+import { isSubmittedApplicationStatus } from '../utils/applicationStatus'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
@@ -239,7 +240,7 @@ export default function DashboardLayout({ children }) {
     if (!applicationsLoaded || creditsLoading) return
 
     const list = []
-    const apps = applicationsList
+    const apps = applicationsList.filter((app) => isSubmittedApplicationStatus(app.status))
 
     // Welcome notification: only for onboarding students with no applicant
     // wallet yet (404 -> null) and no tracked applications; never on server error.

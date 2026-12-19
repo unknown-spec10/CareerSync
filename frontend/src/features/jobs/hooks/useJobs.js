@@ -2,21 +2,19 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 
-// Paginated public job listings for non-student browsing.
-// Logic moved verbatim from JobsPage.jsx; only active when `enabled`.
+// Paginated unified job listings (internal + external). Server-side search and
+// filters; the same hook serves anonymous visitors, no-resume students, and the
+// score-layered catalog for students with a resume.
 export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) {
   const [jobs, setJobs] = useState([])
   const [total, setTotal] = useState(0)
+  const [facets, setFacets] = useState({ companies: [], experience_tiers: {} })
   const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(false)
   const [fetchError, setFetchError] = useState(null)
+  const [reloadToken, setReloadToken] = useState(0)
 
-  // Every request gets a monotonically increasing id. A response may only
-  // update state while it is still the newest request, so a slow page-2
-  // response can never append rows after a filter change reset the list.
   const requestIdRef = useRef(0)
-  // Previous trigger values let one effect distinguish "filters/enabled
-  // changed" (reset + single page-1 fetch) from "page changed" (append).
   const prevFiltersRef = useRef(debouncedFilters)
   const prevEnabledRef = useRef(enabled)
 
@@ -28,32 +26,39 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
       setLoading(true)
       setFetchError(null)
 
-      const response = await api.get('/api/jobs', {
-        params: {
-          skip: (targetPage - 1) * pageSize,
-          limit: pageSize,
-          q: filters.q,
-          location: filters.location,
-          work_type: filters.work_type,
-          sort: filters.sort,
-        },
-      })
+      const params = {
+        page: targetPage,
+        page_size: pageSize,
+        q: filters.q || undefined,
+        location: filters.location || undefined,
+        work_type: filters.work_type || undefined,
+        workplace: filters.workplace || undefined,
+        tier: Array.isArray(filters.tier) && filters.tier.length ? filters.tier.join(',') : undefined,
+        company_id: filters.company_id || undefined,
+        sort: filters.sort === 'relevance' ? 'recent' : filters.sort,
+      }
+      const response = await api.get('/api/jobs', { params })
 
       if (stale()) return
 
-      const newJobs = response.data?.jobs || response.data || []
-      setTotal(response.data?.total || 0)
+      const newJobs = response.data?.jobs || []
+      const nextTotal = Number(response.data?.total || 0)
+      setTotal(nextTotal)
+      setFacets(response.data?.facets || { companies: [], experience_tiers: {} })
 
       if (targetPage === 1) {
         setJobs(newJobs)
       } else {
-        setJobs((prev) => [...prev, ...newJobs])
+        setJobs((prev) => {
+          const seen = new Set(prev.map((job) => job.id))
+          return [...prev, ...newJobs.filter((job) => !seen.has(job.id))]
+        })
       }
 
-      setHasMore(newJobs.length === pageSize)
+      const loadedThrough = targetPage * pageSize
+      setHasMore(newJobs.length > 0 && loadedThrough < nextTotal)
     } catch (error) {
       if (stale()) return
-      console.error('Error fetching jobs:', error)
       setHasMore(false)
       setFetchError(getApiError(error, 'Unable to fetch jobs right now. Please retry.'))
     } finally {
@@ -61,10 +66,6 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
     }
   }, [pageSize])
 
-  // One effect owns both the filter reset and the fetch. Reset and fetch in
-  // the same pass: when a filter change arrives while the list is on page > 1,
-  // it resets the page and deliberately skips the stale page request, letting
-  // the page-1 rerun issue a single request.
   useEffect(() => {
     if (!enabled) {
       prevEnabledRef.current = enabled
@@ -77,33 +78,28 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
     prevEnabledRef.current = enabled
 
     if (filtersChanged || enabledChanged) {
-      // Invalidate anything already in flight so it cannot append rows.
       requestIdRef.current += 1
       setJobs([])
       setHasMore(true)
       setFetchError(null)
 
       if (page !== 1) {
-        // The page reset re-runs this effect with page === 1.
         setPage(1)
         return undefined
       }
     }
 
-    // Effect-local cancellation: a response from an unmounted/replaced
-    // effect run is ignored even if its request id was still current.
     let cancelled = false
     runFetch(page, debouncedFilters, () => cancelled)
 
     return () => {
       cancelled = true
     }
-  }, [page, debouncedFilters, enabled, setPage, pageSize, runFetch])
+  }, [page, debouncedFilters, enabled, setPage, pageSize, runFetch, reloadToken])
 
-  const fetchJobs = useCallback(
-    () => runFetch(page, debouncedFilters),
-    [runFetch, page, debouncedFilters]
-  )
+  const fetchJobs = useCallback(() => {
+    setReloadToken((count) => count + 1)
+  }, [])
 
-  return { jobs, total, hasMore, loading, fetchError, fetchJobs }
+  return { jobs, total, facets, hasMore, loading, fetchError, fetchJobs }
 }

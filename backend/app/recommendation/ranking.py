@@ -70,7 +70,10 @@ def fetch_application_counts(db: Session, job_ids: Iterable[int]) -> dict[int, i
         return {}
     rows = db.execute(
         select(JobApplication.job_id, func.count(JobApplication.id))
-        .where(JobApplication.job_id.in_(unique_ids))
+        .where(
+            JobApplication.job_id.in_(unique_ids),
+            JobApplication.status.notin_(("saved", "in_progress")),
+        )
         .group_by(JobApplication.job_id)
     ).all()
     return {job_id: int(count) for job_id, count in rows}

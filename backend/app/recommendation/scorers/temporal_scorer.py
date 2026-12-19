@@ -27,7 +27,11 @@ class TemporalScorer:
         if application_count is not None:
             app_count = application_count
         else:
-            app_count = len(job.applications) if job.applications else 0
+            app_count = sum(
+                1
+                for application in (job.applications or [])
+                if getattr(application, "status", None) not in ("saved", "in_progress")
+            )
 
         created_at = job.created_at or utcnow()
         delta = utcnow() - created_at

@@ -15,6 +15,7 @@ import StatusBadge from '../../../shared/components/StatusBadge'
 import { getApiError } from '../../../shared/utils/apiError'
 import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
+import { isInProgressStatus } from '../../../shared/utils/applicationStatus'
 
 export default function StudentDashboard() {
   const navigate = useNavigate()
@@ -29,7 +30,7 @@ export default function StudentDashboard() {
     data: applicationsData,
     refetch: refetchApplications,
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications)
-  const jobApplications = applicationsData ?? []
+  const jobApplications = (applicationsData ?? []).filter((app) => !isInProgressStatus(app.status))
   const [recommendations, setRecommendations] = useState([])
   const [moreTotal, setMoreTotal] = useState(0)
   const [loading, setLoading] = useState(true)

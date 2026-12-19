@@ -41,6 +41,7 @@ from .credits import (
     CreditTransaction,
     CreditUsageStats,
 )
+from .external import ExternalJobSource, TrackedCompany
 from .helpers import (
     SessionLocal,
     active_job_criteria,
@@ -106,6 +107,9 @@ __all__ = [
     "JobEmbeddingsCache",
     "UserFeedback",
     "HumanReview",
+    # external jobs
+    "TrackedCompany",
+    "ExternalJobSource",
     # resume_models
     "LLMParsedRecord",
     "ApplicantEmbedding",

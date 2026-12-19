@@ -14,7 +14,10 @@ import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import JobDescription from '../components/JobDescription'
+import SanitizedJobHtml from '../components/SanitizedJobHtml'
 import ApplyReviewModal from '../components/ApplyReviewModal'
+import { startExternalApply } from '../utils/externalApply'
+import { isInProgressStatus, isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -61,10 +64,17 @@ export default function JobDetailsPage() {
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
     enabled: isStudentSession,
   })
+  const trackedApplication =
+    (applicationsData ?? []).find((app) => app.job_id === Number(jobId)) ||
+    data?.application ||
+    null
   const hasApplied =
     optimisticAppliedJobId === Number(jobId) ||
     (applicationsData ?? []).some(
-      (app) => app.job_id === Number(jobId) && String(app.status || '').toLowerCase() !== 'withdrawn'
+      (app) =>
+        app.job_id === Number(jobId) &&
+        isSubmittedApplicationStatus(app.status) &&
+        String(app.status || '').toLowerCase() !== 'withdrawn'
     )
   // Hold the page's skeleton until the auxiliary check settles, so an
   // already-applied job never flashes an Apply button. A failed check does not
@@ -240,6 +250,16 @@ export default function JobDetailsPage() {
       toast.error('Only students can apply to jobs.')
       return
     }
+    if (data?.job?.source_type === 'external') {
+      const result = startExternalApply(data.job)
+      if (!result.opened) {
+        toast.error(result.error || 'Could not open the company site.')
+      } else {
+        invalidate(CACHE_KEYS.applications)
+        refetchApplications()
+      }
+      return
+    }
     if (hasApplied || applyingRef.current) return
     setShowApplyModal(true)
   }
@@ -322,6 +342,25 @@ export default function JobDetailsPage() {
       return
     }
     if (triageInFlightRef.current) return
+
+    if (data?.job?.source_type === 'external') {
+      triageInFlightRef.current = true
+      setTriageBusy(true)
+      const currentlySaved = isInProgressStatus(trackedApplication?.status)
+      const nextStatus = currentlySaved ? 'in_progress' : 'saved'
+      try {
+        await api.patch(`/api/jobs/${jobId}/application`, { status: nextStatus })
+        toast.success(nextStatus === 'saved' ? 'Job saved to your tracker.' : 'Job moved to In Progress.')
+        invalidate(CACHE_KEYS.applications)
+        await refetchApplications()
+      } catch (error) {
+        toast.error(getApiError(error, 'Failed to save job to your tracker.'))
+      } finally {
+        triageInFlightRef.current = false
+        setTriageBusy(false)
+      }
+      return
+    }
 
     const appDbId = await resolveApplicantDbId()
     if (!appDbId) {
@@ -557,13 +596,19 @@ export default function JobDetailsPage() {
               <div className="space-y-3 pt-4 border-t border-hairline">
                 <div className="flex items-center space-x-2 text-ink-muted">
                   <MapPin className="w-4 h-4" />
-                  <span>{job?.location_city}</span>
+                  <span>{job?.locations?.length ? job.locations.join(' · ') : job?.location_city}</span>
                 </div>
                 
                 <div className="flex items-center space-x-2 text-ink-muted">
                   <Clock className="w-4 h-4" />
-                  <span className="capitalize">{job?.work_type}</span>
+                  <span className="capitalize">{job?.work_type || job?.workplace_type}</span>
                 </div>
+                {job?.source_type === 'external' && (
+                  <div className="flex items-center space-x-2 text-ink-muted">
+                    <Briefcase className="w-4 h-4" />
+                    <span>External listing · {job?.experience_tier?.replace('_', ' ') || 'Role'}</span>
+                  </div>
+                )}
 
                 {job?.min_experience_years > 0 && (
                   <div className="flex items-center space-x-2 text-ink-muted">
@@ -626,8 +671,17 @@ export default function JobDetailsPage() {
               className="surface-card p-6"
             >
               <h2 className="app-section-title mb-4">Job Description</h2>
+              {job?.is_active === false && (
+                <p className="mb-3 rounded-card border border-warning/25 bg-warning/10 px-3 py-2 text-caption text-warning-ink">
+                  This listing is closed. It stays in your tracker so your application history is preserved.
+                </p>
+              )}
               <div className="text-body text-ink-muted leading-relaxed">
-                <JobDescription>{job?.description || 'No description available.'}</JobDescription>
+                {job?.source_type === 'external' && job?.description_html ? (
+                  <SanitizedJobHtml html={job.description_html} />
+                ) : (
+                  <JobDescription>{job?.description || 'No description available.'}</JobDescription>
+                )}
               </div>
             </div>
 
@@ -768,7 +822,16 @@ export default function JobDetailsPage() {
             {/* Apply Button */}
             <div
             >
-              {hasApplied ? (
+              {job?.source_type === 'external' ? (
+                <button type="button"
+                  onClick={handleOpenApplyModal}
+                  disabled={job?.is_active === false}
+                  className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <ExternalLink className="w-5 h-5 shrink-0" />
+                  <span>{job?.is_active === false ? 'Listing closed' : 'Apply on Company Site'}</span>
+                </button>
+              ) : hasApplied ? (
                 <button type="button"
                   disabled
                   className="inline-flex h-11 w-full cursor-not-allowed items-center justify-center gap-2 rounded-card border border-success/25 bg-success/10 text-sm font-semibold text-success-ink"
@@ -783,31 +846,38 @@ export default function JobDetailsPage() {
                   aria-busy={applying}
                   className="app-btn-primary inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {applying ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
+                  {applying ? <Loader2 className="w-5 h-5 shrink-0 animate-spin" /> : <Send className="h-5 w-5 shrink-0" />}
                   <span>Apply for this Position</span>
                 </button>
               )}
               {/* Student triage actions: Save Job + Not Interested */}
               {isStudent && (
                 <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={handleToggleSave}
-                    disabled={triageBusy}
-                    aria-pressed={isSaved}
-                    className={`app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                      isSaved
-                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                        : ''
-                    }`}
-                  >
-                    <Bookmark
-                      className="h-4 w-4 shrink-0"
-                      fill={isSaved ? 'currentColor' : 'none'}
-                      aria-hidden="true"
-                    />
-                    <span>{isSaved ? 'Saved' : 'Save Job'}</span>
-                  </button>
+                  {(() => {
+                    const savedState = job?.source_type === 'external'
+                      ? isInProgressStatus(trackedApplication?.status)
+                      : isSaved
+                    return (
+                      <button
+                        type="button"
+                        onClick={handleToggleSave}
+                        disabled={triageBusy}
+                        aria-pressed={savedState}
+                        className={`app-btn-secondary inline-flex h-11 w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                          savedState
+                            ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                            : ''
+                        }`}
+                      >
+                        <Bookmark
+                          className="h-4 w-4 shrink-0"
+                          fill={savedState ? 'currentColor' : 'none'}
+                          aria-hidden="true"
+                        />
+                        <span>{savedState ? 'Saved' : 'Save Job'}</span>
+                      </button>
+                    )
+                  })()}
                   <button
                     type="button"
                     onClick={() => handleToggleDismiss(!isDismissed)}

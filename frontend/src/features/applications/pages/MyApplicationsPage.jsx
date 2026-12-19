@@ -2,7 +2,7 @@ import { useState, useMemo, useRef } from 'react'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
-  Zap, User, TrendingUp
+  Zap, User, TrendingUp, Bookmark
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
@@ -71,8 +71,9 @@ export default function MyApplicationsPage() {
       .map(app => {
         const col = mapStatusToColumn(app.status)
         const status = String(app.status || '').toLowerCase()
-        const icons = { applied: Send, interviewing: Calendar, offered: PartyPopper, rejected: XCircle, closed: status === 'accepted' ? CheckCircle : XCircle }
+        const icons = { in_progress: Bookmark, applied: Send, interviewing: Calendar, offered: PartyPopper, rejected: XCircle, closed: status === 'accepted' ? CheckCircle : XCircle }
         const colors = {
+          in_progress: 'bg-primary-500/10 text-primary-700 dark:text-primary-300',
           applied: 'bg-primary-500/10 text-primary-700 dark:text-primary-300',
           interviewing: 'bg-primary-500/10 text-primary-700 dark:text-primary-300',
           offered: 'bg-success/10 text-success-ink',
@@ -82,6 +83,7 @@ export default function MyApplicationsPage() {
             : 'bg-surface-sunken text-ink-muted',
         }
         const descriptions = {
+          in_progress: `${status === 'saved' ? 'Saved' : 'In progress'}: ${app.job_title || 'a role'} at ${app.company || 'a company'}`,
           applied: `Applied to ${app.job_title || 'a role'} at ${app.company || 'a company'}`,
           interviewing: `Interview stage with ${app.company || 'a company'}`,
           offered: `Offer received from ${app.company || 'a company'}`,
@@ -92,7 +94,7 @@ export default function MyApplicationsPage() {
               ? `Offer declined at ${app.company || 'a company'}`
               : `Application to ${app.company || 'a company'} withdrawn`,
         }
-        const date = app.applied_at || app.created_at
+        const date = app.applied_at || app.clicked_at || app.updated_at || app.created_at
         const timeStr = date ? new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''
         return { ...app, col, Icon: icons[col], colorClass: colors[col], description: descriptions[col], timeStr }
       })
@@ -140,6 +142,26 @@ export default function MyApplicationsPage() {
     } catch (err) {
       console.error(err)
       toast.error(getApiError(err, 'Failed to update status. Please try again.'))
+    } finally {
+      pendingStatusRef.current.delete(appId)
+      setPendingStatusIds(new Set(pendingStatusRef.current))
+    }
+  }
+
+  const handleExternalUpdate = async (app, newStatus, notes) => {
+    const appId = app.application_id
+    if (pendingStatusRef.current.has(appId)) return
+    pendingStatusRef.current.add(appId)
+    setPendingStatusIds(new Set(pendingStatusRef.current))
+    try {
+      const payload = { status: newStatus }
+      if (typeof notes === 'string') payload.notes = notes
+      await api.patch(`/api/jobs/${app.job_id}/application`, payload)
+      toast.success('Application updated.')
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (err) {
+      toast.error(getApiError(err, 'Failed to update application. Please try again.'))
     } finally {
       pendingStatusRef.current.delete(appId)
       setPendingStatusIds(new Set(pendingStatusRef.current))
@@ -196,6 +218,8 @@ export default function MyApplicationsPage() {
               onOfferDecision={(app, status) => setOfferDecisionTarget({ app, status })}
               onWithdraw={setWithdrawTarget}
               onPrepareAI={handlePrepareAI}
+              onExternalStatusChange={(app, status) => handleExternalUpdate(app, status)}
+              onSaveNotes={(app, notes) => handleExternalUpdate(app, app.status, notes)}
             />
 
             {/* Recent Activity */}
@@ -364,6 +388,7 @@ export default function MyApplicationsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   {[
                     { label: 'Total', val: applications.length },
+                    { label: 'In Progress', val: grouped.in_progress.length },
                     { label: 'Interviewing', val: grouped.interviewing.length },
                     { label: 'Offered', val: grouped.offered.length },
                     { label: 'Accepted', val: grouped.closed.filter((app) => String(app.status).toLowerCase() === 'accepted').length },

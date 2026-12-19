@@ -4,6 +4,7 @@ from typing import Any, Optional
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     Float,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -92,6 +94,12 @@ class Job(Base):
         default="pending",
         index=True,
     )
+    source_type: Mapped[str] = mapped_column(
+        String(20), default="internal", server_default="internal", nullable=False, index=True
+    )
+    experience_tier: Mapped[str] = mapped_column(
+        String(20), default="unknown", server_default="unknown", nullable=False
+    )
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -125,6 +133,7 @@ class Job(Base):
         # this composite serves the filter and the order (13.9 ms -> 0.12 ms at 5,000
         # rows). The shim below creates the same name in databases that predate it.
         Index("ix_jobs_status_created_at", "status", "created_at"),
+        CheckConstraint("source_type IN ('internal', 'external')", name="ck_jobs_source_type"),
     )
 
 
@@ -230,8 +239,11 @@ class JobApplication(Base):
     __tablename__ = "job_applications"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    applicant_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("applicants.id", ondelete="CASCADE"), nullable=False
+    applicant_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("applicants.id", ondelete="CASCADE"), nullable=True
+    )
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
     job_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True
@@ -242,6 +254,8 @@ class JobApplication(Base):
     cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str | None] = mapped_column(
         Enum(
+            "saved",
+            "in_progress",
             "applied",
             "under_review",
             "shortlisted",
@@ -257,6 +271,8 @@ class JobApplication(Base):
         index=True,
     )
     employer_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clicked_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     applied_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime.datetime | None] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
@@ -266,6 +282,7 @@ class JobApplication(Base):
     applicant: Mapped[Optional["Applicant"]] = relationship(
         "Applicant", back_populates="job_applications"
     )
+    user: Mapped[Optional["User"]] = relationship("User")
     job: Mapped[Optional["Job"]] = relationship("Job", back_populates="applications")
     upload: Mapped[Optional["Upload"]] = relationship("Upload", foreign_keys=[upload_id])
 
@@ -273,6 +290,17 @@ class JobApplication(Base):
         # Starts with applicant_id, so applicant-only lookups use it too; the
         # retired single-column index added write amplification only.
         UniqueConstraint("applicant_id", "job_id", name="uq_applicant_job_application"),
+        # Account-scoped tracking rows (bookmarks, external clicks, no-resume rows)
+        # are unique per user/job; legacy rows without a user are left outside the
+        # partial index until the backfill can assign one.
+        Index(
+            "uq_job_applications_user_job",
+            "user_id",
+            "job_id",
+            unique=True,
+            sqlite_where=text("user_id IS NOT NULL"),
+            postgresql_where=text("user_id IS NOT NULL"),
+        ),
         Index("idx_job_status", "job_id", "status"),
     )
 

@@ -21,16 +21,33 @@ import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPad
 // and GET /api/jobs `q`), so no separate skills param is sent anymore.
 // The Learning Paths link lived here before; it is navigation, not a
 // filter, so it now lives in the JobsPage header row next to Refresh.
+const TIER_OPTIONS = [
+  { value: 'intern', label: 'Intern' },
+  { value: 'fresher', label: 'Fresher' },
+  { value: 'early_career', label: 'Early Career' },
+  { value: 'experienced', label: 'Experienced' },
+]
+
 export default function FilterBar({
   filters,
   updateFilter,
   resetFilters,
   activeFilterCount,
   showApplicantFeatures,
-  savedCount = 0
+  savedCount = 0,
+  facets = null,
 }) {
   const isSavedTab = Boolean(filters.saved_only)
   const toolbarRef = useRef(null)
+  const selectedTiers = Array.isArray(filters.tier) ? filters.tier : []
+  const companies = facets?.companies || []
+
+  const toggleTier = (tier) => {
+    const next = selectedTiers.includes(tier)
+      ? selectedTiers.filter((value) => value !== tier)
+      : [...selectedTiers, tier]
+    updateFilter('tier', next)
+  }
 
   useStickyScrollPadding(toolbarRef, { edge: 'top' })
 
@@ -181,6 +198,53 @@ export default function FilterBar({
             </span>
           )}
         </button>
+
+        {/* Unified-board filters: experience-tier pills and company selector.
+            Rendered as checkbox labels so the compact toolbar still has only the
+            reset action as a button. */}
+        <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-hairline pt-2">
+          <span className="text-caption font-semibold text-ink-muted">Experience</span>
+          {TIER_OPTIONS.map((option) => {
+            const checked = selectedTiers.includes(option.value)
+            return (
+              <label
+                key={option.value}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  checked
+                    ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                    : 'border-hairline bg-surface-sunken text-ink-muted hover:text-ink'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={checked}
+                  onChange={() => toggleTier(option.value)}
+                />
+                {option.label}
+              </label>
+            )
+          })}
+          {companies.length > 0 && (
+            <FormField
+              as="select"
+              label="Company"
+              aria-label="Company filter"
+              labelClassName="sr-only"
+              wrapperClassName="ml-auto min-w-[9rem]"
+              value={filters.company_id || ''}
+              onChange={(e) => updateFilter('company_id', e.target.value)}
+              className="app-input-sm w-full"
+            >
+              <option value="">All Companies</option>
+              {companies.map((company) => (
+                <option key={company.id} value={company.id}>
+                  {company.name} ({company.count})
+                </option>
+              ))}
+            </FormField>
+          )}
+        </div>
       </div>
     </div>
   )
