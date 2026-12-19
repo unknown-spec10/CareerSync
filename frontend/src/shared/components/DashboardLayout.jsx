@@ -10,13 +10,13 @@ import { loadCurrentUser, loadCredits, loadApplications, loadNotifications } fro
 import secureStorage from '../utils/secureStorage'
 import ProgressBar from './ProgressBar'
 import ScrollableRegion from './ScrollableRegion'
+import Drawer from './Drawer'
 import ErrorBoundary from './ErrorBoundary'
 import HelpSupportModal from './HelpSupportModal'
 import Tooltip from './Tooltip'
 import { logout } from '../utils/logout'
 import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
-import { useDialog } from '../hooks/useDialog'
 import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
 
@@ -196,13 +196,6 @@ export default function DashboardLayout({ children }) {
       return next
     })
   }
-
-  // Mobile navigation is a native modal drawer: the browser provides the
-  // inert background, focus containment and Esc/back-gesture dismissal.
-  const mobileDrawerRef = useDialog({
-    open: mobileMenuOpen,
-    onClose: () => setMobileMenuOpen(false),
-  })
 
   // react-router derives the `navigate` callback from the current pathname, so
   // its identity changes on every route change. Keep it in a ref rather than an
@@ -886,13 +879,13 @@ export default function DashboardLayout({ children }) {
       </div>
 
       {/* --- MOBILE DRAWER (native modal dialog) --- */}
-      {mobileMenuOpen && (
-        <dialog
-          ref={mobileDrawerRef}
-          className="app-drawer-left md:hidden"
-          aria-label="Navigation menu"
-          closedby="any"
-        >
+      <Drawer
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        side="left"
+        title="Navigation menu"
+        className="md:hidden"
+      >
           <div className="flex h-full min-h-0 flex-col overflow-y-auto p-lg">
               <div className="flex justify-between items-center mb-xl">
                 <div className="flex items-center">
@@ -1008,8 +1001,7 @@ export default function DashboardLayout({ children }) {
                 </button>
               </div>
           </div>
-        </dialog>
-      )}
+      </Drawer>
 
       {creditsOpen && (
         <Suspense fallback={null}>

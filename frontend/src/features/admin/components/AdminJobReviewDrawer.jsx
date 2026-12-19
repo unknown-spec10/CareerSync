@@ -2,9 +2,9 @@ import { useId } from 'react'
 import { Check, ExternalLink, ShieldAlert, X } from 'lucide-react'
 import AdminStatusBadge from './AdminStatusBadge'
 import RejectionReasonField from './RejectionReasonField'
+import Drawer from '../../../shared/components/Drawer'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import Spinner from '../../../shared/components/Spinner'
-import { useDialog } from '../../../shared/hooks/useDialog'
 import { formatDate, formatDateTime } from '../utils/formatDate'
 
 const WORK_TYPE_LABELS = {
@@ -109,10 +109,10 @@ const DrawerSkeleton = () => (
 /**
  * Right-hand slide-over review drawer for `/admin/jobs`.
  *
- * Uses native `<dialog className="app-drawer">` via `useDialog` so the browser
- * manages focus containment, top-layer stacking, inert background, Escape
- * dismissal, and focus return to the trigger button. While `actionLoading` is
- * true, every dismissal path (Escape, backdrop click, close button) is blocked.
+ * Uses the shared `Drawer` primitive so the browser manages focus
+ * containment, top-layer stacking, inert background, Escape dismissal, and
+ * focus return to the trigger button. While `actionLoading` is true, every
+ * dismissal path (Escape, backdrop click, close button) is blocked.
  */
 export default function AdminJobReviewDrawer({
   isOpen,
@@ -130,15 +130,6 @@ export default function AdminJobReviewDrawer({
   onClose,
 }) {
   const titleId = useId()
-  const canDismiss = !actionLoading
-  const drawerRef = useDialog({
-    open: Boolean(isOpen),
-    onClose: () => {
-      if (canDismiss) onClose()
-    },
-    lightDismiss: canDismiss,
-    escapeDismiss: canDismiss,
-  })
 
   if (!isOpen) return null
 
@@ -166,11 +157,11 @@ export default function AdminJobReviewDrawer({
     Boolean(job.reviewed_by_email)
 
   return (
-    <dialog
-      ref={drawerRef}
-      className="app-drawer"
-      aria-labelledby={titleId}
-      closedby={canDismiss ? 'any' : 'none'}
+    <Drawer
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy={titleId}
+      canDismiss={!actionLoading}
     >
       <div className="flex h-full min-h-0 flex-col bg-surface-overlay">
         {/* Pinned Header */}
@@ -399,6 +390,6 @@ export default function AdminJobReviewDrawer({
           </div>
         )}
       </div>
-    </dialog>
+    </Drawer>
   )
 }
