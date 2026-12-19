@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
+import { CACHE_KEYS, invalidate } from '../../../shared/hooks/useCachedQuery'
 import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -182,6 +183,7 @@ export default function ApplyReviewModal({
         )
         onUploadIdChange?.(String(created.id))
         onResumeGenerated?.(created)
+        invalidate(CACHE_KEYS.studentResumes)
       }
     } catch (err) {
       setGenerateError(getApiError(err, 'Could not generate a PDF resume from your profile.'))

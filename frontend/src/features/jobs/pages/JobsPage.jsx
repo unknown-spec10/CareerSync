@@ -309,7 +309,7 @@ export default function JobsPage() {
   }, [applicationsData])
 
   const { resumes, selectedUploadId, setSelectedUploadId, refresh: refreshResumes, addResume } = useStudentResumes({
-    enabled: isStudent && !needsResume,
+    enabled: isStudent && !needsResume && Boolean(applyReviewJob),
   })
 
   useEffect(() => {

@@ -2340,4 +2340,51 @@ describe('JobsPage — job listing & application contract', () => {
     expect(modalOutline.some((h) => h.level === 4 && h.text === 'Team Context')).toBe(true)
     expect(modalOutline.some((h) => h.level === 5 && h.text === 'Responsibilities')).toBe(true)
   })
+
+  it('defers GET /api/student/resumes until ApplyReviewModal opens and reuses the cached list', async () => {
+    const resumes = [
+      { id: 10, label: 'Backend CV', is_primary: false },
+      { id: 42, label: 'Primary CV', is_primary: true },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/student/resumes') {
+        return Promise.resolve({ data: { resumes, max_resumes: 10 } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const countResumeGets = () =>
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resumes').length
+
+    renderJobs()
+    await screen.findByText('React Developer')
+    expect(countResumeGets()).toBe(0)
+
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await waitFor(() => expect(countResumeGets()).toBe(1))
+
+    // Closing and reopening the modal within TTL reuses the cached resumes entry.
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
+    await screen.findByRole('button', { name: /submit application/i })
+    expect(countResumeGets()).toBe(1)
+  })
 })

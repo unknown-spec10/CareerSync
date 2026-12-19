@@ -228,6 +228,7 @@ export default function StudentDashboard() {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
       const generated = response?.data?.generated_resume
+      invalidate(CACHE_KEYS.studentResumes)
       toast.success(
         generated
           ? 'LinkedIn profile imported and primary PDF resume created!'
