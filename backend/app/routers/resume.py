@@ -71,6 +71,7 @@ from .deps import (
     rate_limit,
     resolve_applicant,
     validate_file_size,
+    validate_file_size_sync,
 )
 
 logger = logging.getLogger(__name__)
@@ -325,7 +326,7 @@ def _merge_linkedin_normalized(
 
 
 @router.post("/api/student/resumes/import-linkedin", response_model=LinkedInImportResponse)
-async def import_linkedin_pdf(
+def import_linkedin_pdf(
     request: Request,
     file: Annotated[UploadFile, File()],
     current_user: Annotated[User, Depends(require_role("student"))],
@@ -357,9 +358,9 @@ async def import_linkedin_pdf(
             detail="LinkedIn import only supports PDF files exported from LinkedIn.",
         )
 
-    await validate_file_size(file, MAX_FILE_SIZE_MB)
+    validate_file_size_sync(file, MAX_FILE_SIZE_MB)
 
-    content = await file.read()
+    content = file.file.read()
     rejection = _sniff_resume(content, ".pdf")
     if rejection:
         raise HTTPException(
@@ -375,7 +376,7 @@ async def import_linkedin_pdf(
         )
 
     try:
-        imported_normalized = await asyncio.to_thread(parse_linkedin_pdf_bytes, content)
+        imported_normalized = parse_linkedin_pdf_bytes(content)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -479,6 +480,7 @@ async def import_linkedin_pdf(
         ensure_applicant_embeddings(applicant, db)
         db.commit()
     except Exception as exc:  # noqa: BLE001
+        db.rollback()
         logger.warning("Embedding refresh after LinkedIn import failed: %s", exc)
 
     generated_item = None
@@ -488,16 +490,17 @@ async def import_linkedin_pdf(
             "email": (user.email or "").strip(),
             "phone": (user.phone or "").strip(),
         }
-        pdf_bytes = await asyncio.to_thread(
-            generate_resume_pdf,
-            parsed,
+        normalized_snapshot = (
+            copy.deepcopy(parsed.normalized) if isinstance(parsed.normalized, dict) else {}
+        )
+        pdf_bytes = generate_resume_pdf(
+            normalized_snapshot,
             template=resolved_template,
             fallback_personal=fallback_personal,
         )
         resolved_label = (label or "").strip() or "LinkedIn Imported Resume"
         try:
-            upload = await asyncio.to_thread(
-                store_generated_resume,
+            upload = store_generated_resume(
                 db=db,
                 applicant=applicant,
                 pdf_bytes=pdf_bytes,
