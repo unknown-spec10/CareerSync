@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -61,7 +61,7 @@ def pooled_env(tmp_path, monkeypatch):
     seed_db.commit()
     seed_live_problems(seed_db)
 
-    problem = seed_db.query(LiveProblem).first()
+    problem = seed_db.scalars(select(LiveProblem)).first()
     assert problem is not None
     session_id = "pool-session-1"
     seed_db.add(
@@ -153,9 +153,11 @@ def test_execute_releases_db_session_before_runner_call(pooled_env, monkeypatch)
         assert stored.notepad["execution_state"]["total_runs"] == 1
         assert stored.notepad["execution_state"]["consecutive_failures"] == 0
         assert (
-            verify_db.query(LiveSessionEvent)
-            .filter_by(session_id=session_id, type="CODE_RUN")
-            .count()
+            verify_db.scalar(
+                select(func.count())
+                .select_from(LiveSessionEvent)
+                .filter_by(session_id=session_id, type="CODE_RUN")
+            )
             == 1
         )
     finally:
@@ -197,9 +199,11 @@ def test_execute_runner_error_returns_502_without_holding_db_or_mutating_notepad
         assert stored is not None
         assert stored.notepad.get("execution_state", {}).get("total_runs", 0) == 0
         assert (
-            verify_db.query(LiveSessionEvent)
-            .filter_by(session_id=session_id, type="CODE_RUN")
-            .count()
+            verify_db.scalar(
+                select(func.count())
+                .select_from(LiveSessionEvent)
+                .filter_by(session_id=session_id, type="CODE_RUN")
+            )
             == 0
         )
     finally:

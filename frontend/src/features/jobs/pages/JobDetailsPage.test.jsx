@@ -3,13 +3,14 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useNavigate, useSearchParams } from 'react-router-dom'
 import JobDetailsPage from './JobDetailsPage'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const jobPayload = {
   job: {
@@ -199,7 +200,7 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     expect(screen.queryByText('Backend Developer')).not.toBeInTheDocument()
   })
 
-  it('keeps the current job match state when the previous job profile read arrives late', async () => {
+  it('reuses the shared profile read across job navigation and discards stale responses after invalidate', async () => {
     seedStudentSession()
     const profiles = [deferred(), deferred()]
     let profileCalls = 0
@@ -227,13 +228,21 @@ describe('JobDetailsPage — the job read does not wait on the skills profile', 
     await screen.findByText('Backend Developer')
     await userEvent.click(screen.getByRole('button', { name: 'go to job 2' }))
     expect(await screen.findByText('Data Analyst')).toBeInTheDocument()
+    // Navigating to job 2 reuses the single in-flight shared profile read.
+    expect(profileCalls).toBe(1)
+
+    // Invalidating the shared profile starts a fresher read; the stale first
+    // read resolving late must not overwrite the newer skills.
+    act(() => {
+      invalidate(CACHE_KEYS.studentProfile)
+    })
+    await waitFor(() => expect(profileCalls).toBe(2))
 
     await act(async () => {
       profiles[1].resolve({ data: { skills: [{ name: 'React' }] } })
     })
     expect(await screen.findByText('1 / 1 Matched')).toBeInTheDocument()
 
-    // Job 1's profile (Vue) lands late: it belongs to the job the user left.
     await act(async () => {
       profiles[0].resolve({ data: { skills: [{ name: 'Vue' }] } })
     })
@@ -718,5 +727,82 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(rightColumn.contains(learningPathBtn)).toBe(true)
     expect(leftRail.contains(interviewBtn)).toBe(false)
     expect(leftRail.contains(learningPathBtn)).toBe(false)
+  })
+
+  it('maintains sequential heading levels when rendering markdown headings inside JobDescription', async () => {
+    const markdownPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        description: '# Overview\n\n## Team Context\n\n### Responsibilities\n- Maintain APIs',
+      },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: markdownPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderDetails()
+    await screen.findByRole('heading', { level: 1, name: 'Backend Developer' })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Job Description')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Overview')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Team Context')).toBe(true)
+    expect(outline.some((h) => h.level === 4 && h.text === 'Responsibilities')).toBe(true)
+  })
+
+  it('defers GET /api/student/resumes until ApplyReviewModal opens on JobDetailsPage', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [{ name: 'React' }] } })
+      if (url === '/api/student/resumes') {
+        return Promise.resolve({
+          data: {
+            resumes: [{ id: 42, label: 'Primary CV', is_primary: true }],
+            max_resumes: 10,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const countResumeGets = () =>
+      api.get.mock.calls.filter(([url]) => url === '/api/student/resumes').length
+
+    renderDetails()
+    const applyBtn = await screen.findByRole('button', { name: /apply for this position/i })
+    expect(countResumeGets()).toBe(0)
+
+    await userEvent.click(applyBtn)
+    await waitFor(() => expect(countResumeGets()).toBe(1))
+  })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in employers', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 9, email: 'hr@example.com', role: 'employer' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
+  })
+
+  it('replaces Apply for this Position with a read-only notice for signed-in admins', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 10, email: 'admin@example.com', role: 'admin' }))
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: jobPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
   })
 })

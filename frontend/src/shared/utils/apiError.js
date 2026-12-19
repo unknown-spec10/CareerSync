@@ -54,4 +54,44 @@ export const getApiError = (err, fallback = 'Something went wrong') => {
   return fallback
 }
 
+const isBlob = (value) => typeof Blob !== 'undefined' && value instanceof Blob
+
+/**
+ * Async counterpart to `getApiError` for requests configured with
+ * `responseType: 'blob'`. Reads JSON or plain-text error bodies out of a Blob
+ * and delegates normalisation to `getApiError`.
+ */
+export const getApiErrorAsync = async (err, fallback = 'Something went wrong') => {
+  if (!err) return fallback
+
+  const data = err.response?.data
+  if (!isBlob(data)) return getApiError(err, fallback)
+
+  let rawText = ''
+  try {
+    if (typeof data.text === 'function') {
+      rawText = await data.text()
+    } else if (typeof Response !== 'undefined') {
+      rawText = await new Response(data).text()
+    }
+  } catch {
+    return fallback
+  }
+
+  const trimmed = rawText.trim()
+  if (!trimmed) return fallback
+
+  let parsed = trimmed
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    // Plain-text error payload: let getApiError return the trimmed string.
+  }
+
+  return getApiError(
+    { ...err, response: { ...err.response, data: parsed } },
+    fallback
+  )
+}
+
 export default getApiError

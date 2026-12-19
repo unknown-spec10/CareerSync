@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -96,9 +96,9 @@ def test_charge_for_success_spends_once_and_returns_none(db):
     assert result is None
     db.refresh(account)
     assert account.current_credits == 6
-    transaction = (
-        db.query(CreditTransaction).filter_by(account_id=account.id, transaction_type="spend").one()
-    )
+    transaction = db.scalars(
+        select(CreditTransaction).filter_by(account_id=account.id, transaction_type="spend")
+    ).one()
     assert transaction.amount == -4
     assert transaction.reference_type == "interview_session"
 
@@ -144,7 +144,7 @@ def test_cooldown_state_reports_window_expiry_and_absence(db):
     assert in_cooldown is True
     assert expires_at == fresh + datetime.timedelta(hours=24)
 
-    db.query(JobRecommendation).delete()
+    db.execute(delete(JobRecommendation))
     stale = utcnow() - datetime.timedelta(hours=25)
     db.add(
         JobRecommendation(
@@ -157,7 +157,7 @@ def test_cooldown_state_reports_window_expiry_and_absence(db):
     db.commit()
     assert cooldown_state(applicant.id, db) == (stale, False, None)
 
-    db.query(JobRecommendation).delete()
+    db.execute(delete(JobRecommendation))
     db.commit()
     assert cooldown_state(applicant.id, db) == (None, False, None)
 

@@ -64,7 +64,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `frontend/src/features/interview/components/Interview.jsx` | Workspace (statement/editor/drawer/sidebar, end dialog) |
 | `frontend/src/features/interview/components/ScratchpadPane.jsx` | Discussion/behavioral notes pane: same 20 s `CODE_SNAPSHOT` plumbing with `language: "notes"`, no Monaco (behavioral calls it Story notes) |
 | `frontend/src/features/interview/components/Lobby.jsx`, `Evaluating.jsx` | Lobby guards Start on the `/active` check, re-syncs reused sessions/stale abandons; `Evaluating` polls sequentially, treats 401 as owned by the global redirect, and renders terminal 4xx recovery |
-| `frontend/src/features/interview/components/Debrief.jsx`, `frontend/src/features/interview/utils/debriefExport.js` | Mode-aware rubric labels, Reference tab (language switch/side-by-side compare/copy/export) for coding/discussion only, and behavioral suppression of curated references |
+| `frontend/src/features/interview/components/Debrief.jsx`, `frontend/src/features/interview/utils/debriefExport.js` | Mode-aware rubric labels, Reference tab (language switch/side-by-side compare/copy/export, plus the lazy `DebriefWhiteboardViewer` with a Diagram/Notes artifact switcher for discussion model-architecture comparison) for coding/discussion only, and behavioral suppression of curated references; Debrief uses `downloadBlob` for Markdown export and `useCopyStatus`/LiveRegion for copy feedback |
 | `frontend/src/features/interview/components/EditorPane.jsx` | Self-hosted Monaco pane (lazy chunk; bundled instance + worker, no CDN) |
 | `frontend/src/features/interview/audio/ttsAdapter.js` | Phase 1 TTS seam: `speechSynthesis` sentence playback (Kokoro later) |
 
@@ -204,7 +204,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
     (transcript, phase, remaining clock, mode, role, active-language code or
     scratchpad, copilot log); `/sessions` reuses paused sessions and the lobby
     only calls `/start` for a newly CREATED one so Start never 409s on a paused
-    session. `GET /{session_id}` hydrates the exact owned session with the same
+    session. The lobby shows a reuse-only informational banner for a still-CREATED paid session (no Abandon control; Start reuses it with `0 extra credits` copy), while ACTIVE/PAUSED sessions keep the warning banner and Abandon action because abandoning discards the paid session without a refund. `GET /{session_id}` hydrates the exact owned session with the same
     payload as `/active` (404 unknown id before 403 ownership); the workspace
     uses it to restore the route's session, routes evaluating/ready sessions to
     the results page, shows retry on transient failures and an honest unavailable

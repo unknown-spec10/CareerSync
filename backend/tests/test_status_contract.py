@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -224,7 +224,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -510,11 +510,9 @@ def test_lost_apply_insert_race_returns_409_and_leaves_one_row(env, monkeypatch)
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == "You have already applied to this job"
 
-    rows = (
-        db.query(JobApplication)
-        .filter_by(applicant_id=env["student"].id, job_id=env["other_job"].id)
-        .all()
-    )
+    rows = db.scalars(
+        select(JobApplication).filter_by(applicant_id=env["student"].id, job_id=env["other_job"].id)
+    ).all()
     assert len(rows) == 1, "the losing insert must roll back, leaving the winner's row"
     assert rows[0].id == winner["row"].id
 

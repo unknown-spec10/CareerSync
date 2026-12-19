@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -375,9 +375,9 @@ def _variant_rows(factory, applicant_id: int) -> list:
     with factory() as db:
         return [
             row.embedding_model
-            for row in db.query(ApplicantEmbedding)
-            .filter(ApplicantEmbedding.applicant_id == applicant_id)
-            .all()
+            for row in db.scalars(
+                select(ApplicantEmbedding).where(ApplicantEmbedding.applicant_id == applicant_id)
+            ).all()
         ]
 
 
@@ -466,14 +466,12 @@ def test_cached_raw_read_returns_the_requested_variant(variant_db):
     assert document != skills
 
     # Make the skills row the newest one: a latest-row read would answer with it.
-    skills_row = (
-        db.query(ApplicantEmbedding)
-        .filter(
+    skills_row = db.scalars(
+        select(ApplicantEmbedding).where(
             ApplicantEmbedding.applicant_id == applicant.id,
             ApplicantEmbedding.embedding_model == "_skills",
         )
-        .one()
-    )
+    ).one()
     skills_row.updated_at = utcnow() + datetime.timedelta(hours=1)
     db.commit()
 
@@ -497,18 +495,8 @@ def test_offline_explanation_does_not_read_the_applicant_vector():
     job = MagicMock()
     job.required_skills = [{"name": "Python"}, {"name": "React"}]
 
-    session = MagicMock()
-    session.query.side_effect = AssertionError("offline explanation queried the database")
-    session.scalars.side_effect = AssertionError("offline explanation queried the database")
-    session.scalar.side_effect = AssertionError("offline explanation queried the database")
-    session.execute.side_effect = AssertionError("offline explanation queried the database")
+    text = _offline_explanation_with_embeddings(applicant, job)
 
-    text = _offline_explanation_with_embeddings(applicant, job, db=session)
-
-    session.query.assert_not_called()
-    session.scalars.assert_not_called()
-    session.scalar.assert_not_called()
-    session.execute.assert_not_called()
     assert "Python" in text and "React" in text
 
 
@@ -684,7 +672,7 @@ def test_rank_candidates_batch_preload_query_and_commit_counts(ranking_sqlite):
     assert single_spy.call_count == 0
     assert len(cold_ranked) == 10
     assert all(breakdown["embedding_fallback"] is False for _, breakdown, _ in cold_ranked)
-    assert db.query(JobEmbeddingsCache).count() == 20
+    assert db.scalar(select(func.count()).select_from(JobEmbeddingsCache)) == 20
 
     # --- Warm cache run (fresh RankingContext / fresh Embedder) ---
     ranking_sqlite.statements.clear()
@@ -753,7 +741,7 @@ def test_rank_candidates_score_parity_with_unbatched_scoring(ranking_sqlite):
     unbatched.sort(key=lambda x: x[2], reverse=True)
 
     # Clear job cache and run batched rank_candidates from cold cache.
-    db.query(JobEmbeddingsCache).delete()
+    db.execute(delete(JobEmbeddingsCache))
     db.commit()
 
     batched = rank_candidates(applicant, candidates, db, interview_score=None)
@@ -820,14 +808,11 @@ def test_rank_candidates_preload_replaces_stale_1536_dim_rows(ranking_sqlite):
     ranked = rank_candidates(applicant, candidates, db, interview_score=None)
 
     assert all(breakdown["embedding_fallback"] is False for _, breakdown, _ in ranked)
-    refreshed = (
-        db.query(JobEmbeddingsCache)
-        .filter(
-            JobEmbeddingsCache.job_id == stale_job.id,
-            JobEmbeddingsCache.source_hash == stale_hash,
+    refreshed = db.scalars(
+        select(JobEmbeddingsCache).where(
+            JobEmbeddingsCache.job_id == stale_job.id, JobEmbeddingsCache.source_hash == stale_hash
         )
-        .one()
-    )
+    ).one()
     assert len(refreshed.embedding) == EMBEDDING_DIM
 
 

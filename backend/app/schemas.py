@@ -2,7 +2,7 @@
 Pydantic models for API request/response schemas
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -429,6 +429,83 @@ class LearningPathTitleUpdate(BaseModel):
         return cleaned
 
 
+_CANONICAL_STUDY_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_STUDY_DAY_ALIASES: dict[str, str] = {
+    "mon": "mon",
+    "monday": "mon",
+    "tue": "tue",
+    "tues": "tue",
+    "tuesday": "tue",
+    "wed": "wed",
+    "wednesday": "wed",
+    "thu": "thu",
+    "thur": "thu",
+    "thurs": "thu",
+    "thursday": "thu",
+    "fri": "fri",
+    "friday": "fri",
+    "sat": "sat",
+    "saturday": "sat",
+    "sun": "sun",
+    "sunday": "sun",
+}
+
+
+def _normalize_study_days(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    normalized: set[str] = set()
+    for raw in value:
+        token = str(raw or "").strip().lower()
+        if not token:
+            continue
+        canonical = _STUDY_DAY_ALIASES.get(token)
+        if canonical is None:
+            raise ValueError(f"Unsupported study day: {raw!r}")
+        normalized.add(canonical)
+    if not normalized:
+        return None
+    return [day for day in _CANONICAL_STUDY_DAYS if day in normalized]
+
+
+def _validate_target_completion_date(value: date | None) -> date | None:
+    if value is not None and value < datetime.now(UTC).date():
+        raise ValueError("Target completion date cannot be in the past")
+    return value
+
+
+class LearningPathScheduleUpdate(BaseModel):
+    """Set or update target completion date, preferred study days, and weekly study hours."""
+
+    target_completion_date: date | None = None
+    weekly_study_hours: int | None = Field(None, ge=1, le=60)
+    preferred_study_days: list[str] | None = None
+
+    @field_validator("target_completion_date")
+    @classmethod
+    def _validate_target_date(cls, value: date | None) -> date | None:
+        return _validate_target_completion_date(value)
+
+    @field_validator("preferred_study_days")
+    @classmethod
+    def _validate_study_days(cls, value: list[str] | None) -> list[str] | None:
+        return _normalize_study_days(value)
+
+
+class MatchedInterviewSkill(BaseModel):
+    """Live mock interview scenario matched deterministically to a learning path skill."""
+
+    skill: str
+    level: str | None = None
+    problem_slug: str
+    problem_title: str
+    mode: str
+    difficulty: str
+    duration_sec: int
+    matched_skills: list[str] = Field(default_factory=list)
+    verified: bool = False
+
+
 class LearningPathGenerateRequest(BaseModel):
     """Request payload for standalone learning path generation (manual or job mode)."""
 
@@ -437,6 +514,19 @@ class LearningPathGenerateRequest(BaseModel):
     experience_level: Literal["junior", "mid-level", "senior"] | None = None
     focus_skills: list[str] | None = None
     idempotency_key: str | None = Field(None, max_length=128)
+    target_completion_date: date | None = None
+    weekly_study_hours: int | None = Field(None, ge=1, le=60)
+    preferred_study_days: list[str] | None = None
+
+    @field_validator("target_completion_date")
+    @classmethod
+    def _validate_target_date(cls, value: date | None) -> date | None:
+        return _validate_target_completion_date(value)
+
+    @field_validator("preferred_study_days")
+    @classmethod
+    def _validate_preferred_study_days(cls, value: list[str] | None) -> list[str] | None:
+        return _normalize_study_days(value)
 
     @field_validator("idempotency_key")
     @classmethod
@@ -507,6 +597,12 @@ class LearningPathResponse(BaseModel):
     status: str
     progress_percentage: float
     completed_items: list[str] = Field(default_factory=list)
+    target_completion_date: date | None = None
+    weekly_study_hours: int | None = None
+    preferred_study_days: list[str] | None = None
+    pacing_status: Literal["on_track", "behind", "ahead"] | None = None
+    milestone_due_dates: dict[str, str] = Field(default_factory=dict)
+    matched_interviews: list[MatchedInterviewSkill] = Field(default_factory=list)
     # Soft-delete bookkeeping is on the row, not inside `skill_gaps`. The list page
     # splits active vs. trash on these and computes the 30-day countdown from
     # `deleted_at`.
@@ -690,6 +786,16 @@ class StudentProfileResponse(BaseModel):
     recommendations_refresh_needed: bool = False
 
 
+VALID_RESUME_SECTION_KEYS = (
+    "summary",
+    "skills",
+    "experience",
+    "projects",
+    "education",
+    "certifications",
+)
+
+
 class ResumeGenerateOverrides(BaseModel):
     """Optional per-version section overrides for tailored PDF generation."""
 
@@ -700,8 +806,38 @@ class ResumeGenerateOverrides(BaseModel):
     experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
     projects: list[dict[str, Any]] | None = Field(None, max_length=30)
     certifications: list[str | dict[str, Any]] | None = Field(None, max_length=30)
+    section_order: list[str] | None = Field(None, max_length=6)
 
-    @field_validator("skills", "projects", "certifications")
+    @field_validator("section_order")
+    @classmethod
+    def _validate_section_order(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        allowed = set(VALID_RESUME_SECTION_KEYS)
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw_key in value:
+            key = str(raw_key or "").strip().lower()
+            if key not in allowed:
+                raise ValueError(
+                    f"Unsupported section '{raw_key}'. Must be one of: "
+                    f"{', '.join(VALID_RESUME_SECTION_KEYS)}"
+                )
+            if key in seen:
+                raise ValueError(f"Duplicate section '{key}' in section_order")
+            seen.add(key)
+            cleaned.append(key)
+        return cleaned
+
+    @field_validator(
+        "personal",
+        "skills",
+        "education",
+        "experience",
+        "projects",
+        "certifications",
+        mode="before",
+    )
     @classmethod
     def _bound_override_items(cls, value):
         if value is None:

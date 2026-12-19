@@ -11,6 +11,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import ResetPasswordPage from './ResetPasswordPage'
 
 function resetRoutes() {
@@ -203,12 +204,16 @@ describe('ResetPasswordPage — code + new password contract', () => {
   it('shows the success panel and navigates to /login', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({ data: {} })
-    renderReset()
+    const { container } = renderReset()
+    expectSequentialHeadings(container)
 
     await fillReset(user)
     await user.click(submitButton())
 
-    expect(await screen.findByRole('heading', { name: /password reset successful/i })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /password reset successful/i })
+    ).toBeInTheDocument()
+    expectSequentialHeadings(container)
     expect(screen.getByText(/your password has been updated successfully/i)).toBeInTheDocument()
     expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -63,7 +63,7 @@ def fixture_client(db_session):
             pass
 
     def override_get_current_user():
-        return db_session.query(User).filter(User.id == 1001).first()
+        return db_session.scalars(select(User).where(User.id == 1001)).first()
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user
@@ -81,8 +81,8 @@ def _read_persisted_profile():
     """
     fresh = TestingSessionLocal()
     try:
-        user = fresh.query(User).filter(User.id == 1001).one()
-        applicant = fresh.query(Applicant).filter(Applicant.user_id == 1001).one()
+        user = fresh.scalars(select(User).where(User.id == 1001)).one()
+        applicant = fresh.scalars(select(Applicant).where(Applicant.user_id == 1001)).one()
         return user.name, user.phone, applicant.location_city
     finally:
         fresh.close()
@@ -92,7 +92,7 @@ def test_update_profile_name_only_still_works(client, db_session):
     """Backward compat: legacy {"name": ...} clients keep working."""
     response = client.patch("/api/auth/profile", json={"name": "New Name"})
     assert response.status_code == 200
-    assert db_session.query(User).filter(User.id == 1001).first().name == "New Name"
+    assert db_session.scalars(select(User).where(User.id == 1001)).first().name == "New Name"
 
 
 def test_update_profile_persists_phone_and_location(client, db_session):
@@ -101,8 +101,8 @@ def test_update_profile_persists_phone_and_location(client, db_session):
         json={"name": "New Name", "phone": "+911234567890", "location": "Bengaluru"},
     )
     assert response.status_code == 200
-    user = db_session.query(User).filter(User.id == 1001).first()
-    applicant = db_session.query(Applicant).filter(Applicant.user_id == 1001).first()
+    user = db_session.scalars(select(User).where(User.id == 1001)).first()
+    applicant = db_session.scalars(select(Applicant).where(Applicant.user_id == 1001)).first()
     assert user.phone == "+911234567890"
     assert applicant.location_city == "Bengaluru"
     assert user.name == "New Name"
@@ -110,7 +110,7 @@ def test_update_profile_persists_phone_and_location(client, db_session):
 
 def test_update_profile_omitted_fields_untouched(client, db_session):
     client.patch("/api/auth/profile", json={"phone": "+919999999999"})
-    user = db_session.query(User).filter(User.id == 1001).first()
+    user = db_session.scalars(select(User).where(User.id == 1001)).first()
     assert user.phone == "+919999999999"
     assert user.name == "Old Name"
 

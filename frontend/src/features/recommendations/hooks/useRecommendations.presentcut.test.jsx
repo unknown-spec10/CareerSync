@@ -12,7 +12,7 @@ vi.mock('../../../shared/utils/secureStorage', () => ({
 
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
+import { clearQueryCache, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() }
 
@@ -111,8 +111,16 @@ describe('useRecommendations — presentation cut', () => {
     const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
 
     await waitFor(() => expect(profileResolvers).toHaveLength(1))
+    // Re-running fetchRecommendations reuses the shared in-flight profile read.
     await act(async () => {
       result.current.fetchRecommendations()
+    })
+    expect(profileResolvers).toHaveLength(1)
+
+    // Invalidating the shared profile starts a fresher read whose result wins
+    // even if the stale first read resolves later.
+    act(() => {
+      invalidate(CACHE_KEYS.studentProfile)
     })
     await waitFor(() => expect(profileResolvers).toHaveLength(2))
 
@@ -358,6 +366,55 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.rawRecommendations.map((r) => r.job.id)).toEqual([1])
     })
 
+    it('retries previously failed enrichment cache reads on the next fetch pass', async () => {
+      let profileFails = true
+      let applicantFails = true
+      api.get.mockImplementation((url) => {
+        if (url === '/api/student/applicant') {
+          return applicantFails
+            ? Promise.reject({ response: { status: 500, data: { detail: 'applicant down' } } })
+            : Promise.resolve({ data: { id: 7, location_city: 'Mumbai' } })
+        }
+        if (url === '/api/student/profile') {
+          return profileFails
+            ? Promise.reject({ response: { status: 500, data: { detail: 'profile down' } } })
+            : Promise.resolve({
+                data: { skills: [{ name: 'Python' }], personal_info: { location: 'Pune, IN' } },
+              })
+        }
+        if (url.startsWith('/api/recommendations/')) {
+          return Promise.resolve({ data: { recommended: [rec(1)], more_matches: [], total: 1 } })
+        }
+        if (url === '/api/credits/balance') {
+          return Promise.resolve({ data: { current_credits: 50 } })
+        }
+        return Promise.reject(new Error(`unexpected GET ${url}`))
+      })
+
+      const { result } = renderHook(() => useRecommendations({ enabled: true, toast }))
+      await waitFor(() => expect(result.current.rawRecommendations).toHaveLength(1))
+      await waitFor(() =>
+        expect(api.get.mock.calls.filter(([url]) => url === '/api/student/profile')).toHaveLength(1)
+      )
+      expect(result.current.candidateSkills).toEqual([])
+      expect(result.current.candidateCity).toBe('')
+
+      profileFails = false
+      applicantFails = false
+      await act(async () => {
+        await result.current.fetchRecommendations()
+      })
+
+      await waitFor(() => expect(result.current.candidateSkills).toEqual(['python']))
+      expect(result.current.candidateCity).toBe('mumbai')
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/profile')
+      ).toHaveLength(2)
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/applicant')
+      ).toHaveLength(2)
+    })
+
     it('keeps the recommendations when only the profile enrichment read fails', async () => {
       api.get.mockImplementation((url) => {
         if (url === '/api/student/applicant') {
@@ -384,7 +441,7 @@ describe('useRecommendations — presentation cut', () => {
       expect(result.current.fetchError).toBeNull()
       expect(result.current.candidateSkills).toEqual([])
       expect(console.error).toHaveBeenCalledWith(
-        'Error fetching student profile details:',
+        'Shared API read failed:',
         expect.anything()
       )
     })

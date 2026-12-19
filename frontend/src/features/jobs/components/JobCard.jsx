@@ -11,6 +11,7 @@ import {
   Send,
   Check,
   Bookmark,
+  Lock,
   X
 } from 'lucide-react'
 import { checkSkillMatch, normalizeMatchScore } from '../../../shared/utils/skillMatch'
@@ -44,6 +45,7 @@ const JobCard = React.memo(({
   isApplying,
   isSaved = false,
   isTriageBusy = false,
+  canApply = true,
   showApplicantFeatures,
   onApply,
   onOpenDetails,
@@ -214,7 +216,9 @@ const JobCard = React.memo(({
 
       {job.description && (
         <div className="text-xs sm:text-sm text-ink-muted leading-relaxed mb-6 bg-surface-sunken rounded-card p-3 border border-hairline">
-          <JobDescription preview>{job.description}</JobDescription>
+          <JobDescription preview baseHeadingLevel={Math.min(6, headingLevel + 1)}>
+            {job.description}
+          </JobDescription>
         </div>
       )}
 
@@ -228,15 +232,20 @@ const JobCard = React.memo(({
         </div>
       )}
 
-      <div className="mt-auto pt-4 border-t border-hairline flex gap-2 w-full">
+      <div className={`mt-auto pt-4 border-t border-hairline flex gap-2 w-full ${canApply ? '' : 'items-center justify-between'}`}>
         <button type="button"
           onClick={handleOpenDetails}
-          className="app-btn-secondary app-btn-sm inline-flex flex-1 items-center justify-center gap-2 active:scale-95 duration-200"
+          className={`app-btn-secondary app-btn-sm inline-flex items-center justify-center gap-2 active:scale-95 duration-200 ${canApply ? 'flex-1' : 'shrink-0'}`}
         >
           <span>Quick View</span>
         </button>
 
-        {isApplied ? (
+        {!canApply ? (
+          <span className="inline-flex h-9 shrink-0 cursor-default select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-pill border border-hairline bg-surface-sunken px-3 text-xs font-medium text-ink-muted">
+            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Student accounts only</span>
+          </span>
+        ) : isApplied ? (
           <button type="button"
             disabled
             className="inline-flex h-9 flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-card border border-success/25 bg-success/10 px-3 text-xs font-bold text-success-ink"

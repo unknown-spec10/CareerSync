@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Code, FileText, Mic, MicOff, Pause, PenLine, Play, Shapes, User, Bot, Volume2, VolumeX, WifiOff, X } from 'lucide-react'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import ScrollableRegion from '../../../shared/components/ScrollableRegion'
-import ErrorNotice from '../../../shared/components/ErrorNotice'
+import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import StatusBanner from '../../../shared/components/StatusBanner'
 import { getApiError } from '../../../shared/utils/apiError'
@@ -383,7 +383,6 @@ export default function Interview({
   const [ending, setEnding] = useState(false)
   const [endError, setEndError] = useState('')
   const [pausedBannerDismissed, setPausedBannerDismissed] = useState(false)
-  const endDialogRef = useRef(null)
   const wrapUpOpenedRef = useRef(false)
   const workspaceContainerRef = useRef(null)
   const pauseDialogRef = useRef(null)
@@ -464,23 +463,11 @@ export default function Interview({
     }
   }, [])
 
-  useEffect(() => {
-    if (!isReadyWorkspace || !showEndModal) return
-    const el = endDialogRef.current
-    if (el && !el.open) el.showModal()
-  }, [isReadyWorkspace, showEndModal])
-
-  useEffect(() => {
-    if (!isReadyWorkspace) return
-    const el = endDialogRef.current
-    if (!el) return
-    const onClose = () => {
-      setShowEndModal(false)
-      setEndError('')
-    }
-    el.addEventListener('close', onClose)
-    return () => el.removeEventListener('close', onClose)
-  }, [isReadyWorkspace])
+  const handleCloseEndModal = useCallback(() => {
+    if (ending) return
+    setShowEndModal(false)
+    setEndError('')
+  }, [ending])
 
   const onConfirmEnd = async () => {
     if (ending) return
@@ -488,7 +475,8 @@ export default function Interview({
     setEndError('')
     try {
       const endedSessionId = await iv.endInterview()
-      endDialogRef.current?.close()
+      setShowEndModal(false)
+      setEndError('')
       onEnded?.(endedSessionId)
     } catch (err) {
       setEndError(
@@ -1133,9 +1121,11 @@ export default function Interview({
                   >
                     <WhiteboardPane
                       key={iv.session.session_id}
-                      sceneJson={iv.whiteboardScene || ''}
+                      sceneJson={iv.getWhiteboardScene ? '' : iv.whiteboardScene || ''}
+                      getSceneJson={iv.getWhiteboardScene}
+                      registerFlush={iv.registerWhiteboardFlush}
                       onChange={iv.onWhiteboardChange}
-                      disabled={isPaused || isWrapUp}
+                      disabled={isLocked}
                     />
                   </Suspense>
                 </TabPanel>
@@ -1159,6 +1149,7 @@ export default function Interview({
                       <Tab
                         key={tab}
                         value={tab}
+                        controls={drawerOpen ? undefined : null}
                         className={`h-full px-md border-b-2 font-body text-body transition-colors ${
                           drawerTab === tab ? 'border-primary text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                         }`}
@@ -1371,50 +1362,24 @@ export default function Interview({
         )}
       </div>
 
-      <dialog
-        ref={endDialogRef}
-        aria-labelledby="end-modal-title"
-        onCancel={(e) => {
-          if (ending) e.preventDefault()
-        }}
-        className="rounded-lg border border-hairline bg-surface-raised p-xl shadow-soft-lg w-[min(24rem,calc(100%-2rem))]"
-      >
-        <div className="flex flex-col gap-lg">
-          <div className="flex flex-col gap-xs">
-            <h2 id="end-modal-title" className="font-display text-title-lg text-ink">
-              {isWrapUp ? 'Interview complete' : 'End interview early?'}
-            </h2>
-            <p className="font-body text-body text-ink-muted text-pretty">
-              {isWrapUp
-                ? iv.wrapUpReason === 'time_expired'
-                  ? `Time is up. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
-                  : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
-                : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes and whiteboard go with it.' : behavioral ? 'Your story notes go with it.' : 'Your current code and transcript will be evaluated.'}`}
-            </p>
-          </div>
-          {endError && <ErrorNotice message={endError} />}
-          <div className="flex items-center justify-end gap-sm">
-            <button
-              type="button"
-              disabled={ending}
-              onClick={() => endDialogRef.current?.close()}
-              className="px-md py-sm rounded bg-surface-raised border border-hairline text-ink font-body text-body hover:bg-surface-overlay transition-colors disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={ending}
-              onClick={() => void onConfirmEnd()}
-              className={`px-md py-sm rounded font-body text-body text-white hover:opacity-90 transition-opacity disabled:opacity-60 ${
-                isWrapUp ? 'bg-primary' : 'bg-error'
-              }`}
-            >
-              {ending ? 'Ending…' : endError ? 'Retry End & Evaluate' : 'End & Evaluate'}
-            </button>
-          </div>
-        </div>
-      </dialog>
+      <ConfirmDialog
+        isOpen={showEndModal}
+        onClose={handleCloseEndModal}
+        onConfirm={() => void onConfirmEnd()}
+        title={isWrapUp ? 'Interview complete' : 'End interview early?'}
+        message={
+          isWrapUp
+            ? iv.wrapUpReason === 'time_expired'
+              ? `Time is up. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+              : `The interviewer has wrapped up this session. Submit your ${discussion ? 'scratchpad notes, whiteboard,' : behavioral ? 'story notes' : 'code'} and transcript to generate your debrief and rubric scores.`
+            : `Your transcript will be evaluated. ${discussion ? 'Your scratchpad notes and whiteboard go with it.' : behavioral ? 'Your story notes go with it.' : 'Your current code and transcript will be evaluated.'}`
+        }
+        error={endError}
+        destructive={!isWrapUp}
+        loading={ending}
+        cancelLabel="Cancel"
+        confirmLabel={ending ? 'Ending…' : endError ? 'Retry End & Evaluate' : 'End & Evaluate'}
+      />
     </div>
   )
 }

@@ -1,18 +1,30 @@
+export const RESUME_SECTION_META = {
+  summary: { key: 'summary', label: 'Summary' },
+  skills: { key: 'skills', label: 'Skills' },
+  experience: { key: 'experience', label: 'Experience' },
+  projects: { key: 'projects', label: 'Projects' },
+  education: { key: 'education', label: 'Education' },
+  certifications: { key: 'certifications', label: 'Certifications' },
+}
+
 export const PDF_TEMPLATES = [
   {
     id: 'classic',
     name: 'Classic ATS',
-    description: 'Traditional serif typography with clean rules and standard ATS section order.',
+    description: 'Single-column, traditional parser-friendly layout',
+    defaultSectionOrder: ['summary', 'education', 'experience', 'projects', 'skills', 'certifications'],
   },
   {
     id: 'technical',
     name: 'Technical',
-    description: 'Compact engineering layout highlighting skills and experience near the top.',
+    description: 'Skills-forward layout for engineering roles',
+    defaultSectionOrder: ['summary', 'skills', 'experience', 'projects', 'education', 'certifications'],
   },
   {
     id: 'clean_modern',
     name: 'Clean Modern',
-    description: 'Crisp single-column sans-serif layout with subtle accent section headers.',
+    description: 'Balanced hierarchy with subtle section dividers',
+    defaultSectionOrder: ['summary', 'experience', 'projects', 'skills', 'education', 'certifications'],
   },
 ]
 
@@ -99,6 +111,12 @@ export const STARTER_ROLE_TEMPLATES = [
     ],
   },
 ]
+
+export function isStarterTemplateSummary(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return false
+  return STARTER_ROLE_TEMPLATES.some((tpl) => tpl.summary.trim() === trimmed)
+}
 
 export function getSuggestionTarget(suggestionText) {
   const lower = String(suggestionText || '').toLowerCase()

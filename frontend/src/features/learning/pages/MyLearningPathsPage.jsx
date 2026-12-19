@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
+import { loadStudentApplicant } from '../../../shared/api/queries'
+import { fetchCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, Search, X } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -66,9 +68,12 @@ const MyLearningPathsPage = () => {
 
             if (!resolvedApplicantId) {
                 try {
-                    const profileRes = await api.get('/api/student/applicant')
-                    if (profileRes.data && profileRes.data.id) {
-                        resolvedApplicantId = profileRes.data.id
+                    const applicant = await fetchCachedQuery(
+                        CACHE_KEYS.studentApplicant,
+                        loadStudentApplicant
+                    )
+                    if (applicant && applicant.id) {
+                        resolvedApplicantId = applicant.id
                         secureStorage.setItem('db_applicant_id', String(resolvedApplicantId))
                     }
                 } catch (e) {

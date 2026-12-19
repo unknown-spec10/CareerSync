@@ -61,3 +61,37 @@ describe('Navbar mobile menu', () => {
     expect(panel.className).not.toContain('is-open')
   })
 })
+
+describe('Navbar role-based links', () => {
+  it('shows working Jobs and Account links and Employer badge for signed-in employers', () => {
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify({ id: 2, role: 'employer', email: 'e@example.com' })))
+    try {
+      renderNavbar('/jobs')
+      const jobsLinks = screen.getAllByRole('link', { name: /^jobs$/i })
+      const accountLinks = screen.getAllByRole('link', { name: /^account$/i })
+      expect(jobsLinks.length).toBeGreaterThan(0)
+      expect(accountLinks.length).toBeGreaterThan(0)
+      expect(jobsLinks.every((l) => l.getAttribute('href') === '/jobs')).toBe(true)
+      expect(accountLinks.every((l) => l.getAttribute('href') === '/no-portal')).toBe(true)
+      expect(screen.getByText('Employer')).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: /logout/i }).length).toBeGreaterThan(0)
+    } finally {
+      sessionStorage.clear()
+    }
+  })
+
+  it('shows Admin Dashboard and Jobs links for signed-in admins', () => {
+    sessionStorage.setItem('_secure_user', btoa(JSON.stringify({ id: 9, role: 'admin', email: 'a@example.com' })))
+    try {
+      renderNavbar('/')
+      const adminLinks = screen.getAllByRole('link', { name: /^admin dashboard$/i })
+      const jobsLinks = screen.getAllByRole('link', { name: /^jobs$/i })
+      expect(adminLinks.length).toBeGreaterThan(0)
+      expect(jobsLinks.length).toBeGreaterThan(0)
+      expect(adminLinks.every((l) => l.getAttribute('href') === '/admin/dashboard')).toBe(true)
+      expect(jobsLinks.every((l) => l.getAttribute('href') === '/jobs')).toBe(true)
+    } finally {
+      sessionStorage.clear()
+    }
+  })
+})

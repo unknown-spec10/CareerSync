@@ -3,6 +3,7 @@ import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import MyLearningPathsPage from './MyLearningPathsPage'
+import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
 import { expectSequentialHeadings } from '../../../test/headingOrder'
 
 vi.mock('../../../shared/api/api', () => ({
@@ -53,12 +54,14 @@ const renderPage = () =>
 describe('MyLearningPathsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearQueryCache()
     sessionStorage.clear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
   afterEach(() => {
+    clearQueryCache()
     sessionStorage.clear()
     vi.restoreAllMocks()
   })
@@ -110,6 +113,7 @@ describe('MyLearningPathsPage', () => {
   })
 
   it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
+    seedApplicant()
     api.get.mockRejectedValue({
       response: { status: 404, data: { detail: 'No applicant profile yet' } },
     })
@@ -120,6 +124,18 @@ describe('MyLearningPathsPage', () => {
     expect(alert).toHaveTextContent('No applicant profile yet')
     expect(console.error).not.toHaveBeenCalled()
     expect(console.warn).toHaveBeenCalled()
+  })
+
+  it('shows the missing-profile alert without console.error when /api/student/applicant returns 404', async () => {
+    api.get.mockRejectedValue({
+      response: { status: 404, data: { detail: 'No applicant profile yet' } },
+    })
+
+    renderPage()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/applicant profile could not be found/i)
+    expect(console.error).not.toHaveBeenCalled()
   })
 
   it('does not report an aborted paths read as an error', async () => {

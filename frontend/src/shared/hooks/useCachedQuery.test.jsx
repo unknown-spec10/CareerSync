@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import {
   useCachedQuery,
+  fetchCachedQuery,
+  setCachedQueryData,
   invalidate,
   clearQueryCache,
   CACHE_KEYS,
@@ -308,6 +310,130 @@ describe('useCachedQuery — shared server-state cache (P1-24)', () => {
     const second = renderHook(() => useCachedQuery(CACHE_KEYS.user, fetcher))
 
     await waitFor(() => expect(second.result.current.data).toEqual(secondUser))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('fetchCachedQuery — imperative shared cache helper', () => {
+  beforeEach(() => {
+    clearQueryCache()
+  })
+
+  afterEach(() => {
+    clearQueryCache()
+    clearAuthToken()
+    sessionStorage.clear()
+  })
+
+  it('reuses fresh cached entries within TTL and shares them with useCachedQuery', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ skills: ['Python'] })
+
+    const first = await fetchCachedQuery(CACHE_KEYS.studentProfile, fetcher)
+    expect(first).toEqual({ skills: ['Python'] })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    const second = await fetchCachedQuery(CACHE_KEYS.studentProfile, fetcher)
+    expect(second).toEqual({ skills: ['Python'] })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Mounting useCachedQuery immediately sees the warmed entry with 0 extra fetches.
+    const { result } = renderHook(() => useCachedQuery(CACHE_KEYS.studentProfile, fetcher))
+    expect(result.current.data).toEqual({ skills: ['Python'] })
+    expect(result.current.loading).toBe(false)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('deduplicates concurrent in-flight reads between useCachedQuery and fetchCachedQuery', async () => {
+    const gate = deferred()
+    const fetcher = vi.fn().mockReturnValue(gate.promise)
+
+    const { result } = renderHook(() => useCachedQuery(CACHE_KEYS.studentApplicant, fetcher))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1))
+
+    const imperativePromise = fetchCachedQuery(CACHE_KEYS.studentApplicant, fetcher)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      gate.resolve({ id: 42 })
+      await gate.promise
+    })
+
+    await expect(imperativePromise).resolves.toEqual({ id: 42 })
+    await waitFor(() => expect(result.current.data).toEqual({ id: 42 }))
+  })
+
+  it('bypasses TTL when force: true and updates mounted useCachedQuery subscribers', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({ skills: ['Python'] })
+      .mockResolvedValueOnce({ skills: ['Python', 'Go'] })
+
+    const { result } = renderHook(() => useCachedQuery(CACHE_KEYS.studentProfile, fetcher))
+    await waitFor(() => expect(result.current.data).toEqual({ skills: ['Python'] }))
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    let refreshed
+    await act(async () => {
+      refreshed = await fetchCachedQuery(CACHE_KEYS.studentProfile, fetcher, { force: true })
+    })
+    expect(refreshed).toEqual({ skills: ['Python', 'Go'] })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(result.current.data).toEqual({ skills: ['Python', 'Go'] })
+  })
+
+  it('rejects on failure while recording error on the shared entry, and retries on next call', async () => {
+    const failure = new Error('profile unavailable')
+    const fetcher = vi
+      .fn()
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ skills: ['Rust'] })
+
+    await expect(fetchCachedQuery(CACHE_KEYS.studentProfile, fetcher)).rejects.toBe(failure)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Subsequent call does not serve a stale/errored entry; it retries cleanly.
+    await expect(fetchCachedQuery(CACHE_KEYS.studentProfile, fetcher)).resolves.toEqual({
+      skills: ['Rust'],
+    })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('respects clearQueryCache and sessionIdentity boundaries', async () => {
+    const tokenFor = (sub) => `hdr.${btoa(JSON.stringify({ sub }))}.sig`
+    setAuthToken(tokenFor('10'))
+    const fetcherA = vi.fn().mockResolvedValue({ id: 10 })
+    await expect(fetchCachedQuery(CACHE_KEYS.studentApplicant, fetcherA)).resolves.toEqual({ id: 10 })
+
+    // Switching identity without clearing still isolates the entry.
+    setAuthToken(tokenFor('20'))
+    const fetcherB = vi.fn().mockResolvedValue({ id: 20 })
+    await expect(fetchCachedQuery(CACHE_KEYS.studentApplicant, fetcherB)).resolves.toEqual({ id: 20 })
+    expect(fetcherB).toHaveBeenCalledTimes(1)
+
+    // In-flight response arriving after clearQueryCache is discarded from cache.
+    const gate = deferred()
+    const slowFetcher = vi.fn().mockReturnValueOnce(gate.promise)
+    const pending = fetchCachedQuery(CACHE_KEYS.studentProfile, slowFetcher)
+    clearQueryCache()
+    gate.resolve({ skills: ['Stale'] })
+    await pending
+
+    const nextFetcher = vi.fn().mockResolvedValue({ skills: ['Fresh'] })
+    await expect(fetchCachedQuery(CACHE_KEYS.studentProfile, nextFetcher)).resolves.toEqual({
+      skills: ['Fresh'],
+    })
+    expect(nextFetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('updates mounted consumers immediately via setCachedQueryData', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ skills: ['Python'] })
+    const { result } = renderHook(() => useCachedQuery(CACHE_KEYS.studentProfile, fetcher))
+    await waitFor(() => expect(result.current.data).toEqual({ skills: ['Python'] }))
+
+    act(() => {
+      setCachedQueryData(CACHE_KEYS.studentProfile, { skills: ['Python', 'SQL'] })
+    })
+    expect(result.current.data).toEqual({ skills: ['Python', 'SQL'] })
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
 })

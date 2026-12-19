@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Mic, MessageSquare, PenLine,
+  ArrowRight, Briefcase, ChevronRight, ClipboardCheck, Code2, Info, Mic, MessageSquare, PenLine,
   Play, Scale, Square, Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import Heading from '../../../shared/components/Heading'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import { LANGS } from '../utils/interviewConfig'
@@ -378,10 +379,12 @@ export default function Lobby({
   const isCoding = mode === 'coding'
   const hasBlockingResumable =
     resumable?.status === 'active' || resumable?.status === 'paused'
+  const hasUnstartedResumable = resumable?.status === 'created'
   // Problem and history reads can fail together; show the shared failure once.
   const loadError = iv.problemsError || iv.historyError
 
   const openAbandonModal = () => {
+    if (!hasBlockingResumable) return
     setAbandonError('')
     setAbandonModalOpen(true)
   }
@@ -442,7 +445,7 @@ export default function Lobby({
   }
 
   const onConfirmAbandon = async () => {
-    if (!resumable?.session_id || abandoningRef.current) return
+    if (!hasBlockingResumable || !resumable?.session_id || abandoningRef.current) return
     abandoningRef.current = true
     setAbandoning(true)
     setAbandonError('')
@@ -547,48 +550,87 @@ export default function Lobby({
       )}
 
       {resumable && (
-        <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
-          <p className="text-body font-semibold text-ink">
-            You have an interview in progress
-            {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
-            {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
-            {resumable.mode === 'discussion'
-              ? ' · System design'
-              : resumable.mode === 'behavioral'
-                ? ' · Behavioral (STAR)'
-                : ' · Coding'}
-            {resumable.status === 'created'
-              ? ' (not started yet)'
-              : resumable.status === 'paused'
-                ? ' (paused)'
-                : ''}
-            .
-          </p>
-          <p className="mt-1 text-caption text-ink-muted">
-            Abandoning applies to the session you already paid for: the 10 credits are not
-            refunded.
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <Link
-              to={`/dashboard/interview/${resumable.session_id}`}
-              className="app-btn-primary app-btn-sm"
-            >
-              Resume interview
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </Link>
-            <button
-              type="button"
-              onClick={openAbandonModal}
-              className="app-btn-secondary app-btn-sm"
-            >
-              Abandon &amp; start new
-            </button>
+        hasUnstartedResumable ? (
+          <div
+            role="status"
+            className="mb-6 flex flex-col justify-between gap-4 rounded-card border border-primary-500/30 bg-primary-500/10 p-4 sm:flex-row sm:items-center"
+          >
+            <div className="space-y-1">
+              <p className="flex items-center gap-2 text-body font-semibold text-ink">
+                <Info
+                  className="h-4 w-4 shrink-0 text-primary-600 dark:text-primary-400"
+                  aria-hidden="true"
+                />
+                <span>
+                  Paid session ready
+                  {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+                  {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
+                  {resumable.mode === 'discussion'
+                    ? ' · System design'
+                    : resumable.mode === 'behavioral'
+                      ? ' · Behavioral (STAR)'
+                      : ' · Coding'}
+                  {' (not started yet)'}
+                </span>
+              </p>
+              <p className="pl-6 text-caption text-ink-muted">
+                Your 10-credit session has not started yet. Resume it now, or pick any role or
+                problem below to reuse it at no extra cost.
+              </p>
+            </div>
+            <div className="shrink-0 pl-6 sm:pl-0">
+              <Link
+                to={`/dashboard/interview/${resumable.session_id}`}
+                className="app-btn-primary app-btn-sm"
+              >
+                Resume interview
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div role="status" className="mb-6 rounded-card border border-warning/30 bg-warning/10 p-4">
+            <p className="text-body font-semibold text-ink">
+              You have an interview in progress
+              {resumable.problem?.title ? `: ${resumable.problem.title}` : ''}
+              {resumable.role?.title ? ` · ${resumable.role.title}` : ''}
+              {resumable.mode === 'discussion'
+                ? ' · System design'
+                : resumable.mode === 'behavioral'
+                  ? ' · Behavioral (STAR)'
+                  : ' · Coding'}
+              {resumable.status === 'paused' ? ' (paused)' : ''}
+              .
+            </p>
+            <p className="mt-1 text-caption text-ink-muted">
+              Abandoning applies to the session you already paid for: the 10 credits are not
+              refunded.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Link
+                to={`/dashboard/interview/${resumable.session_id}`}
+                className="app-btn-primary app-btn-sm"
+              >
+                Resume interview
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                onClick={openAbandonModal}
+                className="app-btn-secondary app-btn-sm"
+              >
+                Abandon &amp; start new
+              </button>
+            </div>
+          </div>
+        )
       )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] xl:items-start">
         <section aria-labelledby="setup-heading" className="surface-card p-6 md:p-8">
+          <Heading level={2} id="setup-heading" className="sr-only">
+            Interview setup
+          </Heading>
           {/* 1. Role */}
           <div className="mb-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -832,7 +874,9 @@ export default function Lobby({
                 <p className="text-caption text-ink-muted">
                   {iv.needsProfile
                     ? 'The interview bank unlocks once your profile exists.'
-                    : '10 credits, charged once — turns and coach prompts are free.'}
+                    : hasUnstartedResumable
+                      ? '0 extra credits — reuses your unstarted paid session (turns and coach prompts are free).'
+                      : '10 credits, charged once — turns and coach prompts are free.'}
                 </p>
               </div>
             )}
@@ -1108,7 +1152,7 @@ export default function Lobby({
       </Modal>
 
       <Modal
-        isOpen={abandonModalOpen}
+        isOpen={abandonModalOpen && hasBlockingResumable}
         onClose={closeAbandonModal}
         title="Abandon interview?"
         size="sm"

@@ -22,7 +22,7 @@ import threading
 import time
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, delete, event, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -124,7 +124,7 @@ def test_the_same_job_is_allowed_for_two_applicants(scratch_db):
     _recommendation(session, 1, 10)
     _recommendation(session, 2, 10)  # must not raise
 
-    count = session.query(JobRecommendation).filter_by(job_id=10).count()
+    count = session.scalar(select(func.count()).select_from(JobRecommendation).filter_by(job_id=10))
     assert count == 2
 
 
@@ -141,11 +141,11 @@ def test_the_shim_dedupes_rows_that_already_exist(scratch_db):
 
     _recommendation(session, 1, 10)
     _recommendation(session, 1, 10)  # duplicate, created before the index
-    assert session.query(JobRecommendation).count() == 2
+    assert session.scalar(select(func.count()).select_from(JobRecommendation)) == 2
 
     ensure_schema_shims(engine)
 
-    remaining = session.query(JobRecommendation).all()
+    remaining = session.scalars(select(JobRecommendation)).all()
     assert len(remaining) == 1
     assert remaining[0].applicant_id == 1 and remaining[0].job_id == 10
 
@@ -237,9 +237,9 @@ def test_two_concurrent_bypass_requests_spend_once(route_db, monkeypatch):
             started.set()
             if not release.wait(10):
                 raise RuntimeError("the test never released the pipeline")
-            self.db.query(JobRecommendation).filter(
-                JobRecommendation.applicant_id == applicant_id
-            ).delete()
+            self.db.execute(
+                delete(JobRecommendation).where(JobRecommendation.applicant_id == applicant_id)
+            )
             self.db.add(
                 JobRecommendation(
                     applicant_id=applicant_id, job_id=job.id, score=0.5, computed_at=utcnow()
@@ -287,19 +287,23 @@ def test_two_concurrent_bypass_requests_spend_once(route_db, monkeypatch):
     assert calls["count"] == 1, "the stale request regenerated a second time"
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant.id)
+    ).one()
     assert account.current_credits == 15, "20 -> 15, charged exactly once"
-    spends = (
-        db.query(CreditTransaction)
-        .filter(
+    spends = db.scalars(
+        select(CreditTransaction).where(
             CreditTransaction.activity_type == "recommendation_refresh",
             CreditTransaction.transaction_type == "spend",
         )
-        .all()
-    )
+    ).all()
     assert len(spends) == 1
     assert (
-        db.query(JobRecommendation).filter(JobRecommendation.applicant_id == applicant.id).count()
+        db.scalar(
+            select(func.count())
+            .select_from(JobRecommendation)
+            .where(JobRecommendation.applicant_id == applicant.id)
+        )
         == 1
     )
 
@@ -325,9 +329,11 @@ def test_generate_recommendations_offloads_all_db_work_from_event_loop(route_db,
             self.db = worker_db
 
         def get_recommendations(self, target_applicant_id):
-            self.db.query(JobRecommendation).filter(
-                JobRecommendation.applicant_id == target_applicant_id
-            ).delete()
+            self.db.execute(
+                delete(JobRecommendation).where(
+                    JobRecommendation.applicant_id == target_applicant_id
+                )
+            )
             self.db.add(
                 JobRecommendation(
                     applicant_id=target_applicant_id, job_id=job_id, score=0.9, computed_at=utcnow()
@@ -431,18 +437,18 @@ def test_cancelled_bypass_request_refunds_credits_on_worker_thread(route_db, mon
         "cancellation refund or preflight SQL ran on the event-loop thread"
     )
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
+    account = db.scalars(
+        select(CreditAccount).where(CreditAccount.applicant_id == applicant.id)
+    ).one()
     assert account.current_credits == 20, "cancelled request must refund the 5-credit bypass"
-    spend = (
-        db.query(CreditTransaction)
-        .filter_by(activity_type="recommendation_refresh", transaction_type="spend")
-        .one()
-    )
-    refund = (
-        db.query(CreditTransaction)
-        .filter_by(transaction_type="refund", reference_id=spend.id)
-        .one()
-    )
+    spend = db.scalars(
+        select(CreditTransaction).filter_by(
+            activity_type="recommendation_refresh", transaction_type="spend"
+        )
+    ).one()
+    refund = db.scalars(
+        select(CreditTransaction).filter_by(transaction_type="refund", reference_id=spend.id)
+    ).one()
     assert refund.reference_type == RELEASE_REFERENCE_TYPE
     assert (spend.transaction_metadata or {})[RESERVATION_STATE_KEY] == RESERVATION_RELEASED
     assert (spend.transaction_metadata or {})["refund_transaction_id"] == refund.id

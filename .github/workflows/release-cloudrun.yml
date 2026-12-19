@@ -27,6 +27,7 @@ jobs:
   validate-release-guard:
     name: Validate release branch and mode
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Enforce master branch for live releases
         env:
@@ -65,6 +66,7 @@ jobs:
       - verify-backend
       - verify-frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && (inputs.environment || 'demo') || '' }}
     permissions:
       contents: read
@@ -98,31 +100,31 @@ jobs:
 
       - name: Build API image (local dry run)
         if: ${{ inputs.dry_run }}
-        env:
-          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
-          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-            --output type=image,push=false,oci-mediatypes=false \
-            -t "${IMAGE_URI}:${IMAGE_TAG}" \
-            -f backend/Dockerfile backend
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          outputs: type=image,push=false,oci-mediatypes=false
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=backend
 
       - name: Build and push API image to Docker Hub
         id: build
         if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
-        env:
-          IMAGE_URI: ${{ steps.meta.outputs.image_uri }}
-          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
-        run: |
-          set -euo pipefail
-          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-            --output type=image,push=true,oci-mediatypes=false \
-            --metadata-file api.metadata.json \
-            -t "${IMAGE_URI}:${IMAGE_TAG}" \
-            -f backend/Dockerfile backend
-          DIGEST="$(python3 -c 'import json; print(json.load(open("api.metadata.json"))["containerimage.digest"])')"
-          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          file: backend/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          outputs: type=image,push=true,oci-mediatypes=false
+          tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
       - name: Write API dry-run summary
         if: ${{ inputs.dry_run }}
@@ -182,6 +184,7 @@ jobs:
       - verify-backend
       - verify-frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' && (inputs.environment || 'demo') || '' }}
     permissions:
       contents: read
@@ -254,6 +257,7 @@ jobs:
           build-args: |
             VITE_API_URL=${{ steps.meta.outputs.vite_api_url }}
           tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=frontend
 
       - name: Build and push Web image to Artifact Registry
         id: build
@@ -269,6 +273,8 @@ jobs:
           build-args: |
             VITE_API_URL=${{ steps.meta.outputs.vite_api_url }}
           tags: ${{ steps.meta.outputs.image_uri }}:${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
 
       - name: Attest Web image build provenance
         if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
@@ -341,6 +347,7 @@ jobs:
       - build-web
     if: ${{ !inputs.dry_run && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: ${{ inputs.environment || 'demo' }}
     permissions:
       contents: read
@@ -417,3 +424,13 @@ jobs:
           EMBEDDING_MODEL: ${{ vars.EMBEDDING_MODEL }}
           MAX_RECOMMENDATIONS: ${{ vars.MAX_RECOMMENDATIONS }}
         run: bash deploy/cloudrun/deploy.sh --deploy-only
+
+      - name: Upload Cloud Run release manifest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloudrun-release-manifest-${{ github.sha }}
+          path: |
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json
+            deploy/cloudrun/.generated/release-${{ github.sha }}.json.sha256
+          if-no-files-found: error
+          include-hidden-files: true

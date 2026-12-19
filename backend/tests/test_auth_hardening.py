@@ -28,7 +28,7 @@ import httpx
 import pytest
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
@@ -461,8 +461,8 @@ def test_two_accounts_can_draw_the_same_reset_code(env, monkeypatch):
     assert client.post("/api/auth/forgot-password", json={"email": BOB_EMAIL}).status_code == 200
 
     db = env["db"]
-    alice = db.query(User).filter(User.id == ALICE_ID).one()
-    bob = db.query(User).filter(User.id == BOB_ID).one()
+    alice = db.scalars(select(User).where(User.id == ALICE_ID)).one()
+    bob = db.scalars(select(User).where(User.id == BOB_ID)).one()
     assert alice.password_reset_token.startswith("123456-")
     assert bob.password_reset_token.startswith("123456-")
     assert alice.password_reset_token != bob.password_reset_token
@@ -551,7 +551,7 @@ def test_unverified_google_email_is_rejected_without_creating_user(
         sub="inert-sub-unverified-001",
         email_verified=email_verified,
     )
-    users_before = env["db"].query(User).count()
+    users_before = env["db"].scalar(select(func.count()).select_from(User))
     with caplog.at_level(logging.WARNING, logger="app.routers.auth.oauth"):
         resp = env["client"].get(
             "/api/auth/google/callback",
@@ -562,8 +562,11 @@ def test_unverified_google_email_is_rejected_without_creating_user(
     query = parse_qs(urlparse(resp.headers["location"]).query)
     assert query["code"] == ["oauth_email_unverified"]
     assert "exchange=" not in resp.headers["location"]
-    assert env["db"].query(User).count() == users_before
-    assert env["db"].query(User).filter(User.email == "unverified@example.test").first() is None
+    assert env["db"].scalar(select(func.count()).select_from(User)) == users_before
+    assert (
+        env["db"].scalars(select(User).where(User.email == "unverified@example.test")).first()
+        is None
+    )
     assert "google-access-token" not in caplog.text
 
 
@@ -602,7 +605,7 @@ def test_unverified_google_email_cannot_claim_legacy_oauth_user(env, monkeypatch
     assert "exchange=" not in resp.headers["location"]
 
     env["db"].expire_all()
-    refreshed = env["db"].query(User).filter(User.id == legacy_user.id).one()
+    refreshed = env["db"].scalars(select(User).where(User.id == legacy_user.id)).one()
     assert refreshed.login_subject is None
     assert refreshed.is_verified is False
 
@@ -625,16 +628,16 @@ def test_verified_and_unknown_addresses_do_not_burn_the_mail_cap(env):
             ).status_code
             == 200
         )
-    assert env["db"].query(SecurityAttempt).count() == 0
+    assert env["db"].scalar(select(func.count()).select_from(SecurityAttempt)) == 0
 
     # Alice is verified: make her unverified and confirm a real first resend
     # is still allowed, not throttled by the attacker's attempts.
-    alice = env["db"].query(User).filter(User.id == ALICE_ID).one()
+    alice = env["db"].scalars(select(User).where(User.id == ALICE_ID)).one()
     alice.is_verified = False
     env["db"].commit()
     resp = client.post("/api/auth/resend-verification", json={"email": ALICE_EMAIL})
     assert resp.status_code == 200
-    assert env["db"].query(User).filter(User.id == ALICE_ID).one().verification_token
+    assert env["db"].scalars(select(User).where(User.id == ALICE_ID)).one().verification_token
 
     # Likewise, unknown-address forgot attempts cannot block a real reset.
     assert client.post("/api/auth/forgot-password", json={"email": ALICE_EMAIL}).status_code == 200

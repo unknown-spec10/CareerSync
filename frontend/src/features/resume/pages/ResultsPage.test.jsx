@@ -58,9 +58,12 @@ describe('ResultsPage — resume analysis surface', () => {
 
   it('shows an honest error card with Retry and Back to Dashboard actions when loading fails', async () => {
     api.get.mockRejectedValueOnce({ response: { status: 404, data: { detail: 'Applicant not found' } } })
-    renderResults()
+    const { container } = renderResults()
 
-    expect(await screen.findByText('Error Loading Results')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Error Loading Results' })
+    ).toBeInTheDocument()
+    expectSequentialHeadings(container)
     expect(screen.getByText('Applicant not found')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^retry$/i })).toBeInTheDocument()
 
