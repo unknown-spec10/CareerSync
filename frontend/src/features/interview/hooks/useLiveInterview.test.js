@@ -1203,6 +1203,90 @@ describe('useLiveInterview pause lifecycle, fast autosave, draft recovery, and w
     })
   })
 
+  it('rejects whiteboard/code edits while pause is awaiting and flushes pending strokes first', async () => {
+    let resolveSnapshot
+    api.post.mockResolvedValue({
+      data: { session_id: 'sess-9', status: 'paused', remaining_sec: 2500 },
+    })
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSnapshot = resolve
+        })
+    )
+    const { result } = renderHook(() => useLiveInterview())
+    await act(async () => {
+      await result.current.resumeFrom({
+        ...activeState('active'),
+        mode: 'discussion',
+        language: 'notes',
+        initial_code: {},
+        code: 'notes',
+        whiteboard: { scene_json: '', summary: '', element_count: 0 },
+      })
+    })
+
+    let pendingScene = null
+    act(() => {
+      result.current.registerWhiteboardFlush(() => {
+        if (!pendingScene) return
+        const next = pendingScene
+        pendingScene = null
+        result.current.onWhiteboardChange(next.sceneJson, next.summary, next.elementCount)
+      })
+    })
+
+    pendingScene = {
+      sceneJson: '{"version":1,"elements":[{"id":"before-pause","type":"rectangle"}]}',
+      summary: 'Components: Queue',
+      elementCount: 1,
+    }
+    act(() => {
+      result.current.onCodeChange('draft = 1')
+    })
+
+    let pausePromise
+    act(() => {
+      pausePromise = result.current.pauseSession()
+    })
+    expect(result.current.interactionLocked).toBe(true)
+    expect(result.current.pauseBusy).toBe(true)
+
+    // Late stroke drawn while the pause snapshot request is still in flight must
+    // be ignored so it cannot be dropped after /pause locks the workspace.
+    act(() => {
+      result.current.onCodeChange('dropped = 2')
+      result.current.onWhiteboardChange(
+        '{"version":1,"elements":[{"id":"during-pause","type":"rectangle"}]}',
+        'Components: Late',
+        1
+      )
+    })
+    expect(result.current.getCode('notes') ?? result.current.getCode()).toBe('draft = 1')
+
+    await act(async () => {
+      resolveSnapshot({ data: { ok: true } })
+      await Promise.resolve()
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+      events: [
+        expect.objectContaining({ type: 'CODE_SNAPSHOT', code: 'draft = 1' }),
+        {
+          type: 'WHITEBOARD_SNAPSHOT',
+          scene_json: '{"version":1,"elements":[{"id":"before-pause","type":"rectangle"}]}',
+          summary: 'Components: Queue',
+          element_count: 1,
+        },
+      ],
+    })
+    expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/pause')
+    await act(async () => {
+      await pausePromise
+    })
+    expect(result.current.paused).toBe(true)
+    expect(result.current.pauseBusy).toBe(false)
+  })
+
   it('persists selectLanguage to local draft and CODE_SNAPSHOT and restores language on reload before snapshot lands', async () => {
     vi.useFakeTimers()
     try {
@@ -1491,17 +1575,24 @@ describe('useLiveInterview frame-batched streaming stores', () => {
       })
 
       expect(result.current.whiteboardScene).toBe(sceneV1)
+      expect(result.current.getWhiteboardScene()).toBe(sceneV1)
 
-      // Mutate whiteboard -> saves local draft and debounces WHITEBOARD_SNAPSHOT.
+      // Mutate whiteboard -> debounces local draft (300ms) and WHITEBOARD_SNAPSHOT (2000ms).
       act(() => {
         result.current.onWhiteboardChange(sceneV2, 'Components: Gateway, Queue', 2)
       })
       expect(result.current.whiteboardScene).toBe(sceneV2)
+      expect(result.current.getWhiteboardScene()).toBe(sceneV2)
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toBeNull()
+
+      act(() => {
+        vi.advanceTimersByTime(300)
+      })
       const draftRaw = window.localStorage.getItem('careersync:live-draft:sess-9')
       expect(draftRaw).toContain('Components: Gateway, Queue')
 
       await act(async () => {
-        vi.advanceTimersByTime(2_100)
+        vi.advanceTimersByTime(1_800)
         await Promise.resolve()
       })
 
@@ -1530,6 +1621,102 @@ describe('useLiveInterview frame-batched streaming stores', () => {
       })
     } finally {
       window.localStorage.removeItem('careersync:live-draft:sess-9')
+      vi.useRealTimers()
+    }
+  })
+
+  it('invokes registered whiteboard flush before pauseSession, pagehide, and endInterview', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true })
+    try {
+      api.post.mockResolvedValue({ data: { remaining_sec: 2600 } })
+      const { result } = renderHook(() => useLiveInterview())
+      await act(async () => {
+        await result.current.resumeFrom({
+          ...activeState('active'),
+          mode: 'discussion',
+          language: 'notes',
+          initial_code: {},
+          code: 'notes',
+          whiteboard: { scene_json: '', summary: '', element_count: 0 },
+        })
+      })
+
+      let pendingScene = null
+      act(() => {
+        result.current.registerWhiteboardFlush(() => {
+          if (!pendingScene) return
+          const next = pendingScene
+          pendingScene = null
+          result.current.onWhiteboardChange(next.sceneJson, next.summary, next.elementCount)
+        })
+      })
+
+      // 1. Pending stroke flushed on pauseSession -> sent in WHITEBOARD_SNAPSHOT before /pause.
+      pendingScene = {
+        sceneJson: '{"version":1,"elements":[{"id":"p1","type":"rectangle"}]}',
+        summary: 'Components: Cache',
+        elementCount: 1,
+      }
+      await act(async () => {
+        await result.current.pauseSession()
+      })
+      expect(api.post).toHaveBeenCalledWith('/api/live-interview/sess-9/events', {
+        events: [
+          {
+            type: 'WHITEBOARD_SNAPSHOT',
+            scene_json: '{"version":1,"elements":[{"id":"p1","type":"rectangle"}]}',
+            summary: 'Components: Cache',
+            element_count: 1,
+          },
+        ],
+      })
+
+      // Resume so pagehide and endInterview can flush new strokes.
+      await act(async () => {
+        await result.current.resumeSession()
+      })
+
+      // 2. Pending stroke flushed on pagehide -> persisted to localStorage and keepalive fetch.
+      pendingScene = {
+        sceneJson: '{"version":1,"elements":[{"id":"p2","type":"rectangle"}]}',
+        summary: 'Components: Queue',
+        elementCount: 1,
+      }
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'))
+      })
+      expect(window.localStorage.getItem('careersync:live-draft:sess-9')).toContain(
+        'Components: Queue'
+      )
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/live-interview/sess-9/events'),
+        expect.objectContaining({
+          keepalive: true,
+          body: expect.stringContaining('Components: Queue'),
+        })
+      )
+
+      // 3. Pending stroke flushed on endInterview -> included in final_whiteboard.
+      pendingScene = {
+        sceneJson: '{"version":1,"elements":[{"id":"p3","type":"rectangle"}]}',
+        summary: 'Components: Worker',
+        elementCount: 1,
+      }
+      await act(async () => {
+        await result.current.endInterview()
+      })
+      expect(api.post).toHaveBeenLastCalledWith('/api/live-interview/sess-9/end', {
+        final_code: 'notes',
+        final_whiteboard: {
+          scene_json: '{"version":1,"elements":[{"id":"p3","type":"rectangle"}]}',
+          summary: 'Components: Worker',
+          element_count: 1,
+        },
+      })
+    } finally {
+      window.localStorage.removeItem('careersync:live-draft:sess-9')
+      fetchSpy.mockRestore()
       vi.useRealTimers()
     }
   })

@@ -8,6 +8,7 @@ import { CACHE_KEYS, invalidate } from './useCachedQuery'
 const invalidateDashboardResumeQueries = () => {
   invalidate(CACHE_KEYS.studentApplicant)
   invalidate(CACHE_KEYS.studentProfile)
+  invalidate(CACHE_KEYS.studentResumes)
   invalidate(CACHE_KEYS.resumeScorecard)
   invalidate(CACHE_KEYS.dashboardRecommendations)
   invalidate(CACHE_KEYS.liveInterviewHistory)
@@ -232,11 +233,13 @@ export function useResumeUpload({
           setStatusMessage(
             'Resume added to your library. Your master profile was not modified.'
           )
+          invalidate(CACHE_KEYS.studentResumes)
           await onLibraryUpdated?.(uploadData)
           onParsed?.(uploadData)
           return
         }
 
+        invalidate(CACHE_KEYS.studentResumes)
         await onLibraryUpdated?.(uploadData)
         setParsing(true)
 

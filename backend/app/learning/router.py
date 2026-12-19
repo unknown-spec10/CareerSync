@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DBSession
 from sqlalchemy.orm import load_only
@@ -25,6 +26,7 @@ from ..schemas import (
     LearningPathGenerateRequest,
     LearningPathProgressUpdate,
     LearningPathResponse,
+    LearningPathScheduleUpdate,
     LearningPathSummary,
     LearningPathTitleUpdate,
 )
@@ -35,7 +37,15 @@ from .generator import (
     generate_learning_path,
     generate_standalone_learning_path,
 )
-from .paths import collect_item_keys, compute_progress, is_deleted, restore, soft_delete
+from .paths import (
+    build_ics_calendar,
+    collect_item_keys,
+    compute_progress,
+    is_deleted,
+    restore,
+    serialize_learning_path,
+    soft_delete,
+)
 from .prompts import ProviderOutputUnavailable
 
 logger = logging.getLogger(__name__)
@@ -186,6 +196,9 @@ def trigger_standalone_learning_path(
             focus_skills=payload.focus_skills,
             job_id=payload.job_id,
             request_key=payload.idempotency_key,
+            target_completion_date=payload.target_completion_date,
+            weekly_study_hours=payload.weekly_study_hours,
+            preferred_study_days=payload.preferred_study_days,
         ),
         log_context="generating standalone learning path",
     )
@@ -203,7 +216,26 @@ def get_learning_path_by_id(
     A soft-deleted path is gone from the API's point of view: the id 404s until it is
     restored, so the detail page cannot open a row in the trash.
     """
-    return _get_owned_learning_path(path_id, current_user, db, allow_deleted=False)
+    path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=False)
+    return serialize_learning_path(path, db)
+
+
+@router.get("/{path_id}/calendar.ics")
+def export_learning_path_calendar(
+    path_id: int,
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """Stream an RFC 5545 ``.ics`` calendar with weekly study blocks and milestone deadlines."""
+    path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=False)
+    ics_body = build_ics_calendar(path)
+    return Response(
+        content=ics_body,
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="careersync-learning-path-{path.id}.ics"',
+        },
+    )
 
 
 @router.get("/by-session/{session_id}")
@@ -328,7 +360,36 @@ def update_learning_path_progress(
     path.status = status
     db.commit()
     db.refresh(path)
-    return path
+    return serialize_learning_path(path, db)
+
+
+@router.patch("/{path_id}/schedule", response_model=LearningPathResponse)
+def update_learning_path_schedule(
+    path_id: int,
+    payload: LearningPathScheduleUpdate,
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """Set or update target completion date, preferred study days, and weekly study hours."""
+    path = _get_owned_learning_path(path_id, current_user, db, allow_deleted=True)
+    if is_deleted(path):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot update schedule on a deleted learning path. Restore it first.",
+        )
+
+    fields_set = payload.model_fields_set
+    if "target_completion_date" in fields_set:
+        path.target_completion_date = payload.target_completion_date
+    if "weekly_study_hours" in fields_set:
+        path.weekly_study_hours = payload.weekly_study_hours
+    if "preferred_study_days" in fields_set:
+        path.preferred_study_days = payload.preferred_study_days
+        flag_modified(path, "preferred_study_days")
+
+    db.commit()
+    db.refresh(path)
+    return serialize_learning_path(path, db)
 
 
 @router.patch("/{path_id}", response_model=LearningPathResponse)
@@ -349,7 +410,7 @@ def rename_learning_path(
     path.title = payload.title
     db.commit()
     db.refresh(path)
-    return path
+    return serialize_learning_path(path, db)
 
 
 @router.post("/{path_id}/complete", response_model=LearningPathResponse)
@@ -372,7 +433,7 @@ def mark_learning_path_completed(
     path.progress_percentage = 100.0
     db.commit()
     db.refresh(path)
-    return path
+    return serialize_learning_path(path, db)
 
 
 @router.post("/{path_id}/delete", response_model=LearningPathResponse)
@@ -393,7 +454,7 @@ def soft_delete_learning_path(
 
     db.commit()
     db.refresh(path)
-    return path
+    return serialize_learning_path(path, db)
 
 
 @router.post("/{path_id}/restore", response_model=LearningPathResponse)
@@ -414,4 +475,4 @@ def restore_learning_path(
 
     db.commit()
     db.refresh(path)
-    return path
+    return serialize_learning_path(path, db)

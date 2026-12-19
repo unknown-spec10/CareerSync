@@ -57,7 +57,7 @@ export default function ResultsPage() {
         <div role="alert" className="surface-card p-6 max-w-md w-full">
           <div className="flex items-center space-x-3 text-error-ink mb-4">
             <AlertTriangle className="w-8 h-8 shrink-0" aria-hidden="true" />
-            <h2 className="font-display text-title font-semibold text-error-ink">Error Loading Results</h2>
+            <Heading level={1} className="font-display text-title font-semibold text-error-ink">Error Loading Results</Heading>
           </div>
           <p className="text-ink-muted mb-5">{error}</p>
           <div className="flex flex-wrap gap-3">

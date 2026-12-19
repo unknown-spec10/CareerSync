@@ -12,7 +12,7 @@ import datetime
 import threading
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.config import CREDIT_CONFIG
@@ -72,12 +72,12 @@ def ledger(tmp_path):
 def _balance(Session, account_id: int) -> tuple[int, int, int]:
     db = Session()
     try:
-        account = db.query(CreditAccount).filter_by(id=account_id).one()
-        stats = db.query(CreditUsageStats).filter_by(account_id=account_id).one()
-        spends = (
-            db.query(CreditTransaction)
+        account = db.scalars(select(CreditAccount).filter_by(id=account_id)).one()
+        stats = db.scalars(select(CreditUsageStats).filter_by(account_id=account_id)).one()
+        spends = db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
             .filter_by(account_id=account_id, transaction_type="spend")
-            .count()
         )
         return account.current_credits, stats.credits_used_today or 0, spends
     finally:
@@ -244,7 +244,7 @@ def test_pro_account_shares_the_same_20_credit_daily_cap(ledger):
     db = ledger["Session"]()
     try:
         service = CreditService(db)
-        account = db.query(CreditAccount).filter_by(id=ledger["account_id"]).one()
+        account = db.scalars(select(CreditAccount).filter_by(id=ledger["account_id"])).one()
 
         summary_free = service.get_account_summary(ledger["applicant_id"])
         assert (

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -133,7 +133,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -154,24 +154,27 @@ def test_deleting_an_employer_with_jobs_is_refused(env):
     assert "job listing" in response.json()["detail"]
 
     db = env["db"]
-    assert db.query(User).filter(User.id == EMPLOYER_USER_ID).first() is not None
-    assert db.query(Job).filter(Job.id == env["job"].id).first() is not None, "job was deleted"
+    assert db.scalars(select(User).where(User.id == EMPLOYER_USER_ID)).first() is not None
+    assert db.scalars(select(Job).where(Job.id == env["job"].id)).first() is not None, (
+        "job was deleted"
+    )
     assert (
-        db.query(JobApplication).filter(JobApplication.job_id == env["job"].id).first() is not None
+        db.scalars(select(JobApplication).where(JobApplication.job_id == env["job"].id)).first()
+        is not None
     ), "another applicant's application was deleted"
 
 
 def test_deleting_an_employer_without_jobs_succeeds(env):
     db = env["db"]
     # Remove the listing first, as the 409 message instructs.
-    db.query(JobApplication).filter(JobApplication.job_id == env["job"].id).delete()
-    db.query(Job).filter(Job.id == env["job"].id).delete()
+    db.execute(delete(JobApplication).where(JobApplication.job_id == env["job"].id))
+    db.execute(delete(Job).where(Job.id == env["job"].id))
     db.commit()
 
     response = env["client"].delete(f"/api/admin/users/{EMPLOYER_USER_ID}")
 
     assert response.status_code == 200, response.text
-    assert db.query(User).filter(User.id == EMPLOYER_USER_ID).first() is None
+    assert db.scalars(select(User).where(User.id == EMPLOYER_USER_ID)).first() is None
 
 
 def test_force_delete_does_not_cascade_an_employers_jobs(env):
@@ -190,13 +193,16 @@ def test_force_delete_does_not_cascade_an_employers_jobs(env):
 
     assert response.status_code == 409, response.text
     assert "job listing" in response.json()["detail"]
-    assert db.query(User).filter(User.id == EMPLOYER_USER_ID).first() is not None
-    assert db.query(Job).filter(Job.id == env["job"].id).first() is not None
+    assert db.scalars(select(User).where(User.id == EMPLOYER_USER_ID)).first() is not None
+    assert db.scalars(select(Job).where(Job.id == env["job"].id)).first() is not None
     assert (
-        db.query(JobApplication).filter(JobApplication.job_id == env["job"].id).first() is not None
+        db.scalars(select(JobApplication).where(JobApplication.job_id == env["job"].id)).first()
+        is not None
     ), "an applicant's application was cascaded away"
     assert (
-        db.query(JobRecommendation).filter(JobRecommendation.id == recommendation.id).first()
+        db.scalars(
+            select(JobRecommendation).where(JobRecommendation.id == recommendation.id)
+        ).first()
         is not None
     ), "an applicant's recommendation was cascaded away"
 
@@ -204,13 +210,13 @@ def test_force_delete_does_not_cascade_an_employers_jobs(env):
 def test_deleting_a_student_without_other_rows_succeeds(env):
     """The guards are row-specific; they must not block ordinary accounts."""
     db = env["db"]
-    db.query(JobApplication).filter(JobApplication.applicant_id == env["applicant"].id).delete()
-    db.query(Applicant).filter(Applicant.id == env["applicant"].id).delete()
+    db.execute(delete(JobApplication).where(JobApplication.applicant_id == env["applicant"].id))
+    db.execute(delete(Applicant).where(Applicant.id == env["applicant"].id))
     db.commit()
 
     response = env["client"].delete(f"/api/admin/users/{STUDENT_ID}")
     assert response.status_code == 200, response.text
-    assert db.query(User).filter(User.id == STUDENT_ID).first() is None, (
+    assert db.scalars(select(User).where(User.id == STUDENT_ID)).first() is None, (
         "the account was reported deleted but the user row survived"
     )
 
@@ -303,53 +309,86 @@ def _seed_student_activity(env):
 
 def _dependent_counts(db, applicant_id, user_id):
     account_ids = [
-        row.id for row in db.query(CreditAccount).filter(CreditAccount.applicant_id == applicant_id)
+        row.id
+        for row in db.scalars(
+            select(CreditAccount).where(CreditAccount.applicant_id == applicant_id)
+        )
     ]
     return {
-        "applications": db.query(JobApplication)
-        .filter(JobApplication.applicant_id == applicant_id)
-        .count(),
-        "recommendations": db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant_id)
-        .count(),
-        "uploads": db.query(Upload).filter(Upload.applicant_id == applicant_id).count(),
-        "interviews": db.query(InterviewSession)
-        .filter(InterviewSession.applicant_id == applicant_id)
-        .count(),
-        "live_interviews": db.query(LiveSession)
-        .filter(LiveSession.applicant_id == applicant_id)
-        .count(),
-        "learning_paths": db.query(LearningPath)
-        .filter(LearningPath.applicant_id == applicant_id)
-        .count(),
-        "parsed_records": db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == applicant_id)
-        .count(),
-        "applicant_embeddings": db.query(ApplicantEmbedding)
-        .filter(ApplicantEmbedding.applicant_id == applicant_id)
-        .count(),
-        "user_feedback": db.query(UserFeedback)
-        .filter(UserFeedback.applicant_id == applicant_id)
-        .count(),
-        "human_reviews": db.query(HumanReview)
-        .filter(HumanReview.applicant_id == applicant_id)
-        .count(),
+        "applications": db.scalar(
+            select(func.count())
+            .select_from(JobApplication)
+            .where(JobApplication.applicant_id == applicant_id)
+        ),
+        "recommendations": db.scalar(
+            select(func.count())
+            .select_from(JobRecommendation)
+            .where(JobRecommendation.applicant_id == applicant_id)
+        ),
+        "uploads": db.scalar(
+            select(func.count()).select_from(Upload).where(Upload.applicant_id == applicant_id)
+        ),
+        "interviews": db.scalar(
+            select(func.count())
+            .select_from(InterviewSession)
+            .where(InterviewSession.applicant_id == applicant_id)
+        ),
+        "live_interviews": db.scalar(
+            select(func.count())
+            .select_from(LiveSession)
+            .where(LiveSession.applicant_id == applicant_id)
+        ),
+        "learning_paths": db.scalar(
+            select(func.count())
+            .select_from(LearningPath)
+            .where(LearningPath.applicant_id == applicant_id)
+        ),
+        "parsed_records": db.scalar(
+            select(func.count())
+            .select_from(LLMParsedRecord)
+            .where(LLMParsedRecord.applicant_id == applicant_id)
+        ),
+        "applicant_embeddings": db.scalar(
+            select(func.count())
+            .select_from(ApplicantEmbedding)
+            .where(ApplicantEmbedding.applicant_id == applicant_id)
+        ),
+        "user_feedback": db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(UserFeedback.applicant_id == applicant_id)
+        ),
+        "human_reviews": db.scalar(
+            select(func.count())
+            .select_from(HumanReview)
+            .where(HumanReview.applicant_id == applicant_id)
+        ),
         "credit_accounts": len(account_ids),
-        "credit_transactions": db.query(CreditTransaction)
-        .filter(CreditTransaction.account_id.in_(account_ids))
-        .count()
+        "credit_transactions": db.scalar(
+            select(func.count())
+            .select_from(CreditTransaction)
+            .where(CreditTransaction.account_id.in_(account_ids))
+        )
         if account_ids
         else 0,
-        "credit_usage_stats": db.query(CreditUsageStats)
-        .filter(CreditUsageStats.account_id.in_(account_ids))
-        .count()
+        "credit_usage_stats": db.scalar(
+            select(func.count())
+            .select_from(CreditUsageStats)
+            .where(CreditUsageStats.account_id.in_(account_ids))
+        )
         if account_ids
         else 0,
-        "audit_entries": db.query(AuditLog).filter(AuditLog.user_id == user_id).count(),
-        "saved_searches": db.query(SavedSearch).filter(SavedSearch.user_id == user_id).count(),
-        "job_alert_notifications": db.query(JobAlertNotification)
-        .filter(JobAlertNotification.user_id == user_id)
-        .count(),
+        "audit_entries": db.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.user_id == user_id)
+        ),
+        "saved_searches": db.scalar(
+            select(func.count()).select_from(SavedSearch).where(SavedSearch.user_id == user_id)
+        ),
+        "job_alert_notifications": db.scalar(
+            select(func.count())
+            .select_from(JobAlertNotification)
+            .where(JobAlertNotification.user_id == user_id)
+        ),
     }
 
 
@@ -381,12 +420,20 @@ def test_deleting_a_student_with_dependent_rows_is_refused(env):
     assert "force=true" in detail
 
     # Nothing was deleted, and the refused request wrote no audit row.
-    assert db.query(User).filter(User.id == STUDENT_ID).first() is not None
-    assert db.query(Applicant).filter(Applicant.id == env["applicant"].id).first() is not None
-    assert _dependent_counts(db, env["applicant"].id, STUDENT_ID) == expected
-    assert db.query(AuditLog).filter(AuditLog.action == "admin_user_delete").count() == 0
+    assert db.scalars(select(User).where(User.id == STUDENT_ID)).first() is not None
     assert (
-        db.query(JobApplication).filter(JobApplication.job_id == env["job"].id).first() is not None
+        db.scalars(select(Applicant).where(Applicant.id == env["applicant"].id)).first() is not None
+    )
+    assert _dependent_counts(db, env["applicant"].id, STUDENT_ID) == expected
+    assert (
+        db.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.action == "admin_user_delete")
+        )
+        == 0
+    )
+    assert (
+        db.scalars(select(JobApplication).where(JobApplication.job_id == env["job"].id)).first()
+        is not None
     ), "the employer's application row was deleted"
 
 
@@ -411,18 +458,23 @@ def test_forced_delete_removes_the_students_rows_but_not_the_employers_job(env):
     assert body["deleted"] == STUDENT_ID
     assert body["removed"] == expected
 
-    assert db.query(User).filter(User.id == STUDENT_ID).first() is None
-    assert db.query(Applicant).filter(Applicant.id == env["applicant"].id).first() is None
+    assert db.scalars(select(User).where(User.id == STUDENT_ID)).first() is None
+    assert db.scalars(select(Applicant).where(Applicant.id == env["applicant"].id)).first() is None
     assert _dependent_counts(db, env["applicant"].id, STUDENT_ID) == {key: 0 for key in expected}
 
     # The employer's listing and the other applicant's application are untouched.
-    assert db.query(Job).filter(Job.id == env["job"].id).first() is not None
+    assert db.scalars(select(Job).where(Job.id == env["job"].id)).first() is not None
     assert (
-        db.query(JobApplication).filter(JobApplication.id == other_application.id).first()
+        db.scalars(select(JobApplication).where(JobApplication.id == other_application.id)).first()
         is not None
     )
     # The delete itself is audited against the admin, not the deleted student.
-    assert db.query(AuditLog).filter(AuditLog.action == "admin_user_delete").count() == 1
+    assert (
+        db.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.action == "admin_user_delete")
+        )
+        == 1
+    )
 
 
 def test_every_user_or_applicant_fk_table_is_accounted_for():
@@ -481,11 +533,34 @@ def test_hidden_dependent_tables_alone_block_and_are_removed_with_force(env):
     assert removed["human_reviews"] == 1
 
     assert (
-        db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant_id).count() == 0
-    )
-    assert (
-        db.query(ApplicantEmbedding).filter(ApplicantEmbedding.applicant_id == applicant_id).count()
+        db.scalar(
+            select(func.count())
+            .select_from(LLMParsedRecord)
+            .where(LLMParsedRecord.applicant_id == applicant_id)
+        )
         == 0
     )
-    assert db.query(UserFeedback).filter(UserFeedback.applicant_id == applicant_id).count() == 0
-    assert db.query(HumanReview).filter(HumanReview.applicant_id == applicant_id).count() == 0
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(ApplicantEmbedding)
+            .where(ApplicantEmbedding.applicant_id == applicant_id)
+        )
+        == 0
+    )
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(UserFeedback)
+            .where(UserFeedback.applicant_id == applicant_id)
+        )
+        == 0
+    )
+    assert (
+        db.scalar(
+            select(func.count())
+            .select_from(HumanReview)
+            .where(HumanReview.applicant_id == applicant_id)
+        )
+        == 0
+    )

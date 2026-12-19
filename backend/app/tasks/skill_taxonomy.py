@@ -57,7 +57,7 @@ class SkillTaxonomyBuilder:
 
             # Extract category from snippets
             snippets = [item.get("snippet", "") for item in data.get("items", [])]
-            category = self._extract_category(skill, snippets)
+            category = self._extract_category(snippets)
 
             # Extract related skills
             related = self._extract_related_skills(snippets)
@@ -78,7 +78,7 @@ class SkillTaxonomyBuilder:
             logger.error(f"Search error for '{skill}': {e}")
             return {"relevance_score": 0, "category": "uncategorized", "related": []}
 
-    def _extract_category(self, skill: str, snippets: list[str]) -> str:
+    def _extract_category(self, snippets: list[str]) -> str:
         """Extract skill category from search snippets."""
         text = " ".join(snippets).lower()
 

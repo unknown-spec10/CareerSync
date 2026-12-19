@@ -116,10 +116,12 @@ describe('ProtectedRoute', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole('heading', { name: /no portal for this role/i })
+        screen.getByRole('heading', { name: /employer portal is not available yet/i })
       ).toBeInTheDocument()
     )
-    expect(screen.getByTestId('route-main')).toHaveTextContent(/no employer portal/i)
+    expect(screen.getByTestId('route-main')).toHaveTextContent(/employer tools/i)
+    expect(screen.getByTestId('route-main')).not.toHaveTextContent(/\bdemo\b|\bapi\b/i)
+    expect(screen.getByRole('link', { name: /browse jobs/i })).toHaveAttribute('href', '/jobs')
     expect(screen.queryByText('STUDENT_DASH')).not.toBeInTheDocument()
     expect(screen.queryByText('PROTECTED_CONTENT')).not.toBeInTheDocument()
 

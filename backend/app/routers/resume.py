@@ -37,6 +37,7 @@ from ..config import (
     MAX_DOCX_UNCOMPRESSED_BYTES,
     MAX_FILE_SIZE_MB,
     MAX_MARKSHEETS_PER_UPLOAD,
+    MAX_PDF_PAGES,
     MAX_TEXT_RESUME_CHARS,
     PARSE_STATUS_ACCEPTED,
     PARSE_STATUS_FAILED,
@@ -53,7 +54,9 @@ from ..db.helpers import latest_applicant_for_user
 from ..resume import profile_view
 from ..resume.ingest import (
     DocxTooLargeError,
+    PdfTooLargeError,
     validate_docx_archive_bounded,
+    validate_pdf_page_count_bounded,
 )
 from ..resume.linkedin_import import parse_linkedin_pdf_bytes
 from ..resume.pdf_generator import VALID_TEMPLATES, generate_resume_pdf
@@ -71,6 +74,7 @@ from .deps import (
     rate_limit,
     resolve_applicant,
     validate_file_size,
+    validate_file_size_sync,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,6 +88,9 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
     Extension-only validation accepts a renamed executable. PDF and DOCX have
     cheap structural signatures; DOCX is a ZIP, so its declared uncompressed
     sizes are checked before the parser ever expands ``word/document.xml``.
+    PDF page-count inspection may parse page trees, so callers enforce it via
+    ``_enforce_pdf_page_limit_off_loop`` (async routes) or the sync helper in the
+    LinkedIn import route instead of doing it on the event loop here.
     Returns a human-readable reason, or ``None`` when the content is acceptable.
     """
     if extension == ".pdf":
@@ -124,6 +131,17 @@ def _sniff_resume(content: bytes, extension: str) -> str | None:
     return "unsupported extension"
 
 
+def _pdf_page_limit_detail() -> str:
+    return f"Resume PDF exceeds the limit of {MAX_PDF_PAGES} pages. Upload a shorter resume."
+
+
+async def _enforce_pdf_page_limit_off_loop(content: bytes) -> None:
+    try:
+        await asyncio.to_thread(validate_pdf_page_count_bounded, content, max_pages=MAX_PDF_PAGES)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
+
+
 @router.post("/upload")
 @router.post("/api/upload/resume")
 async def upload_resume(
@@ -138,10 +156,6 @@ async def upload_resume(
     location: Annotated[str | None, Form()] = None,
     preferences: Annotated[str | None, Form()] = None,
     marksheets: Annotated[list[UploadFile] | None, File()] = None,
-    upload_type: Annotated[str, Form()] = "resume",  # "resume" or "marksheet"
-    twelfth_percentage: Annotated[float | None, Form()] = None,
-    twelfth_board: Annotated[str | None, Form()] = None,
-    twelfth_subjects: Annotated[str | None, Form()] = None,  # JSON string
     label: Annotated[str | None, Form()] = None,
     sync_profile: Annotated[bool | None, Form()] = None,
     set_as_primary: Annotated[bool | None, Form()] = None,
@@ -176,6 +190,8 @@ async def upload_resume(
             status_code=400,
             detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
         )
+    if file_ext == ".pdf":
+        await _enforce_pdf_page_limit_off_loop(content)
     await resume.seek(0)
 
     if marksheets:
@@ -204,6 +220,8 @@ async def upload_resume(
                     status_code=400,
                     detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
                 )
+            if marksheet_ext == ".pdf":
+                await _enforce_pdf_page_limit_off_loop(marksheet_content)
             await marksheet.seek(0)
 
     resolved_label = label if isinstance(label, str) else None
@@ -325,7 +343,7 @@ def _merge_linkedin_normalized(
 
 
 @router.post("/api/student/resumes/import-linkedin", response_model=LinkedInImportResponse)
-async def import_linkedin_pdf(
+def import_linkedin_pdf(
     request: Request,
     file: Annotated[UploadFile, File()],
     current_user: Annotated[User, Depends(require_role("student"))],
@@ -357,15 +375,21 @@ async def import_linkedin_pdf(
             detail="LinkedIn import only supports PDF files exported from LinkedIn.",
         )
 
-    await validate_file_size(file, MAX_FILE_SIZE_MB)
+    validate_file_size_sync(file, MAX_FILE_SIZE_MB)
 
-    content = await file.read()
+    content = file.file.read()
     rejection = _sniff_resume(content, ".pdf")
     if rejection:
         raise HTTPException(
             status_code=400,
             detail=f"{API_MESSAGES['INVALID_FILE_CONTENT']}: {rejection}",
         )
+    # This route is a sync def (runs in FastAPI's worker threadpool), so the
+    # bounded page-count parse does not block the event loop here.
+    try:
+        validate_pdf_page_count_bounded(content, max_pages=MAX_PDF_PAGES)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
 
     resolved_template = (template or "classic").strip().lower()
     if resolved_template not in VALID_TEMPLATES:
@@ -375,7 +399,9 @@ async def import_linkedin_pdf(
         )
 
     try:
-        imported_normalized = await asyncio.to_thread(parse_linkedin_pdf_bytes, content)
+        imported_normalized = parse_linkedin_pdf_bytes(content)
+    except PdfTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=_pdf_page_limit_detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -479,6 +505,7 @@ async def import_linkedin_pdf(
         ensure_applicant_embeddings(applicant, db)
         db.commit()
     except Exception as exc:  # noqa: BLE001
+        db.rollback()
         logger.warning("Embedding refresh after LinkedIn import failed: %s", exc)
 
     generated_item = None
@@ -488,16 +515,17 @@ async def import_linkedin_pdf(
             "email": (user.email or "").strip(),
             "phone": (user.phone or "").strip(),
         }
-        pdf_bytes = await asyncio.to_thread(
-            generate_resume_pdf,
-            parsed,
+        normalized_snapshot = (
+            copy.deepcopy(parsed.normalized) if isinstance(parsed.normalized, dict) else {}
+        )
+        pdf_bytes = generate_resume_pdf(
+            normalized_snapshot,
             template=resolved_template,
             fallback_personal=fallback_personal,
         )
         resolved_label = (label or "").strip() or "LinkedIn Imported Resume"
         try:
-            upload = await asyncio.to_thread(
-                store_generated_resume,
+            upload = store_generated_resume(
                 db=db,
                 applicant=applicant,
                 pdf_bytes=pdf_bytes,
@@ -572,11 +600,15 @@ async def parse_applicant(
         # 404 body rather than surfacing a storage internals detail.
         raise HTTPException(status_code=404, detail="applicant_id not found") from exc
 
-    from ..tasks.dispatch import ParseInputTooLarge, text_resume_over_limit
+    from ..tasks.dispatch import (
+        ParseInputTooLarge,
+        pdf_resume_over_limit,
+        text_resume_over_limit,
+    )
 
-    # Both the queued and the inline path must refuse a stored text resume that
-    # is too large to parse safely. The upload gate rejects new ones; this is
-    # the guard for a file that predates it (or was written by another caller).
+    # Both the queued and the inline path must refuse a stored resume that is
+    # too large to parse safely. The upload gate rejects new ones; this is the
+    # guard for a file that predates it (or was written by another caller).
     # Without it an explicit re-parse could still wedge this single instance.
     oversized_chars = await asyncio.to_thread(text_resume_over_limit, applicant_dir_str)
     if oversized_chars is not None:
@@ -586,6 +618,12 @@ async def parse_applicant(
                 f"Resume text has {oversized_chars} characters "
                 f"(limit {MAX_TEXT_RESUME_CHARS}). Upload a shorter resume."
             ),
+        )
+    oversized_pages = await asyncio.to_thread(pdf_resume_over_limit, applicant_dir_str)
+    if oversized_pages is not None:
+        raise HTTPException(
+            status_code=413,
+            detail=_pdf_page_limit_detail(),
         )
 
     # Async-first parsing: queue worker task and return immediately.
@@ -619,7 +657,7 @@ async def parse_applicant(
     # request session.
     from ..embedding_tasks import parse_resume_task
 
-    outcome = await asyncio.to_thread(parse_resume_task, applicant_id, applicant_dir_str)
+    outcome = await asyncio.to_thread(parse_resume_task, applicant_id)
 
     if not outcome.get("ok"):
         # applicant_not_found / applicant_dir_not_found are reported, not raised; the

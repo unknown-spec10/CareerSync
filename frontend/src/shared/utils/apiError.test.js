@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getApiError } from './apiError'
+import { getApiError, getApiErrorAsync } from './apiError'
 
 const axiosError = (data, status = 400) => ({ response: { status, data } })
 
@@ -55,5 +55,52 @@ describe('getApiError — one user-facing string, every backend shape', () => {
 
   it('accepts a nested message shape', () => {
     expect(getApiError(axiosError({ detail: { message: 'Try again later' } }))).toBe('Try again later')
+  })
+})
+
+describe('getApiErrorAsync — decodes Blob error responses', () => {
+  it('extracts detail from a JSON Blob response (e.g. 429 on responseType: blob)', async () => {
+    const blob = new Blob(
+      [JSON.stringify({ detail: 'Rate limit exceeded. Try again later.' })],
+      { type: 'application/json' }
+    )
+    const message = await getApiErrorAsync(
+      axiosError(blob, 429),
+      'Failed to export your personal data'
+    )
+    expect(message).toBe('Rate limit exceeded. Try again later.')
+  })
+
+  it('flattens a Pydantic 422 detail array inside a JSON Blob', async () => {
+    const blob = new Blob(
+      [JSON.stringify({ detail: [{ loc: ['body', 'format'], msg: 'unsupported format' }] })],
+      { type: 'application/json' }
+    )
+    expect(await getApiErrorAsync(axiosError(blob, 422), 'Fallback')).toBe(
+      'format: unsupported format'
+    )
+  })
+
+  it('returns plain-text Blob content when not valid JSON', async () => {
+    const blob = new Blob(['Service temporarily unavailable'], { type: 'text/plain' })
+    expect(await getApiErrorAsync(axiosError(blob, 503), 'Fallback')).toBe(
+      'Service temporarily unavailable'
+    )
+  })
+
+  it('falls back on empty or unreadable Blobs', async () => {
+    const emptyBlob = new Blob(['   '], { type: 'application/json' })
+    expect(await getApiErrorAsync(axiosError(emptyBlob, 500), 'Fallback')).toBe('Fallback')
+
+    const brokenBlob = new Blob(['{}'], { type: 'application/json' })
+    brokenBlob.text = () => Promise.reject(new Error('read error'))
+    expect(await getApiErrorAsync(axiosError(brokenBlob, 500), 'Fallback')).toBe('Fallback')
+  })
+
+  it('delegates non-Blob errors directly to getApiError', async () => {
+    expect(await getApiErrorAsync(axiosError({ detail: 'Too many requests' }, 429), 'Fallback')).toBe(
+      'Too many requests'
+    )
+    expect(await getApiErrorAsync(new Error('Network Error'), 'Fallback')).toBe('Fallback')
   })
 })

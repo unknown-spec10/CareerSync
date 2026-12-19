@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -93,7 +93,10 @@ def test_unowned_profiles_are_still_allowed(db):
     )
     db.commit()  # must not raise
 
-    assert db.query(Applicant).filter(Applicant.user_id.is_(None)).count() == 2
+    assert (
+        db.scalar(select(func.count()).select_from(Applicant).where(Applicant.user_id.is_(None)))
+        == 2
+    )
 
 
 def test_the_index_is_declared_on_the_model(db):

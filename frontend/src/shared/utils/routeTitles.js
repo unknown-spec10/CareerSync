@@ -11,7 +11,7 @@ const ROUTE_TITLES = {
   '/forgot-password': 'Forgot password',
   '/reset-password': 'Reset password',
   '/cancel-account-deletion': 'Cancel account deletion',
-  '/no-portal': 'No portal',
+  '/no-portal': 'Account',
   '/jobs': 'Jobs',
   '/student/dashboard': 'Dashboard',
   '/student/ai-guru': 'AI Guru',

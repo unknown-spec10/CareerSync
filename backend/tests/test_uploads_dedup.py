@@ -16,7 +16,7 @@ The fix has three parts, all covered here:
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -69,7 +69,7 @@ def test_identical_bytes_are_allowed_for_two_applicants(scratch_db):
     _upload(session, alice)
     _upload(session, bob)  # must not raise
 
-    stored = session.query(Upload).filter(Upload.file_hash == SAME_BYTES_HASH).all()
+    stored = session.scalars(select(Upload).where(Upload.file_hash == SAME_BYTES_HASH)).all()
     assert {u.applicant_id for u in stored} == {alice.id, bob.id}
 
 
@@ -105,11 +105,9 @@ def test_upload_lookup_by_applicant_uses_the_composite_index(scratch_db):
     alice = _applicant(session, "alice")
     _upload(session, alice)
 
-    found = (
-        session.query(Upload)
-        .filter(Upload.applicant_id == alice.id, Upload.file_hash == SAME_BYTES_HASH)
-        .first()
-    )
+    found = session.scalars(
+        select(Upload).where(Upload.applicant_id == alice.id, Upload.file_hash == SAME_BYTES_HASH)
+    ).first()
     assert found is not None and found.applicant_id == alice.id
 
     from sqlalchemy import text

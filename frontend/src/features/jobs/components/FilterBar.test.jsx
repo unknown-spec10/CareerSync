@@ -176,4 +176,16 @@ describe('FilterBar — Saved Searches popover accessibility', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(trigger).toHaveFocus()
   })
+
+  it('preserves explicit aria-controls on both All Matches and Saved tabs', () => {
+    render(<FilterBar {...DEFAULT_PROPS} resultsPanelId="jobs-results-panel" />)
+
+    const allTab = screen.getByRole('tab', { name: 'All Matches' })
+    const savedTab = screen.getByRole('tab', { name: /Saved/i })
+
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+    expect(allTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
+    expect(savedTab).toHaveAttribute('aria-selected', 'false')
+    expect(savedTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
+  })
 })

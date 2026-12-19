@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     JSON,
@@ -76,10 +78,10 @@ class CreditAccount(Base):
     )
 
     # Relationships
-    transactions: Mapped[list["CreditTransaction"]] = relationship(
+    transactions: Mapped[list[CreditTransaction]] = relationship(
         "CreditTransaction", back_populates="account", cascade="all, delete-orphan"
     )
-    usage_stats: Mapped[Optional["CreditUsageStats"]] = relationship(
+    usage_stats: Mapped[CreditUsageStats | None] = relationship(
         "CreditUsageStats", back_populates="account", uselist=False, cascade="all, delete-orphan"
     )
 
@@ -152,7 +154,7 @@ class CreditTransaction(Base):
     )
 
     # Relationships
-    account: Mapped[Optional["CreditAccount"]] = relationship(
+    account: Mapped[CreditAccount | None] = relationship(
         "CreditAccount", back_populates="transactions"
     )
 
@@ -217,6 +219,6 @@ class CreditUsageStats(Base):
     )
 
     # Relationships
-    account: Mapped[Optional["CreditAccount"]] = relationship(
+    account: Mapped[CreditAccount | None] = relationship(
         "CreditAccount", back_populates="usage_stats"
     )

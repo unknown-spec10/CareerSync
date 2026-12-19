@@ -11,7 +11,7 @@ from __future__ import annotations
 import threading
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import sessionmaker
 
@@ -40,9 +40,9 @@ def budget_db(tmp_path, monkeypatch):
 def _calls(Session) -> int:
     db = Session()
     try:
-        row = (
-            db.query(LlmCallBudget).filter(LlmCallBudget.day == utcnow().date().isoformat()).first()
-        )
+        row = db.scalars(
+            select(LlmCallBudget).where(LlmCallBudget.day == utcnow().date().isoformat())
+        ).first()
         return int(row.calls) if row else 0
     finally:
         db.close()
@@ -95,7 +95,7 @@ def test_zero_means_unlimited_and_touches_no_row(budget_db):
 
     db = budget_db()
     try:
-        assert db.query(LlmCallBudget).count() == 0
+        assert db.scalar(select(func.count()).select_from(LlmCallBudget)) == 0
     finally:
         db.close()
 
@@ -197,7 +197,9 @@ def test_prune_removes_old_days_only(budget_db):
     assert llm_budget.prune_llm_budget(days=7) == 1
     db = budget_db()
     try:
-        assert [row.day for row in db.query(LlmCallBudget).all()] == [utcnow().date().isoformat()]
+        assert [row.day for row in db.scalars(select(LlmCallBudget)).all()] == [
+            utcnow().date().isoformat()
+        ]
     finally:
         db.close()
 

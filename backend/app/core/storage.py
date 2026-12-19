@@ -429,7 +429,13 @@ _storage_client: FileStorage | None = None
 
 
 def get_storage_client() -> FileStorage:
-    """Return the configured active storage client (Singleton)."""
+    """Return the configured active storage client (process-wide Singleton).
+
+    The singleton is shared by request handlers and bounded export/parse worker
+    threads. Backends must tolerate concurrent reads: LocalFileStorage performs
+    per-call stat/read, while GCSFileStorage relies on the thread-safe GCS client
+    and guards its signed-URL cache with ``_cache_lock``.
+    """
     global _storage_client
     if _storage_client is None:
         backend = (settings.STORAGE_BACKEND or "local").lower()

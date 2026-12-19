@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, desc, insert, text
+from sqlalchemy import create_engine, delete, desc, func, insert, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -116,7 +116,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == STUDENT_ID).first()
+        return db.scalars(select(User).where(User.id == STUDENT_ID)).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[api_deps.get_db] = override_db
@@ -135,10 +135,9 @@ def env():
 def _newest_ids(db, count: int) -> list[int]:
     return [
         row.id
-        for row in db.query(CreditTransaction)
-        .order_by(desc(CreditTransaction.created_at))
-        .limit(count)
-        .all()
+        for row in db.scalars(
+            select(CreditTransaction).order_by(desc(CreditTransaction.created_at)).limit(count)
+        ).all()
     ]
 
 
@@ -211,7 +210,7 @@ def test_the_ledger_is_never_serialised_whole(env):
     assert len(response.json()) == 50
     assert len(response.content) < 20_000, len(response.content)
     # Bounded page, intact ledger: nothing was deleted to make the response small.
-    assert env["db"].query(CreditTransaction).count() == ROW_COUNT
+    assert env["db"].scalar(select(func.count()).select_from(CreditTransaction)) == ROW_COUNT
 
 
 def test_skip_walks_the_history_in_the_same_order_without_overlap(env):
@@ -295,9 +294,9 @@ def test_rows_from_another_applicants_account_are_never_served(env):
 
         own_ids = {
             row.id: row.balance_after
-            for row in db.query(CreditTransaction)
-            .filter(CreditTransaction.account_id == env["account"].id)
-            .all()
+            for row in db.scalars(
+                select(CreditTransaction).where(CreditTransaction.account_id == env["account"].id)
+            ).all()
         }
         assert body, "the caller's own history must still be served"
         assert all(row["id"] in own_ids for row in body), "a foreign row was served"
@@ -305,14 +304,20 @@ def test_rows_from_another_applicants_account_are_never_served(env):
             "a served balance_after does not belong to the caller's account"
         )
     finally:
-        db.query(CreditTransaction).filter(
-            CreditTransaction.account_id == foreign_account.id
-        ).delete(synchronize_session=False)
-        db.query(CreditAccount).filter(CreditAccount.id == foreign_account.id).delete(
-            synchronize_session=False
+        db.execute(
+            delete(CreditTransaction).where(CreditTransaction.account_id == foreign_account.id),
+            execution_options={"synchronize_session": False},
         )
-        db.query(Applicant).filter(Applicant.id == foreign_applicant.id).delete(
-            synchronize_session=False
+        db.execute(
+            delete(CreditAccount).where(CreditAccount.id == foreign_account.id),
+            execution_options={"synchronize_session": False},
         )
-        db.query(User).filter(User.id == other.id).delete(synchronize_session=False)
+        db.execute(
+            delete(Applicant).where(Applicant.id == foreign_applicant.id),
+            execution_options={"synchronize_session": False},
+        )
+        db.execute(
+            delete(User).where(User.id == other.id),
+            execution_options={"synchronize_session": False},
+        )
         db.commit()

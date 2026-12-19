@@ -1,17 +1,18 @@
 """Shared job-search filter predicates and post-approval job alert dispatch.
 
-Both ``GET /api/jobs`` and post-approval saved-search matching call
-:func:`build_job_filter_clauses` so alert matches stay in exact parity with
-job-board search results.
+Both ``GET /api/jobs`` and post-approval saved-search matching share
+:func:`normalize_job_search_criteria` so :func:`build_job_filter_clauses`
+(SQL) and :func:`job_matches_search_criteria` (in-memory) stay in exact parity.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import defaultdict
 from collections.abc import Callable
 
-from sqlalchemy import String, cast, desc, or_, select
+from sqlalchemy import String, and_, cast, desc, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -28,6 +29,28 @@ from ..db.helpers import escape_like
 
 logger = logging.getLogger(__name__)
 
+MAX_SKILL_FILTERS = 10
+
+
+def _parse_skill_tokens(q: str) -> list[str]:
+    """Split a comma-separated query into deduplicated lowercase skill tokens, capped at MAX_SKILL_FILTERS."""
+    tokens = list(dict.fromkeys(token.strip().lower() for token in q.split(",") if token.strip()))
+    return tokens[:MAX_SKILL_FILTERS]
+
+
+def normalize_job_search_criteria(
+    *,
+    q: str | None = None,
+    location: str | None = None,
+    work_type: str | None = None,
+) -> tuple[str, str, str]:
+    """Normalize saved-search / ``GET /api/jobs`` filter values."""
+    return (
+        (q or "").strip(),
+        (location or "").strip(),
+        (work_type or "").strip(),
+    )
+
 
 def build_job_filter_clauses(
     *,
@@ -37,20 +60,30 @@ def build_job_filter_clauses(
 ) -> list:
     """Build SQLAlchemy WHERE clauses matching ``GET /api/jobs`` semantics."""
     clauses: list = []
+    q_clean, loc_clean, wt_clean = normalize_job_search_criteria(
+        q=q, location=location, work_type=work_type
+    )
 
-    q_clean = (q or "").strip()
     if q_clean:
         search_pattern = f"%{escape_like(q_clean)}%"
-        clauses.append(
-            or_(
-                Job.title.ilike(search_pattern, escape="\\"),
-                Job.description.ilike(search_pattern, escape="\\"),
-                Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
-                cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
-            )
+        substring_clause = or_(
+            Job.title.ilike(search_pattern, escape="\\"),
+            Job.description.ilike(search_pattern, escape="\\"),
+            Job.employer.has(Employer.company_name.ilike(search_pattern, escape="\\")),
+            cast(Job.required_skills, String).ilike(search_pattern, escape="\\"),
         )
+        skill_tokens = _parse_skill_tokens(q_clean) if "," in q_clean else []
+        if skill_tokens:
+            skills_clause = and_(
+                *(
+                    cast(Job.required_skills, String).ilike(f"%{escape_like(token)}%", escape="\\")
+                    for token in skill_tokens
+                )
+            )
+            clauses.append(or_(substring_clause, skills_clause))
+        else:
+            clauses.append(substring_clause)
 
-    loc_clean = (location or "").strip()
     if loc_clean:
         loc_pattern = f"%{escape_like(loc_clean)}%"
         clauses.append(
@@ -60,11 +93,64 @@ def build_job_filter_clauses(
             )
         )
 
-    wt_clean = (work_type or "").strip()
     if wt_clean:
         clauses.append(Job.work_type == wt_clean)
 
     return clauses
+
+
+def job_matches_search_criteria(
+    job: Job,
+    *,
+    q: str | None = None,
+    location: str | None = None,
+    work_type: str | None = None,
+) -> bool:
+    """Evaluate a loaded ``Job`` (with ``employer``) against ``GET /api/jobs`` criteria in memory.
+
+    Preserves exact parity with :func:`build_job_filter_clauses`:
+    - ``q``: case-insensitive literal substring match on ``Job.title``, ``Job.description``,
+      ``Employer.company_name``, or JSON-serialized ``Job.required_skills``; a
+      comma-separated query also matches when every parsed skill token appears in the
+      serialized required-skills text.
+    - ``location``: case-insensitive literal substring match on ``Job.location_city`` or
+      ``Job.location_state``.
+    - ``work_type``: exact equality match on ``Job.work_type``.
+    """
+    q_clean, loc_clean, wt_clean = normalize_job_search_criteria(
+        q=q, location=location, work_type=work_type
+    )
+
+    if wt_clean and job.work_type != wt_clean:
+        return False
+
+    if loc_clean:
+        loc_lower = loc_clean.lower()
+        city_match = job.location_city is not None and loc_lower in job.location_city.lower()
+        state_match = job.location_state is not None and loc_lower in job.location_state.lower()
+        if not (city_match or state_match):
+            return False
+
+    if q_clean:
+        q_lower = q_clean.lower()
+        company_name = job.employer.company_name if job.employer is not None else None
+        skills_text = (
+            json.dumps(job.required_skills, default=str)
+            if job.required_skills is not None
+            else None
+        )
+        candidates = (job.title, job.description, company_name, skills_text)
+        substring_match = any(text is not None and q_lower in text.lower() for text in candidates)
+        if not substring_match:
+            skill_tokens = _parse_skill_tokens(q_clean) if "," in q_clean else []
+            if not (
+                skill_tokens
+                and skills_text is not None
+                and all(token in skills_text.lower() for token in skill_tokens)
+            ):
+                return False
+
+    return True
 
 
 def _format_alert_copy(job: Job, company_name: str, search_name: str) -> tuple[str, str]:
@@ -84,17 +170,22 @@ def _format_alert_copy(job: Job, company_name: str, search_name: str) -> tuple[s
 def dispatch_job_alerts_for_approved_job(
     job_id: int,
     session_factory: Callable[[], Session] | None = None,
+    *,
+    db: Session | None = None,
 ) -> int:
     """Create persisted in-app alerts for subscribed students whose saved searches match ``job_id``.
 
-    Runs in a fresh session after job approval commits. Any error is logged and
-    contained so notification failures never break or roll back job approval.
+    When ``db`` is provided, reuses the caller's session (after approval has committed)
+    without checking out a second pooled connection. Otherwise opens and closes a session
+    from ``session_factory`` (or :data:`SessionLocal`). Any error is logged, rolled back,
+    and contained so notification failures never break or roll back job approval.
     """
-    make_session = session_factory or SessionLocal
-    db = make_session()
+    owns_session = db is None
+    session = (session_factory or SessionLocal)() if owns_session else db
+    assert session is not None
     try:
         now = utcnow()
-        job = db.scalars(
+        job = session.scalars(
             select(Job)
             .options(joinedload(Job.employer))
             .where(Job.id == job_id, *active_job_criteria(now))
@@ -102,7 +193,7 @@ def dispatch_job_alerts_for_approved_job(
         if job is None:
             return 0
 
-        active_searches = db.scalars(
+        active_searches = session.scalars(
             select(SavedSearch)
             .where(SavedSearch.alerts_enabled.is_(True))
             .order_by(desc(SavedSearch.updated_at), desc(SavedSearch.id))
@@ -110,24 +201,18 @@ def dispatch_job_alerts_for_approved_job(
         if not active_searches:
             return 0
 
-        # Group by distinct (q, location, work_type) so identical criteria across
-        # students evaluate once against SQLAlchemy's exact GET /api/jobs predicates.
+        # Group by distinct normalized (q, location, work_type) so identical criteria
+        # across students evaluate once in memory against the loaded Job and Employer.
         by_criteria: dict[tuple[str, str, str], list[SavedSearch]] = defaultdict(list)
         for search in active_searches:
-            key = (
-                (search.q or "").strip(),
-                (search.location or "").strip(),
-                (search.work_type or "").strip(),
+            key = normalize_job_search_criteria(
+                q=search.q, location=search.location, work_type=search.work_type
             )
             by_criteria[key].append(search)
 
         matched_by_user: dict[int, SavedSearch] = {}
         for (q, location, work_type), searches in by_criteria.items():
-            clauses = build_job_filter_clauses(q=q, location=location, work_type=work_type)
-            matched_id = db.scalar(
-                select(Job.id).where(Job.id == job_id, *active_job_criteria(now), *clauses)
-            )
-            if matched_id is None:
+            if not job_matches_search_criteria(job, q=q, location=location, work_type=work_type):
                 continue
             for search in searches:
                 if search.user_id not in matched_by_user:
@@ -137,7 +222,7 @@ def dispatch_job_alerts_for_approved_job(
             return 0
 
         existing_user_ids = set(
-            db.scalars(
+            session.scalars(
                 select(JobAlertNotification.user_id).where(
                     JobAlertNotification.job_id == job_id,
                     JobAlertNotification.user_id.in_(list(matched_by_user.keys())),
@@ -151,7 +236,7 @@ def dispatch_job_alerts_for_approved_job(
             if user_id in existing_user_ids:
                 continue
             title, body = _format_alert_copy(job, company_name, search.name)
-            db.add(
+            session.add(
                 JobAlertNotification(
                     user_id=user_id,
                     job_id=job_id,
@@ -168,15 +253,15 @@ def dispatch_job_alerts_for_approved_job(
             return 0
 
         try:
-            db.commit()
+            session.commit()
         except IntegrityError:
-            db.rollback()
+            session.rollback()
             # Concurrent dispatch raced on (user_id, job_id); fall back to per-row insert.
             created = 0
             for user_id, search in matched_by_user.items():
                 title, body = _format_alert_copy(job, company_name, search.name)
                 try:
-                    db.add(
+                    session.add(
                         JobAlertNotification(
                             user_id=user_id,
                             job_id=job_id,
@@ -187,14 +272,15 @@ def dispatch_job_alerts_for_approved_job(
                             created_at=now,
                         )
                     )
-                    db.commit()
+                    session.commit()
                     created += 1
                 except IntegrityError:
-                    db.rollback()
+                    session.rollback()
         return created
     except Exception:
-        db.rollback()
+        session.rollback()
         logger.exception("Failed dispatching job alerts for job_id=%s", job_id)
         return 0
     finally:
-        db.close()
+        if owns_session:
+            session.close()

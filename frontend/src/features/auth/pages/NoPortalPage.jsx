@@ -4,17 +4,15 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import { logout } from '../../../shared/utils/logout'
 
 /**
- * The destination for a signed-in role this demo has no portal for.
+ * The destination for a signed-in role that does not have a dedicated portal yet.
  *
- * `employer` is a real role in the API and the `Employer` model exists, but
- * there are no employer routes and no employer pages. Login and the route
- * guard used to fall back to `/student/dashboard`, whose guard admits only
- * students — so the user landed in the dashboard shell with no content.
- * Saying so explicitly (and offering a way out) is the honest screen.
+ * Existing employer accounts can sign in cleanly, see a plain explanation of
+ * what is available, browse public job listings in read-only mode, or sign out.
  */
 export default function NoPortalPage() {
   const navigate = useNavigate()
   const user = secureStorage.getItem('user')
+  const isEmployer = user?.role === 'employer'
 
   const handleSignOut = () => {
     logout()
@@ -28,13 +26,14 @@ export default function NoPortalPage() {
           <ShieldAlert className="h-6 w-6 text-warning-ink" aria-hidden="true" />
         </div>
         <p className="eyebrow">Account</p>
-        <h1 className="app-page-title mt-2">No portal for this role</h1>
+        <h1 className="app-page-title mt-2">
+          {isEmployer ? 'Employer portal is not available yet' : 'Account portal unavailable'}
+        </h1>
         <p className="mt-3 text-body text-ink-muted">
-          {user?.role === 'employer'
-            ? 'This demo has no employer portal. The role exists in the API, but there are no employer screens.'
-            : 'This demo has no portal for this account role.'}
-          {' '}You are signed in; sign out to use another account, or keep browsing the
-          public job listings.
+          {isEmployer
+            ? 'Employer tools such as posting jobs and reviewing applicants are not available yet.'
+            : 'A workspace for this account type is not available yet.'}
+          {' '}You can browse public job listings in read-only mode, or sign out to switch accounts.
         </p>
         <div className="mt-6 flex flex-col justify-center gap-2.5 sm:flex-row">
           <button type="button" onClick={handleSignOut} className="app-btn-primary">

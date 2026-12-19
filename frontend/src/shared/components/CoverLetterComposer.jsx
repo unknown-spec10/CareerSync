@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { AlertCircle, Check, Copy, Loader2, Sparkles } from 'lucide-react'
 import api from '../api/api'
+import { useBusyAction } from '../hooks/useBusyAction'
 import { CACHE_KEYS, invalidate } from '../hooks/useCachedQuery'
+import { useCopyStatus } from '../hooks/useCopyStatus'
 import { getApiError } from '../utils/apiError'
-import { copyTextToClipboard } from '../utils/clipboard'
+import LiveRegion from './LiveRegion'
 
 export const MAX_COVER_LETTER_LENGTH = 5000
 
@@ -53,8 +55,17 @@ export default function CoverLetterComposer({
   const [localJobDescription, setLocalJobDescription] = useState('')
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
-  const copyTimerRef = useRef(null)
+  const [draftStatusMessage, setDraftStatusMessage] = useState('')
+  const {
+    copied,
+    failed: copyFailed,
+    liveMessage: copyLiveMessage,
+    copy: copyCoverLetter,
+    reset: resetCopyStatus,
+  } = useCopyStatus({
+    copiedMessage: 'Cover letter copied to clipboard.',
+    failedMessage: 'Could not copy cover letter to clipboard.',
+  })
 
   const safeValue = typeof value === 'string' ? value : ''
   const hasDraft = Boolean(safeValue.trim())
@@ -63,14 +74,9 @@ export default function CoverLetterComposer({
 
   useEffect(() => {
     setError('')
-    setCopied(false)
-  }, [jobId])
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    }
-  }, [])
+    setDraftStatusMessage('')
+    resetCopyStatus()
+  }, [jobId, resetCopyStatus])
 
   const handleJobDescriptionChange = (nextVal) => {
     if (onJobDescriptionChange) {
@@ -96,6 +102,8 @@ export default function CoverLetterComposer({
     setGenerating(true)
     onGeneratingChange?.(true)
     setError('')
+    resetCopyStatus()
+    setDraftStatusMessage('Drafting cover letter with AI…')
     try {
       const idempotencyKey = newIdempotencyKey()
       const payload =
@@ -112,12 +120,15 @@ export default function CoverLetterComposer({
       const res = await api.post('/api/student/cover-letter/generate', payload)
       const generated = typeof res?.data?.cover_letter === 'string' ? res.data.cover_letter : ''
       if (!generated.trim()) {
+        setDraftStatusMessage('')
         setError('Could not generate a cover letter draft. Please try again or edit manually.')
         return
       }
       onChange?.(generated.slice(0, maxLength))
+      setDraftStatusMessage('Cover letter draft ready.')
       invalidate(CACHE_KEYS.credits)
     } catch (err) {
+      setDraftStatusMessage('')
       setError(
         getApiError(
           err,
@@ -132,23 +143,21 @@ export default function CoverLetterComposer({
 
   const handleCopy = async () => {
     if (!hasDraft) return
-    const copiedOk = await copyTextToClipboard(safeValue)
-    if (!copiedOk) {
-      setError('Could not copy to clipboard. You can still select and copy the text manually.')
-      return
-    }
-    setCopied(true)
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1500)
+    setDraftStatusMessage('')
+    await copyCoverLetter(safeValue)
   }
 
   const controlsDisabled = disabled || generating
+  const controlsAction = useBusyAction(generating, { disabled })
+  const copyAction = useBusyAction(generating, { disabled: !hasDraft })
+  const liveMessage = copyLiveMessage || draftStatusMessage
   const actionLabel = generating
     ? 'Drafting…'
     : `${hasDraft ? 'Regenerate' : 'Draft with AI'} (${creditCost} credits)`
 
   return (
     <div className="space-y-2.5">
+      <LiveRegion message={liveMessage} />
       {/* Header row: Label + live character counter */}
       <div className="flex items-center justify-between gap-2">
         <label htmlFor={textareaId} className="text-sm font-medium text-ink">
@@ -173,10 +182,13 @@ export default function CoverLetterComposer({
             rows={2}
             maxLength={5000}
             value={jobDescription}
-            onChange={(e) => handleJobDescriptionChange(e.target.value)}
-            disabled={controlsDisabled}
+            onChange={(e) => {
+              if (!controlsDisabled) handleJobDescriptionChange(e.target.value)
+            }}
+            readOnly={controlsDisabled}
+            aria-readonly={controlsDisabled ? 'true' : undefined}
             placeholder="Paste key responsibilities or requirements to tailor your AI draft..."
-            className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-caption text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-primary-500/40 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-card border border-hairline bg-surface-raised px-3 py-2 text-caption text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-primary-500/40 read-only:cursor-not-allowed read-only:opacity-60"
           />
         </div>
       )}
@@ -197,9 +209,8 @@ export default function CoverLetterComposer({
                   key={opt.id}
                   type="button"
                   aria-pressed={active}
-                  disabled={controlsDisabled}
-                  onClick={() => setTone(opt.id)}
-                  className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                  {...controlsAction.getButtonProps({ onClick: () => setTone(opt.id) })}
+                  className={`rounded-card px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${
                     active
                       ? 'bg-primary-600 text-white'
                       : 'text-ink-muted hover:text-ink'
@@ -224,9 +235,8 @@ export default function CoverLetterComposer({
                   key={opt.id}
                   type="button"
                   aria-pressed={active}
-                  disabled={controlsDisabled}
-                  onClick={() => setLength(opt.id)}
-                  className={`rounded-card px-2.5 py-1 text-xs transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                  {...controlsAction.getButtonProps({ onClick: () => setLength(opt.id) })}
+                  className={`rounded-card px-2.5 py-1 text-xs transition-colors cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${
                     active
                       ? 'bg-surface-sunken font-semibold text-ink'
                       : 'font-medium text-ink-muted hover:text-ink'
@@ -242,10 +252,8 @@ export default function CoverLetterComposer({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleGenerate}
-            disabled={controlsDisabled}
-            aria-busy={generating}
-            className="inline-flex items-center gap-1.5 rounded-card bg-primary-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            {...controlsAction.getButtonProps({ onClick: handleGenerate })}
+            className="inline-flex items-center gap-1.5 rounded-card bg-primary-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-700 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
             {generating ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -257,16 +265,15 @@ export default function CoverLetterComposer({
 
           <button
             type="button"
-            onClick={handleCopy}
-            disabled={!hasDraft || generating}
-            className="inline-flex items-center gap-1.5 rounded-card border border-hairline bg-surface-raised px-3 py-1.5 text-xs font-medium text-ink transition-colors hov-surface cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            {...copyAction.getButtonProps({ onClick: handleCopy })}
+            className="inline-flex items-center gap-1.5 rounded-card border border-hairline bg-surface-raised px-3 py-1.5 text-xs font-medium text-ink transition-colors hov-surface cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 shrink-0 text-success-ink" aria-hidden="true" />
             ) : (
               <Copy className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
             )}
-            <span>{copied ? 'Copied' : 'Copy'}</span>
+            <span>{copyFailed ? 'Copy failed' : copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
       </div>
@@ -288,10 +295,13 @@ export default function CoverLetterComposer({
         rows={rows}
         maxLength={maxLength}
         value={safeValue}
-        onChange={(e) => onChange?.(e.target.value)}
-        disabled={controlsDisabled}
+        onChange={(e) => {
+          if (!controlsDisabled) onChange?.(e.target.value)
+        }}
+        readOnly={controlsDisabled}
+        aria-readonly={controlsDisabled ? 'true' : undefined}
         placeholder={placeholder}
-        className="app-textarea w-full resize-none leading-relaxed"
+        className="app-textarea w-full resize-none leading-relaxed read-only:cursor-not-allowed read-only:opacity-60"
       />
 
       {helperText && <p className="text-caption text-ink-muted">{helperText}</p>}

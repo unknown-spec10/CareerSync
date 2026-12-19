@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -217,7 +217,7 @@ def env():
         yield db
 
     def override_user():
-        return db.query(User).filter(User.id == state["user_id"]).first()
+        return db.scalars(select(User).where(User.id == state["user_id"])).first()
 
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_current_user] = override_user
@@ -476,11 +476,9 @@ def test_scorecard_404s_for_a_job_the_public_cannot_see(env):
 def test_scorecard_accepts_list_valued_experience_descriptions(env):
     """The parser writes bullets as a list; the route must normalise, not 500."""
     db = env["db"]
-    record = (
-        db.query(LLMParsedRecord)
-        .filter(LLMParsedRecord.applicant_id == env["applicant"].id)
-        .first()
-    )
+    record = db.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == env["applicant"].id)
+    ).first()
     normalized = dict(record.normalized)
     normalized["experience"] = [
         {
@@ -501,7 +499,7 @@ def test_scorecard_accepts_list_valued_experience_descriptions(env):
 
 def test_scorecard_404s_without_a_parsed_record(env):
     db = env["db"]
-    db.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == env["applicant"].id).delete()
+    db.execute(delete(LLMParsedRecord).where(LLMParsedRecord.applicant_id == env["applicant"].id))
     db.commit()
 
     response = env["client"].get("/api/student/resume/scorecard")
@@ -526,7 +524,7 @@ def test_deactivate_flips_is_active_and_refuses_the_next_read(env):
     }
 
     db.expire_all()
-    user = db.query(User).filter(User.id == STUDENT_ID).one()
+    user = db.scalars(select(User).where(User.id == STUDENT_ID)).one()
     assert user.is_active is False
 
     # The next authenticated read reaches the application's own is_active guard
@@ -560,15 +558,17 @@ def test_application_status_legal_transition_writes_the_row(env):
     }
 
     db.expire_all()
-    application = db.query(JobApplication).filter(JobApplication.id == application_id).one()
+    application = db.scalars(
+        select(JobApplication).where(JobApplication.id == application_id)
+    ).one()
     assert application.status == "withdrawn"
     assert application.updated_at is not None
 
-    audit = (
-        db.query(AuditLog)
-        .filter_by(action="student_application_status_update", target_id=application_id)
-        .one()
-    )
+    audit = db.scalars(
+        select(AuditLog).filter_by(
+            action="student_application_status_update", target_id=application_id
+        )
+    ).one()
     assert audit.target_type == "JobApplication"
     assert audit.user_id == STUDENT_ID
     assert audit.details == {
@@ -598,12 +598,16 @@ def test_application_status_refuses_illegal_transitions(env):
     assert too_early.json()["detail"] == ("Can only accept or decline when an offer is active")
 
     db.expire_all()
-    application = db.query(JobApplication).filter(JobApplication.id == application_id).one()
+    application = db.scalars(
+        select(JobApplication).where(JobApplication.id == application_id)
+    ).one()
     assert application.status == "applied"
     assert (
-        db.query(AuditLog)
-        .filter_by(action="student_application_status_update", target_id=application_id)
-        .count()
+        db.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .filter_by(action="student_application_status_update", target_id=application_id)
+        )
         == 0
     )
 
@@ -639,7 +643,10 @@ def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     assert refused.json()["last_computed_at"]
     assert _FakeRecommendationService.calls == []
     db.expire_all()
-    assert db.query(CreditAccount).filter_by(applicant_id=applicant_id).one().current_credits == 42
+    assert (
+        db.scalars(select(CreditAccount).filter_by(applicant_id=applicant_id)).one().current_credits
+        == 42
+    )
 
     paid = client.post(
         f"/api/applicant/{applicant_id}/generate-recommendations",
@@ -655,17 +662,22 @@ def test_generate_recommendations_cooldown_then_paid_bypass(env, monkeypatch):
     assert _FakeRecommendationService.calls == [applicant_id]
 
     db.expire_all()
-    account = db.query(CreditAccount).filter_by(applicant_id=applicant_id).one()
+    account = db.scalars(select(CreditAccount).filter_by(applicant_id=applicant_id)).one()
     assert account.current_credits == 37
     assert account.total_spent == 15
     # The route itself no longer clears rows: the stand-in persisted nothing, so the
     # pre-existing row survives. Replacing it is `persist_recommendations`' job.
-    assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 1
-    charge = (
-        db.query(CreditTransaction)
-        .filter_by(account_id=account.id, activity_type="recommendation_refresh")
-        .one()
+    assert (
+        db.scalar(
+            select(func.count()).select_from(JobRecommendation).filter_by(applicant_id=applicant_id)
+        )
+        == 1
     )
+    charge = db.scalars(
+        select(CreditTransaction).filter_by(
+            account_id=account.id, activity_type="recommendation_refresh"
+        )
+    ).one()
     assert charge.transaction_type == "spend"
     assert charge.amount == -5
     assert charge.balance_after == 37
@@ -700,7 +712,12 @@ def test_an_empty_generation_keeps_the_previous_recommendations(env, monkeypatch
     assert response.status_code == 200, response.text
     assert response.json()["job_recommendations_count"] == 0
     db.expire_all()
-    assert db.query(JobRecommendation).filter_by(applicant_id=applicant_id).count() == 1
+    assert (
+        db.scalar(
+            select(func.count()).select_from(JobRecommendation).filter_by(applicant_id=applicant_id)
+        )
+        == 1
+    )
 
 
 # ------------------------------------------------------------------ verify-email
@@ -708,7 +725,7 @@ def test_an_empty_generation_keeps_the_previous_recommendations(env, monkeypatch
 
 def test_verify_email_is_always_gone_and_changes_nothing(env):
     db = env["db"]
-    before = db.query(User).filter(User.id == UNVERIFIED_ID).one()
+    before = db.scalars(select(User).where(User.id == UNVERIFIED_ID)).one()
     before_token = before.verification_token
     before_created = before.verification_token_created_at
 
@@ -719,11 +736,11 @@ def test_verify_email_is_always_gone_and_changes_nothing(env):
     }
 
     db.expire_all()
-    after = db.query(User).filter(User.id == UNVERIFIED_ID).one()
+    after = db.scalars(select(User).where(User.id == UNVERIFIED_ID)).one()
     assert after.is_verified is False
     assert after.verification_token == before_token
     assert after.verification_token_created_at == before_created
-    assert db.query(AuditLog).count() == 0
+    assert db.scalar(select(func.count()).select_from(AuditLog)) == 0
 
 
 # ------------------------------------------------------------------ credits downgrade
@@ -750,17 +767,16 @@ def test_credits_downgrade_caps_balance_and_logs_a_negative_spend(env, monkeypat
     assert body["current_credits"] == 60
 
     db.expire_all()
-    account = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    account = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert account.is_premium is False
     assert account.weekly_credit_limit == 60
     assert account.current_credits == 60
 
-    transactions = (
-        db.query(CreditTransaction)
-        .filter(CreditTransaction.account_id == account.id)
+    transactions = db.scalars(
+        select(CreditTransaction)
+        .where(CreditTransaction.account_id == account.id)
         .order_by(CreditTransaction.id)
-        .all()
-    )
+    ).all()
     # docs/reference/engineering-audit.md still claims 'charge'; the enum only
     # allows spend/refill/bonus/refund, and the code writes a negative spend.
     assert {tx.transaction_type for tx in transactions} <= {"bonus", "spend", "refill", "refund"}

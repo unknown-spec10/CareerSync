@@ -6,7 +6,7 @@ migrations. ``tests/test_alembic_migrations.py`` parses the revision files and
 fails if this constant drifts from the actual head.
 """
 
-SCHEMA_HEAD = "0016"
+SCHEMA_HEAD = "0017"
 
 # The baseline every pre-Alembic database was converged to by
 # ``ensure_schema_shims``. The bootstrap stamps this revision first, then runs

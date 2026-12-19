@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, insert
+from sqlalchemy import create_engine, func, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -348,7 +348,7 @@ def test_webhook_subscription_lifecycle_and_idempotency(env, monkeypatch):
     assert first.json()["credits_added"] == 240  # 60 -> 300
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.is_premium is True
     assert refreshed.weekly_credit_limit == 300
     assert refreshed.current_credits == 300
@@ -366,11 +366,16 @@ def test_webhook_subscription_lifecycle_and_idempotency(env, monkeypatch):
     assert replay.status_code == 200, replay.text
     assert replay.json().get("duplicate") is True
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.current_credits == 300
     assert refreshed.total_earned == 300
     assert (
-        db.query(CreditTransaction).filter(CreditTransaction.account_id == account.id).count() == 1
+        db.scalar(
+            select(func.count(CreditTransaction.id)).where(
+                CreditTransaction.account_id == account.id
+            )
+        )
+        == 1
     )
 
     # 2. One-time credit pack purchase with receipt_url
@@ -410,7 +415,7 @@ def test_webhook_subscription_lifecycle_and_idempotency(env, monkeypatch):
     assert pack_replay.status_code == 200
     assert pack_replay.json().get("duplicate") is True
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.current_credits == 350
     assert refreshed.total_earned == 350
 
@@ -456,7 +461,7 @@ def test_webhook_subscription_lifecycle_and_idempotency(env, monkeypatch):
     assert cancel_res.status_code == 200, cancel_res.text
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.is_premium is False
     assert refreshed.weekly_credit_limit == 60
     assert refreshed.subscription_status == "canceled"

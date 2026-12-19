@@ -174,18 +174,23 @@ describe('Accessible primitives adoption across feature modules', () => {
     const editorTab = within(workspaceList).getByRole('tab', { name: 'Code Editor' })
     expect(editorTab).toHaveAttribute('aria-selected', 'true')
     expect(editorTab).toHaveAttribute('tabindex', '0')
+    expect(editorTab).toHaveAttribute('aria-controls', 'interview-workspace-editor-panel')
     expect(problemTab).toHaveAttribute('aria-selected', 'false')
     expect(problemTab).toHaveAttribute('tabindex', '-1')
-    expect(problemTab).toHaveAttribute('aria-controls', 'interview-workspace-problem-panel')
+    expect(problemTab).not.toHaveAttribute('aria-controls')
 
     editorTab.focus()
     await user.keyboard('{ArrowLeft}')
     expect(problemTab).toHaveFocus()
     expect(problemTab).toHaveAttribute('aria-selected', 'true')
+    expect(problemTab).toHaveAttribute('aria-controls', 'interview-workspace-problem-panel')
+    expect(editorTab).not.toHaveAttribute('aria-controls')
 
     await user.keyboard('{ArrowRight}')
     expect(editorTab).toHaveFocus()
     expect(editorTab).toHaveAttribute('aria-selected', 'true')
+    expect(editorTab).toHaveAttribute('aria-controls', 'interview-workspace-editor-panel')
+    expect(problemTab).not.toHaveAttribute('aria-controls')
 
     // 2. Execution drawer tabs + collapsible drawer toggle
     const drawerToggle = screen.getByRole('button', { name: 'Collapse or expand output drawer' })
@@ -200,9 +205,13 @@ describe('Accessible primitives adoption across feature modules', () => {
     await user.keyboard('{End}')
     expect(consoleTab).toHaveFocus()
     expect(consoleTab).toHaveAttribute('aria-selected', 'true')
+    expect(consoleTab).toHaveAttribute('aria-controls', 'interview-drawer-console-panel')
+    expect(casesTab).not.toHaveAttribute('aria-controls')
 
     await user.click(drawerToggle)
     expect(drawerToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(consoleTab).not.toHaveAttribute('aria-controls')
+    expect(casesTab).not.toHaveAttribute('aria-controls')
 
     // 3. Sidebar mode tabs
     const sidebarList = screen.getByRole('tablist', { name: 'Sidebar mode' })
@@ -872,7 +881,7 @@ describe('Accessible primitives adoption across feature modules', () => {
       />
     )
 
-    const toggle = screen.getByRole('button', { name: /tailor this pdf version/i })
+    const toggle = screen.getByRole('button', { name: /^summary$/i })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).not.toHaveAttribute('aria-controls')
 

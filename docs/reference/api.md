@@ -23,10 +23,12 @@ silently drift.
 | `POST` | `/api/learning-paths/generate` | `trigger_standalone_learning_path` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
+| `GET` | `/api/learning-paths/{path_id}/calendar.ics` | `export_learning_path_calendar` | user |
 | `POST` | `/api/learning-paths/{path_id}/complete` | `mark_learning_path_completed` | user |
 | `POST` | `/api/learning-paths/{path_id}/delete` | `soft_delete_learning_path` | user |
 | `PATCH` | `/api/learning-paths/{path_id}/progress` | `update_learning_path_progress` | user |
 | `POST` | `/api/learning-paths/{path_id}/restore` | `restore_learning_path` | user |
+| `PATCH` | `/api/learning-paths/{path_id}/schedule` | `update_learning_path_schedule` | user |
 
 ## Authentication
 
@@ -135,6 +137,7 @@ silently drift.
 | `GET` | `/api/student/resume/scorecard` | `get_student_resume_scorecard` | user |
 | `GET` | `/api/student/resumes` | `list_student_resumes` | user |
 | `POST` | `/api/student/resumes/generate` | `generate_student_resume` | user |
+| `POST` | `/api/student/resumes/preview` | `preview_student_resume_pdf` | user |
 | `DELETE` | `/api/student/resumes/{upload_id}` | `delete_student_resume` | user |
 | `PATCH` | `/api/student/resumes/{upload_id}` | `update_student_resume` | user |
 
@@ -200,4 +203,4 @@ silently drift.
 
 ---
 
-**120 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**123 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

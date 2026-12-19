@@ -667,6 +667,43 @@ def test_generate_resume_rejects_unbounded_or_deeply_nested_overrides(make_clien
     )
     assert too_deep.status_code == 422
 
+    nested_education = {
+        "institution": "State University",
+        "degree": "B.S.",
+        "notes": {"a": {"b": {"c": {"d": {"e": {"f": 1}}}}}},
+    }
+    too_deep_education = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "overrides": {"education": [nested_education]}},
+    )
+    assert too_deep_education.status_code == 422
+
+    long_nested_experience = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "overrides": {
+                "experience": [
+                    {
+                        "title": "Backend Engineer",
+                        "company": "Acme",
+                        "responsibilities": ["x" * 2001],
+                    }
+                ]
+            },
+        },
+    )
+    assert long_nested_experience.status_code == 422
+
+    too_many_personal_fields = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "overrides": {"personal": {f"field{i}": "v" for i in range(51)}},
+        },
+    )
+    assert too_many_personal_fields.status_code == 422
+
 
 def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
     student_client = make_client(4102)
@@ -688,3 +725,390 @@ def test_import_linkedin_rejects_non_pdf_and_employer(make_client):
         files={"file": ("Profile.pdf", _build_linkedin_sample_pdf(), "application/pdf")},
     )
     assert denied.status_code == 403
+
+
+def test_preview_resume_returns_pdf_with_page_count_without_saving_upload(
+    make_client, db_session, tmp_path
+):
+    client = make_client(4101)
+    before_count = len(db_session.scalars(select(Upload)).all())
+
+    with patch("app.routers.profile.store_generated_resume") as mock_store:
+        resp = client.post(
+            "/api/student/resumes/preview",
+            json={
+                "template": "technical",
+                "overrides": {
+                    "summary": "Preview-only tailored backend summary.",
+                    "experience": [
+                        {
+                            "title": "Backend Engineering Intern",
+                            "company": "Acme R&D Labs",
+                            "start_date": "May 2025",
+                            "end_date": "Aug 2025",
+                            "responsibilities": [
+                                "Built tailored Go microservices cutting p95 latency by 38%."
+                            ],
+                        }
+                    ],
+                    "projects": [],
+                    "section_order": [
+                        "experience",
+                        "skills",
+                        "summary",
+                        "education",
+                        "projects",
+                        "certifications",
+                    ],
+                },
+            },
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("application/pdf")
+    assert resp.content.startswith(b"%PDF-")
+    assert int(resp.headers["x-resume-page-count"]) == 1
+    mock_store.assert_not_called()
+
+    # No Upload rows created and no files written to storage
+    after_count = len(db_session.scalars(select(Upload)).all())
+    assert after_count == before_count
+    assert list(tmp_path.rglob("*.pdf")) == []
+
+    # Master profile remains untouched
+    parsed = db_session.scalars(
+        select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == 5101)
+    ).first()
+    assert parsed is not None
+    assert parsed.normalized["summary"] == SAMPLE_NORMALIZED["summary"]
+
+    # Verify tailored content, omitted projects, and custom section_order in rendered PDF
+    with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+        assert len(pdf.pages) == 1
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert "Preview-only tailored backend summary." in text
+    assert "Built tailored Go microservices cutting p95 latency by 38%." in text
+    assert "CareerSync ATS Builder" not in text
+    assert text.index("EXPERIENCE") < text.index("SKILLS") < text.index("SUMMARY")
+
+
+def test_preview_resume_succeeds_at_10_resume_cap_and_reports_multipage_count(
+    make_client, db_session, tmp_path
+):
+    for idx in range(MAX_RESUMES_PER_APPLICANT):
+        p = tmp_path / f"resumes/app_pdf_builder_test_001/cap_{idx}.pdf"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"%PDF-1.4\n%existing\n")
+        db_session.add(
+            Upload(
+                applicant_id=5101,
+                file_name=f"cap_{idx}.pdf",
+                file_type="resume",
+                storage_path=str(p),
+                file_hash=f"caphash_{idx:056d}",
+                label=f"Resume {idx + 1}",
+                is_primary=(idx == 0),
+            )
+        )
+    db_session.commit()
+
+    long_experience = [
+        {
+            "title": f"Backend Engineer Role {idx}",
+            "company": f"Scale Systems {idx}",
+            "start_date": "2023",
+            "end_date": "2025",
+            "responsibilities": [
+                f"Scaled API gateway #{idx} to 50k RPS with sub-20ms p95 latency across regions.",
+                f"Automated zero-downtime database migrations for {idx + 5} core services.",
+            ],
+        }
+        for idx in range(1, 16)
+    ]
+
+    client = make_client(4101)
+    resp = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "technical", "overrides": {"experience": long_experience}},
+    )
+    assert resp.status_code == 200, resp.text
+    page_count = int(resp.headers["x-resume-page-count"])
+    with pdfplumber.open(io.BytesIO(resp.content)) as pdf:
+        assert len(pdf.pages) == page_count
+        assert page_count >= 2
+
+    # Active resume count stays at 10
+    assert len(db_session.scalars(select(Upload)).all()) == MAX_RESUMES_PER_APPLICANT
+
+
+def test_preview_and_generate_validate_section_order_and_honor_item_reordering(make_client):
+    client = make_client(4101)
+
+    # Reject unknown section key
+    bad_key = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "classic", "overrides": {"section_order": ["summary", "hobbies"]}},
+    )
+    assert bad_key.status_code == 422
+
+    # Reject duplicate section key
+    dup_key = client.post(
+        "/api/student/resumes/preview",
+        json={"template": "classic", "overrides": {"section_order": ["summary", "summary"]}},
+    )
+    assert dup_key.status_code == 422
+
+    # Reject non-student role
+    employer_client = make_client(4103)
+    denied = employer_client.post("/api/student/resumes/preview", json={"template": "classic"})
+    assert denied.status_code == 403
+
+    # Verify custom section_order and reordered projects in generate output
+    client = make_client(4101)
+    gen_resp = client.post(
+        "/api/student/resumes/generate",
+        json={
+            "template": "classic",
+            "label": "Projects First CV",
+            "overrides": {
+                "section_order": [
+                    "projects",
+                    "experience",
+                    "skills",
+                    "education",
+                    "summary",
+                    "certifications",
+                ],
+                "projects": [
+                    {
+                        "name": "Distributed KV Store",
+                        "description": "Implemented Raft consensus in Go.",
+                    },
+                    {
+                        "name": "CareerSync ATS Builder",
+                        "description": "Server-rendered resume generator.",
+                    },
+                ],
+            },
+        },
+    )
+    assert gen_resp.status_code == 200, gen_resp.text
+    upload_id = gen_resp.json()["id"]
+    token_resp = client.post(f"/api/student/resume/preview-token?upload_id={upload_id}")
+    preview_token = token_resp.json()["preview_token"]
+    saved_pdf = client.get(
+        f"/api/student/resume/preview?upload_id={upload_id}&token={preview_token}"
+    )
+    assert saved_pdf.status_code == 200
+    with pdfplumber.open(io.BytesIO(saved_pdf.content)) as pdf:
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    assert text.index("PROJECTS") < text.index("EXPERIENCE") < text.index("EDUCATION")
+    assert text.index("Distributed KV Store") < text.index("CareerSync ATS Builder")
+
+
+def test_preview_resume_enforces_dedicated_rate_limit_separate_from_generate(make_client):
+    client = make_client(4101)
+    for _ in range(30):
+        resp = client.post("/api/student/resumes/preview", json={"template": "classic"})
+        assert resp.status_code == 200
+
+    throttled = client.post("/api/student/resumes/preview", json={"template": "classic"})
+    assert throttled.status_code == 429
+
+    # Generate endpoint has its own separate rate-limit bucket and still succeeds
+    gen = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "label": "After Preview Burst"},
+    )
+    assert gen.status_code == 200, gen.text
+
+
+def test_generate_student_resume_releases_db_tx_before_pdf_and_storage_io(
+    make_client, db_session, tmp_path, monkeypatch
+):
+    """DB transaction must be closed during PDF rendering, snapshot, and object upload."""
+    import app.resume.uploads as uploads_mod
+    import app.routers.profile as profile_router
+
+    observed: dict[str, list[bool]] = {
+        "generate_resume_pdf_with_meta": [],
+        "_snapshot_objects": [],
+        "upload_fileobj": [],
+    }
+
+    real_generate = profile_router.generate_resume_pdf_with_meta
+    real_snapshot = uploads_mod._snapshot_objects
+    real_storage = LocalFileStorage(tmp_path)
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _wrapped_generate(*args, **kwargs):
+        observed["generate_resume_pdf_with_meta"].append(db_session.in_transaction())
+        return real_generate(*args, **kwargs)
+
+    def _wrapped_snapshot(*args, **kwargs):
+        observed["_snapshot_objects"].append(db_session.in_transaction())
+        return real_snapshot(*args, **kwargs)
+
+    def _wrapped_upload_fileobj(*args, **kwargs):
+        observed["upload_fileobj"].append(db_session.in_transaction())
+        return real_upload_fileobj(*args, **kwargs)
+
+    monkeypatch.setattr(profile_router, "generate_resume_pdf_with_meta", _wrapped_generate)
+    monkeypatch.setattr(uploads_mod, "_snapshot_objects", _wrapped_snapshot)
+    monkeypatch.setattr(real_storage, "upload_fileobj", _wrapped_upload_fileobj)
+    monkeypatch.setattr("app.core.storage.get_storage_client", lambda: real_storage)
+
+    client = make_client(4101)
+    resp = client.post(
+        "/api/student/resumes/generate",
+        json={"template": "classic", "label": "Pool Safe Resume"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["label"] == "Pool Safe Resume"
+
+    assert observed["generate_resume_pdf_with_meta"] == [False]
+    assert observed["_snapshot_objects"] == [False]
+    assert observed["upload_fileobj"] == [False]
+
+
+def test_concurrent_resume_generation_does_not_exhaust_bounded_pool(tmp_path, monkeypatch):
+    """A 1-connection pool must not time out while another request renders PDF or uploads."""
+    import threading
+
+    from sqlalchemy.pool import QueuePool
+
+    import app.routers.profile as profile_router
+    from app.schemas import ResumeGenerateRequest
+
+    db_path = tmp_path / "bounded_pdf_pool.db"
+    bounded_engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 10},
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=1.5,
+    )
+    BoundedSession = sessionmaker(autocommit=False, autoflush=False, bind=bounded_engine)
+    Base.metadata.create_all(bind=bounded_engine)
+
+    storage_root = tmp_path / "storage"
+    monkeypatch.setattr(settings, "STORAGE_BACKEND", "local")
+    monkeypatch.setattr(settings, "FILE_STORAGE_PATH", str(storage_root))
+    monkeypatch.setattr(profile_router, "DATA_ROOT", storage_root)
+
+    with BoundedSession() as seed_db:
+        for idx, (uid, aid, email) in enumerate(
+            (
+                (6101, 7101, "pool_student_1@example.com"),
+                (6102, 7102, "pool_student_2@example.com"),
+            ),
+            start=1,
+        ):
+            seed_db.add(
+                User(
+                    id=uid,
+                    email=email,
+                    password_hash="fakehash",
+                    role="student",
+                    name=f"Pool Student {idx}",
+                    is_active=True,
+                    is_verified=True,
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                Applicant(
+                    id=aid,
+                    user_id=uid,
+                    applicant_id=f"app_pool_pdf_{idx}",
+                    display_name=f"Pool Student {idx}",
+                    location_city="Bengaluru",
+                    location_state="Karnataka",
+                )
+            )
+            seed_db.flush()
+            seed_db.add(
+                LLMParsedRecord(
+                    applicant_id=aid,
+                    raw_llm_output={"source": "manual"},
+                    normalized=SAMPLE_NORMALIZED,
+                    parse_status=PARSE_STATUS_ACCEPTED,
+                    needs_review=False,
+                )
+            )
+        seed_db.commit()
+
+    entered_render = threading.Event()
+    allow_render_finish = threading.Event()
+    entered_upload = threading.Event()
+    allow_upload_finish = threading.Event()
+
+    real_generate = profile_router.generate_resume_pdf_with_meta
+    real_storage = LocalFileStorage(storage_root)
+    real_upload_fileobj = real_storage.upload_fileobj
+
+    def _blocking_generate(*args, **kwargs):
+        if kwargs.get("fallback_personal", {}).get("email") == "pool_student_1@example.com":
+            entered_render.set()
+            assert allow_render_finish.wait(timeout=5.0), "timed out waiting for render gate"
+        return real_generate(*args, **kwargs)
+
+    def _blocking_upload_fileobj(fileobj, key):
+        if "app_pool_pdf_1/" in key:
+            entered_upload.set()
+            assert allow_upload_finish.wait(timeout=5.0), "timed out waiting for upload gate"
+        return real_upload_fileobj(fileobj, key)
+
+    monkeypatch.setattr(profile_router, "generate_resume_pdf_with_meta", _blocking_generate)
+    monkeypatch.setattr(real_storage, "upload_fileobj", _blocking_upload_fileobj)
+    monkeypatch.setattr("app.core.storage.get_storage_client", lambda: real_storage)
+    monkeypatch.setattr(profile_router, "rate_limit", lambda *args, **kwargs: None)
+
+    class _FakeRequest:
+        headers: dict[str, str] = {}
+        client = None
+
+    def _run_generate(user_id: int, label: str):
+        with BoundedSession() as db:
+            user = db.get(User, user_id)
+            assert user is not None
+            return profile_router.generate_student_resume(
+                request=_FakeRequest(),
+                payload=ResumeGenerateRequest(template="classic", label=label),
+                current_user=user,
+                db=db,
+            )
+
+    errors: list[BaseException] = []
+    results: dict[int, object] = {}
+
+    def _worker_one():
+        try:
+            results[6101] = _run_generate(6101, "Student 1 PDF")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_worker_one)
+    t1.start()
+    try:
+        # While worker 1 is blocked inside PDF rendering, worker 2 must be able to
+        # check out the sole pooled connection and complete a full generation.
+        assert entered_render.wait(timeout=5.0)
+        results[6102] = _run_generate(6102, "Student 2 During Render")
+        allow_render_finish.set()
+
+        # While worker 1 is blocked inside storage upload, worker 2 must still be
+        # able to check out the sole pooled connection without pool exhaustion.
+        assert entered_upload.wait(timeout=5.0)
+        results[6103] = _run_generate(6102, "Student 2 During Upload")
+    finally:
+        allow_render_finish.set()
+        allow_upload_finish.set()
+        t1.join(timeout=5.0)
+        bounded_engine.dispose()
+
+    assert not errors, f"Worker 1 failed: {errors!r}"
+    assert results[6101].label == "Student 1 PDF"
+    assert results[6102].label == "Student 2 During Render"
+    assert results[6103].label == "Student 2 During Upload"

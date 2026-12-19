@@ -506,6 +506,71 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:101')
   })
 
+  it('emits fresh unread date-bucketed reminders for today and tomorrow even after interviewing-status was dismissed', async () => {
+    const now = new Date()
+    const formatYmd = (date) => {
+      const y = date.getFullYear()
+      const m = String(date.getMonth() + 1).padStart(2, '0')
+      const d = String(date.getDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0)
+    const farFutureDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 5, 10, 0, 0)
+
+    // Pre-mark the static interviewing-status notices as already seen.
+    localStorage.setItem(
+      `notifications-seen:${STUDENT.id}`,
+      'interviewing-status:201|interviewing-status:202|interviewing-status:203'
+    )
+
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [
+        {
+          application_id: 201,
+          job_id: 1,
+          status: 'interviewing',
+          job_title: 'Frontend Engineer',
+          company: 'Stripe',
+          interview_date: formatYmd(todayDate),
+        },
+        {
+          application_id: 202,
+          job_id: 2,
+          status: 'interviewing',
+          job_title: 'SWE Intern',
+          company: 'Figma',
+          interview_date: tomorrowDate.toISOString(),
+        },
+        {
+          application_id: 203,
+          job_id: 3,
+          status: 'interviewing',
+          job_title: 'Platform Engineer',
+          company: 'Datadog',
+          interview_date: farFutureDate.toISOString(),
+        },
+      ],
+    })
+    renderLayoutWithPath()
+
+    // Today + Tomorrow are unread (2); >48h static notice (203) was already dismissed.
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    expect(within(panel).getByRole('button', { name: /interview today/i })).toHaveTextContent(
+      'Frontend Engineer at Stripe'
+    )
+    expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toHaveTextContent(
+      'SWE Intern at Figma'
+    )
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe(
+      `interview-reminder:201:today:${formatYmd(todayDate)}|interview-reminder:202:tomorrow:${formatYmd(tomorrowDate)}|interviewing-status:203`
+    )
+  })
+
   it('opens CreditsDrawer when clicking the low-credits alert', async () => {
     mockStudentServer({
       credits: { current_credits: 10, weekly_limit: 60 },
@@ -657,6 +722,89 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     renderLayoutWithPath()
     await screen.findByText(/Platform Engineer/i)
     expect(screen.getByRole('button', { name: 'Notifications' }).querySelector('.bg-error')).not.toBeInTheDocument()
+  })
+
+  it('re-buckets interview reminders across midnight without a reload', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 19, 23, 59, 50))
+    try {
+      mockStudentServer({
+        credits: { current_credits: 60, weekly_limit: 60 },
+        applications: [
+          {
+            application_id: 301,
+            job_id: 1,
+            status: 'interviewing',
+            job_title: 'Backend Engineer',
+            company: 'Acme',
+            interview_date: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+          },
+        ],
+      })
+      renderLayoutWithPath()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const bell = screen.getByRole('button', { name: /notifications/i })
+      await act(async () => bell.click())
+      const panel = document.getElementById('notifications-panel')
+      expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toBeInTheDocument()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000)
+      })
+      expect(within(panel).getByRole('button', { name: /interview today/i })).toBeInTheDocument()
+      expect(within(panel).queryByRole('button', { name: /interview tomorrow/i })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes date-bucketed reminders and shared reads on visibilitychange', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 19, 23, 59, 50))
+    try {
+      mockStudentServer({
+        credits: { current_credits: 60, weekly_limit: 60 },
+        applications: [
+          {
+            application_id: 302,
+            job_id: 1,
+            status: 'interviewing',
+            job_title: 'Platform Engineer',
+            company: 'Globex',
+            interview_date: new Date(2026, 11, 20, 10, 0, 0).toISOString(),
+          },
+        ],
+      })
+      renderLayoutWithPath()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const bell = screen.getByRole('button', { name: /notifications/i })
+      await act(async () => bell.click())
+      const panel = document.getElementById('notifications-panel')
+      expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toBeInTheDocument()
+      const creditReadsBefore = creditsCalls()
+
+      // The tab was hidden across midnight; becoming visible re-derives reminders
+      // against the new wall clock and refetches the shared wallet.
+      vi.setSystemTime(new Date(2026, 11, 20, 0, 10, 0))
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(within(panel).getByRole('button', { name: /interview today/i })).toBeInTheDocument()
+      expect(creditsCalls()).toBeGreaterThan(creditReadsBefore)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('falls back to in-memory seen state when localStorage throws', async () => {
@@ -1430,5 +1578,85 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     const mobilePathsLink = within(mobileNav).getByRole('link', { name: /^learning paths$/i })
     expect(mobilePathsLink).toHaveAttribute('aria-current', 'page')
     expect(within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
+  })
+
+  it('announces cleared notifications via a persistent LiveRegion inside the notifications panel while keeping focus on Mark read', async () => {
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = await screen.findByRole('button', { name: /notifications/i })
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    expect(panel).not.toBeNull()
+
+    const liveRegion = within(panel).getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    markReadBtn.focus()
+    await act(async () => {
+      fireEvent.click(markReadBtn)
+    })
+
+    expect(liveRegion).toHaveTextContent(
+      /all notifications marked as read\.|notifications are already cleared\./i
+    )
+    expect(markReadBtn).toHaveFocus()
+    expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
+
+    // Repeated Mark read re-announces the cleared state and keeps focus.
+    const clearedText = liveRegion.textContent
+    await act(async () => {
+      fireEvent.click(markReadBtn)
+      await Promise.resolve()
+    })
+    expect(liveRegion).toHaveTextContent(clearedText)
+    expect(markReadBtn).toHaveFocus()
+
+    // Closing and reopening the panel resets the live-region message.
+    await act(async () => bell.click())
+    await act(async () => bell.click())
+    expect(liveRegion).toHaveTextContent('')
+  })
+})
+
+describe('DashboardLayout header avatar trigger', () => {
+  it('routes student avatar clicks to /student/profile', async () => {
+    seedSession(STUDENT)
+    mockStudentServer({ me: STUDENT })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    const avatarBtn = await screen.findByRole('button', { name: /open profile settings/i })
+    await act(async () => avatarBtn.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/student/profile')
+  })
+
+  it('routes admin avatar clicks to /admin/dashboard', async () => {
+    const adminUser = { id: 9, email: 'admin@example.com', role: 'admin', name: 'Admin' }
+    seedSession(adminUser)
+    mockStudentServer({ me: adminUser })
+
+    renderLayoutWithPath('/admin/users')
+
+    const avatarBtn = await screen.findByRole('button', { name: /open admin dashboard/i })
+    await act(async () => avatarBtn.click())
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/admin/dashboard')
+  })
+
+  it('renders a static avatar badge without a profile button for other roles', async () => {
+    const employerUser = { id: 12, email: 'hr@example.com', role: 'employer', name: 'Hannah' }
+    seedSession(employerUser)
+    mockStudentServer({ me: employerUser })
+
+    renderLayoutWithPath('/jobs')
+
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/auth/me')
+    )
+    expect(screen.queryByRole('button', { name: /open profile settings/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /open admin dashboard/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Hannah' })).toBeInTheDocument()
   })
 })

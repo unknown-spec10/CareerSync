@@ -13,7 +13,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -45,7 +45,9 @@ def test_record_upserts_and_counts_repeat_sightings():
         assert review_queue.record_unrecognized(db, "app_x", ["Rust", "Rust", "K8s"]) == 2
         db.commit()
 
-        rows = {row.skill_normalized: row for row in db.query(UnrecognizedSkillQueue).all()}
+        rows = {
+            row.skill_normalized: row for row in db.scalars(select(UnrecognizedSkillQueue)).all()
+        }
         assert set(rows) == {"rust", "k8s"}
         assert rows["rust"].seen_count == 1
         assert rows["k8s"].seen_count == 1
@@ -63,7 +65,7 @@ def test_legacy_dict_skill_shape_uses_the_name():
     try:
         review_queue.record_unrecognized(db, "app_x", [{"name": "Rust", "raw": "Rust "}])
         db.commit()
-        row = db.query(UnrecognizedSkillQueue).one()
+        row = db.scalars(select(UnrecognizedSkillQueue)).one()
         assert row.skill_normalized == "rust"
         assert row.raw_example == "Rust"
     finally:
@@ -87,9 +89,9 @@ def test_persist_parse_result_records_the_queue():
             db,
         )
 
-        names = {row.skill_normalized for row in db.query(UnrecognizedSkillQueue).all()}
+        names = {row.skill_normalized for row in db.scalars(select(UnrecognizedSkillQueue)).all()}
         assert names == {"rust", "k8s"}
-        assert db.query(LLMParsedRecord).filter_by(applicant_id=applicant.id).one()
+        assert db.scalars(select(LLMParsedRecord).filter_by(applicant_id=applicant.id)).one()
     finally:
         db.close()
 

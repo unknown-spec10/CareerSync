@@ -61,6 +61,14 @@ describe('ApplicationFormFields', () => {
     expect(dateInput).toHaveAttribute('id', 'ext-interview-date')
     expect(dateInput).toHaveAttribute('type', 'date')
 
+    const timeInput = screen.getByLabelText(/Interview Time/i)
+    expect(timeInput).toHaveAttribute('id', 'ext-interview-time')
+    expect(timeInput).toHaveAttribute('type', 'time')
+    expect(screen.getByTestId('ext-interview-timezone').textContent.trim().length).toBeGreaterThan(0)
+
+    fireEvent.change(timeInput, { target: { value: '14:30' } })
+    expect(onFieldChange).toHaveBeenCalledWith('interview_time', '14:30')
+
     const salaryInput = screen.getByLabelText('Salary Range')
     expect(salaryInput).toHaveAttribute('id', 'ext-salary')
     expect(salaryInput).toHaveAttribute('maxLength', '120')

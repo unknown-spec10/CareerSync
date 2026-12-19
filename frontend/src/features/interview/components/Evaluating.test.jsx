@@ -7,6 +7,7 @@ vi.mock('../../../shared/api/api', () => ({
 }))
 
 import api from '../../../shared/api/api'
+import { expectSequentialHeadings } from '../../../test/headingOrder'
 import Evaluating from './Evaluating'
 
 function deferred() {
@@ -155,8 +156,10 @@ describe('Evaluating sequential polling', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getByText(/Evaluation failed/i)).toBeInTheDocument()
-    expect(screen.getByText(/Grading provider failed/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /Evaluation failed/i })).toBeInTheDocument()
+    expect(
+      screen.getByText('Grading provider failed. You can retry - your transcript and code are preserved.')
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Retry Evaluation/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
       'href',
@@ -376,4 +379,178 @@ describe('Evaluating sequential polling', () => {
     expect(api.get).toHaveBeenCalledTimes(3)
     expect(onReady).toHaveBeenCalledWith(expect.objectContaining({ status: 'READY' }))
   })
+
+  it('announces phase transitions via persistent LiveRegion, sets semantic roles, keeps Retry Evaluation focusable, and focuses phase heading on view swaps', async () => {
+    api.get.mockResolvedValueOnce({
+      data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-focus' },
+    })
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-focus" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    // Initial mount does not hijack focus.
+    const initialHeading = screen.getByRole('heading', { level: 1 })
+    expect(initialHeading).not.toHaveFocus()
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const notEndedHeading = screen.getByRole('heading', { level: 1, name: /Interview still in progress/i })
+    expect(notEndedHeading).toHaveAttribute('tabindex', '-1')
+    expect(notEndedHeading).toHaveFocus()
+    // Single persistent live region (no duplicate role=status wrapper around the view).
+    expect(notEndedHeading.closest('[role="status"]')).toBeNull()
+    const liveRegions = screen.getAllByRole('status')
+    expect(liveRegions).toHaveLength(1)
+    expect(
+      liveRegions.some((el) => el.getAttribute('aria-live') === 'polite' && el.textContent.includes('session is still active'))
+    ).toBe(true)
+    unmount()
+
+    // Error -> Retry Evaluation stays focusable with aria-disabled/aria-busy -> pending focuses heading
+    const retryDeferred = deferred()
+    api.get
+      .mockResolvedValueOnce({
+        data: { status: 'ERROR', session_id: 'sess-retry', message: 'Temporary error.' },
+      })
+      .mockImplementationOnce(() => deferred().promise)
+    api.post.mockImplementationOnce(() => retryDeferred.promise)
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-retry" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const errorHeading = screen.getByRole('heading', { level: 1, name: /Evaluation failed/i })
+    expect(errorHeading).toHaveFocus()
+
+    const retryBtn = screen.getByRole('button', { name: /Retry Evaluation/i })
+    retryBtn.focus()
+    fireEvent.click(retryBtn)
+
+    expect(retryBtn).not.toBeDisabled()
+    expect(retryBtn).toHaveAttribute('aria-disabled', 'true')
+    expect(retryBtn).toHaveAttribute('aria-busy', 'true')
+    expect(retryBtn).toHaveFocus()
+
+    // Duplicate click while retrying is ignored.
+    fireEvent.click(retryBtn)
+    expect(api.post).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      retryDeferred.resolve({ data: { ok: true } })
+      await Promise.resolve()
+    })
+
+    const pendingHeading = screen.getByRole('heading', { level: 1, name: /Evaluating interview/i })
+    expect(pendingHeading).toHaveFocus()
+  })
 })
+
+describe('Evaluating heading hierarchy (WCAG 2.2 SC 1.3.1)', () => {
+  it('renders an sr-only h1 in the pending state', () => {
+    const pending = deferred()
+    api.get.mockImplementationOnce(() => pending.promise)
+
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-pending-h1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].element).toHaveClass('sr-only')
+  })
+
+  it.each([
+    [
+      'not_ended (active)',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'NOT_ENDED', session_status: 'active', session_id: 'sess-1' },
+        }),
+      'Interview still in progress',
+    ],
+    [
+      'not_ended (created)',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'NOT_ENDED', session_status: 'created', session_id: 'sess-1' },
+        }),
+      'Interview not started yet',
+    ],
+    [
+      'abandoned',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'ABANDONED', session_id: 'sess-1' },
+        }),
+      'Interview abandoned',
+    ],
+    [
+      'unavailable (404)',
+      () =>
+        api.get.mockRejectedValueOnce({
+          response: { status: 404, data: { detail: 'Not found' } },
+        }),
+      'Interview session not found',
+    ],
+    [
+      'error',
+      () =>
+        api.get.mockResolvedValueOnce({
+          data: { status: 'ERROR', session_id: 'sess-1', message: 'Provider error.' },
+        }),
+      'Evaluation failed',
+    ],
+  ])('renders a single h1 with card variant styling in %s state', async (_label, setupMock, expectedTitle) => {
+    setupMock()
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].text).toBe(expectedTitle)
+    expect(outline[0].element).toHaveClass('font-display', 'text-title', 'text-ink')
+  })
+
+  it('renders a single h1 with card variant styling in timeout state', async () => {
+    api.get.mockResolvedValue({ data: { status: 'PENDING', session_id: 'sess-timeout-h1' } })
+
+    const { container } = render(
+      <MemoryRouter>
+        <Evaluating sid="sess-timeout-h1" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000)
+    })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline).toHaveLength(1)
+    expect(outline[0].tag).toBe('h1')
+    expect(outline[0].text).toBe('Evaluation is taking longer than expected')
+    expect(outline[0].element).toHaveClass('font-display', 'text-title', 'text-ink')
+  })
+})
+

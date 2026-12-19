@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
@@ -88,7 +88,7 @@ def fixture_make_client(db_session):
             yield db_session
 
         def override_get_current_user():
-            return db_session.query(User).filter(User.id == user_id).first()
+            return db_session.scalars(select(User).where(User.id == user_id)).first()
 
         app.dependency_overrides[get_db] = override_get_db
         app.dependency_overrides[get_current_user] = override_get_current_user
@@ -163,20 +163,20 @@ def test_manual_profile_creation_upserts_applicant_credits_and_parsed_record(
     # Verify DB rows in a fresh session (confirms commit).
     fresh = TestingSessionLocal()
     try:
-        applicant = fresh.query(Applicant).filter(Applicant.user_id == 2001).one()
+        applicant = fresh.scalars(select(Applicant).where(Applicant.user_id == 2001)).one()
         assert applicant.applicant_id == body["applicant_id"]
         assert applicant.location_city == "Bengaluru"
         assert applicant.location_state == "Karnataka"
         assert applicant.candidate_profile is None
 
-        credit_account = (
-            fresh.query(CreditAccount).filter(CreditAccount.applicant_id == applicant.id).one()
-        )
+        credit_account = fresh.scalars(
+            select(CreditAccount).where(CreditAccount.applicant_id == applicant.id)
+        ).one()
         assert credit_account is not None
 
-        parsed = (
-            fresh.query(LLMParsedRecord).filter(LLMParsedRecord.applicant_id == applicant.id).one()
-        )
+        parsed = fresh.scalars(
+            select(LLMParsedRecord).where(LLMParsedRecord.applicant_id == applicant.id)
+        ).one()
         assert parsed.raw_llm_output == {"source": "manual"}
         assert parsed.parse_status == "accepted"
         assert parsed.needs_review is False
@@ -242,7 +242,9 @@ def test_inline_edit_clears_needs_review_and_preserves_candidate_profile(make_cl
     assert data["parse_status"] == "accepted"
 
     db_session.expire_all()
-    refreshed_applicant = db_session.query(Applicant).filter(Applicant.id == applicant.id).one()
+    refreshed_applicant = db_session.scalars(
+        select(Applicant).where(Applicant.id == applicant.id)
+    ).one()
     assert refreshed_applicant.candidate_profile == ai_guru_profile
 
 
@@ -594,7 +596,7 @@ def test_patch_student_profile_checks_out_at_most_one_session(db_session):
         return session
 
     def override_get_current_user():
-        return db_session.query(User).filter(User.id == 2001).first()
+        return db_session.scalars(select(User).where(User.id == 2001)).first()
 
     app.dependency_overrides.clear()
     app.dependency_overrides[get_current_user] = override_get_current_user

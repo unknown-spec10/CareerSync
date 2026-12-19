@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -80,12 +80,11 @@ def _entry(job, score):
 
 
 def _scores_for(db, applicant_id):
-    rows = (
-        db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant_id)
+    rows = db.scalars(
+        select(JobRecommendation)
+        .where(JobRecommendation.applicant_id == applicant_id)
         .order_by(JobRecommendation.score.desc())
-        .all()
-    )
+    ).all()
     return [(r.job_id, r.score) for r in rows]
 
 
@@ -168,9 +167,9 @@ def test_single_persist_leaves_one_generation(db):
 
     timestamps = {
         r.computed_at
-        for r in db.query(JobRecommendation)
-        .filter(JobRecommendation.applicant_id == applicant.id)
-        .all()
+        for r in db.scalars(
+            select(JobRecommendation).where(JobRecommendation.applicant_id == applicant.id)
+        ).all()
     }
     assert len(timestamps) == 1
 

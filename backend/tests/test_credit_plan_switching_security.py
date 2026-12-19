@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -122,15 +122,14 @@ def env(monkeypatch):
 
 
 def _bonus_transactions(db, account_id: int) -> list[CreditTransaction]:
-    return (
-        db.query(CreditTransaction)
-        .filter(
+    return db.scalars(
+        select(CreditTransaction)
+        .where(
             CreditTransaction.account_id == account_id,
             CreditTransaction.transaction_type == "bonus",
         )
         .order_by(CreditTransaction.id)
-        .all()
-    )
+    ).all()
 
 
 def test_plan_switching_disabled_by_default(env):
@@ -145,7 +144,7 @@ def test_plan_switching_disabled_by_default(env):
     assert down.status_code == 403, down.text
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.is_premium is False
     assert refreshed.current_credits == 60
     assert _bonus_transactions(db, account.id) == []
@@ -175,7 +174,7 @@ def test_plan_switching_blocked_in_production_without_opt_in(env, monkeypatch, p
     assert down.status_code == 403, down.text
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.is_premium is False
     assert refreshed.current_credits == 60
     assert _bonus_transactions(db, account.id) == []
@@ -232,7 +231,7 @@ def test_repeated_upgrade_after_spending_does_not_refill_or_mint_bonus(env, monk
     assert second.json()["current_credits"] == 290
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.current_credits == 290
     assert len(_bonus_transactions(db, account.id)) == 1
 
@@ -262,7 +261,7 @@ def test_downgrade_then_upgrade_within_refill_window_does_not_refill_or_mint_bon
     assert re_up.json()["current_credits"] == 60
 
     db.expire_all()
-    refreshed = db.query(CreditAccount).filter(CreditAccount.id == account.id).one()
+    refreshed = db.scalars(select(CreditAccount).where(CreditAccount.id == account.id)).one()
     assert refreshed.current_credits == 60
     assert len(_bonus_transactions(db, account.id)) == 1
 
