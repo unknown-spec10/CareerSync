@@ -506,6 +506,71 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:101')
   })
 
+  it('emits fresh unread date-bucketed reminders for today and tomorrow even after interviewing-status was dismissed', async () => {
+    const now = new Date()
+    const formatYmd = (date) => {
+      const y = date.getFullYear()
+      const m = String(date.getMonth() + 1).padStart(2, '0')
+      const d = String(date.getDate()).padStart(2, '0')
+      return `${y}-${m}-${d}`
+    }
+    const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    const tomorrowDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 10, 0, 0)
+    const farFutureDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 5, 10, 0, 0)
+
+    // Pre-mark the static interviewing-status notices as already seen.
+    localStorage.setItem(
+      `notifications-seen:${STUDENT.id}`,
+      'interviewing-status:201|interviewing-status:202|interviewing-status:203'
+    )
+
+    mockStudentServer({
+      credits: { current_credits: 60, weekly_limit: 60 },
+      applications: [
+        {
+          application_id: 201,
+          job_id: 1,
+          status: 'interviewing',
+          job_title: 'Frontend Engineer',
+          company: 'Stripe',
+          interview_date: formatYmd(todayDate),
+        },
+        {
+          application_id: 202,
+          job_id: 2,
+          status: 'interviewing',
+          job_title: 'SWE Intern',
+          company: 'Figma',
+          interview_date: tomorrowDate.toISOString(),
+        },
+        {
+          application_id: 203,
+          job_id: 3,
+          status: 'interviewing',
+          job_title: 'Platform Engineer',
+          company: 'Datadog',
+          interview_date: farFutureDate.toISOString(),
+        },
+      ],
+    })
+    renderLayoutWithPath()
+
+    // Today + Tomorrow are unread (2); >48h static notice (203) was already dismissed.
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    expect(within(panel).getByRole('button', { name: /interview today/i })).toHaveTextContent(
+      'Frontend Engineer at Stripe'
+    )
+    expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toHaveTextContent(
+      'SWE Intern at Figma'
+    )
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe(
+      `interview-reminder:201:today:${formatYmd(todayDate)}|interview-reminder:202:tomorrow:${formatYmd(tomorrowDate)}|interviewing-status:203`
+    )
+  })
+
   it('opens CreditsDrawer when clicking the low-credits alert', async () => {
     mockStudentServer({
       credits: { current_credits: 10, weekly_limit: 60 },

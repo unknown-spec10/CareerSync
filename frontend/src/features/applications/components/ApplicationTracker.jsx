@@ -7,22 +7,44 @@ import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
 import Heading from '../../../shared/components/Heading'
 import { copyTextToClipboard } from '../../../shared/utils/clipboard'
+import { parseInterviewDate } from '../utils/calendarExport'
+import CalendarExportActions from './CalendarExportActions'
 
 /**
  * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
  * without UTC-to-local timezone day shifts on date-only values.
  */
 export function formatCalendarDate(value, { includeYear = false } = {}) {
-  if (!value) return null
-  const str = String(value).trim()
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(str)
-  const date = match
-    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-    : new Date(str)
-  if (Number.isNaN(date.getTime())) return null
-  return date.toLocaleDateString('en-US', includeYear
+  const parsed = parseInterviewDate(value)
+  if (!parsed) return null
+  return parsed.date.toLocaleDateString('en-US', includeYear
     ? { month: 'short', day: 'numeric', year: 'numeric' }
     : { month: 'short', day: 'numeric' })
+}
+
+/**
+ * Formats an interview_date string as date-only ("Dec 18") when no time is set,
+ * or date + local time + timezone abbreviation ("Dec 20, 2:30 PM PST") when timed.
+ */
+export function formatInterviewDateTime(
+  value,
+  { includeYear = false, includeTimeZone = true } = {}
+) {
+  const parsed = parseInterviewDate(value)
+  if (!parsed) return null
+  const datePart = parsed.date.toLocaleDateString(
+    'en-US',
+    includeYear
+      ? { month: 'short', day: 'numeric', year: 'numeric' }
+      : { month: 'short', day: 'numeric' }
+  )
+  if (parsed.isDateOnly) return datePart
+  const timePart = parsed.date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(includeTimeZone ? { timeZoneName: 'short' } : {}),
+  })
+  return `${datePart}, ${timePart}`
 }
 
 export const STAGE_OPTIONS = [
@@ -193,7 +215,7 @@ function ApplicationCard({
   // older payload still renders a real date instead of nothing.
   const appliedAt = app.applied_at || app.applied_date || app.created_at
   const formattedDate = formatCalendarDate(appliedAt)
-  const formattedInterviewDate = formatCalendarDate(app.interview_date)
+  const formattedInterviewDate = formatInterviewDateTime(app.interview_date)
 
   const roleTitle = app.job_title || app.title || 'Untitled role'
   const resumeLabel = typeof app.resume_label === 'string' ? app.resume_label.trim() : ''
@@ -265,7 +287,13 @@ function ApplicationCard({
 
         {/* Status / date info */}
         {isInterviewing && (
-          <div className="flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3">
+          <div
+            className={`flex items-center gap-1.5 text-caption text-primary-700 dark:text-primary-300 mb-3 ${
+              formattedInterviewDate
+                ? 'rounded-card bg-primary-500/10 px-2.5 py-1.5 font-medium'
+                : ''
+            }`}
+          >
             <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>
               {statusLabel}
@@ -384,6 +412,9 @@ function ApplicationCard({
               <Sparkles className="w-3.5 h-3.5" />
               Prepare with AI Coach
             </button>
+          )}
+          {isInterviewing && formattedInterviewDate && (
+            <CalendarExportActions application={app} compact className="pt-0.5" />
           )}
           {isOffered && (
             <div className="flex gap-2">

@@ -756,15 +756,34 @@ describe('MyApplicationsPage — board layout contract', () => {
     )
   })
 
-  it('sorts Upcoming Interviews by soonest interview_date first and formats dates', async () => {
+  it('sorts Upcoming Interviews by soonest interview_date first, excludes past interviews, and formats dates with calendar export', async () => {
+    const now = new Date()
+    const formatYmd = (offsetDays) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays)
+      const y = d.getFullYear()
+      const m = String(d.getMonth() + 1).padStart(2, '0')
+      const day = String(d.getDate()).padStart(2, '0')
+      return `${y}-${m}-${day}`
+    }
+    const formatShort = (offsetDays) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      })
+
+    const pastDate = `${formatYmd(-2)}T00:00:00`
+    const soonerDate = `${formatYmd(2)}T00:00:00`
+    const laterDate = `${formatYmd(4)}T00:00:00`
+
     api.get.mockImplementation((url) => {
       if (url === '/api/student/applications/jobs') {
         return Promise.resolve({
           data: {
             applications: [
+              { application_id: 99, job_id: 9, is_external: false, job_title: 'Past Interview Role', company: 'OldCo', status: 'interviewing', interview_date: pastDate },
               { application_id: 1, job_id: 10, is_external: false, job_title: 'Unscheduled Role', company: 'NoDateCo', status: 'interviewing', interview_date: null },
-              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: '2026-12-20T00:00:00' },
-              { application_id: 3, job_id: null, is_external: true, job_title: 'Software Engineer', company: 'Linear', status: 'interviewing', interview_date: '2026-12-18T00:00:00' },
+              { application_id: 2, job_id: 11, is_external: false, job_title: 'Full-Stack Developer', company: 'CloudScale', status: 'interviewing', interview_date: laterDate },
+              { application_id: 3, job_id: null, is_external: true, job_title: 'Software Engineer', company: 'Linear', status: 'interviewing', interview_date: soonerDate },
             ],
           },
         })
@@ -781,8 +800,79 @@ describe('MyApplicationsPage — board layout contract', () => {
       'Full-Stack Developer',
       'Unscheduled Role',
     ])
-    expect(within(aside).getByText('Linear • Dec 18')).toBeInTheDocument()
-    expect(within(aside).getByText('CloudScale • Dec 20')).toBeInTheDocument()
+    expect(within(aside).queryByText('Past Interview Role')).not.toBeInTheDocument()
+    expect(within(aside).getByText(`Linear • ${formatShort(2)}`)).toBeInTheDocument()
+    expect(within(aside).getByText(`CloudScale • ${formatShort(4)}`)).toBeInTheDocument()
+    expect(
+      within(aside).getByRole('link', { name: 'Add Software Engineer interview to Google Calendar' })
+    ).toBeInTheDocument()
+    expect(
+      within(aside).getByRole('button', { name: 'Download .ics file for Software Engineer interview' })
+    ).toBeInTheDocument()
+  })
+
+  it('persists interview date and time with local timezone offset and reloads them in Application Details with calendar export', async () => {
+    let savedInterviewDate = null
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: savedInterviewDate
+              ? [
+                  {
+                    application_id: 120,
+                    job_id: null,
+                    is_external: true,
+                    job_title: 'Frontend Engineer',
+                    company: 'Stripe',
+                    status: 'interviewing',
+                    interview_date: savedInterviewDate,
+                    student_notes: 'Technical screen',
+                  },
+                ]
+              : [],
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((_url, payload) => {
+      // Simulate backend normalizing ISO-with-offset into naive UTC isoformat()
+      savedInterviewDate = new Date(payload.interview_date).toISOString().replace(/\.\d{3}Z$/, '')
+      return Promise.resolve({ data: { application_id: 120 } })
+    })
+
+    renderApplications()
+    fireEvent.click(await screen.findByRole('button', { name: /add external job/i }))
+
+    const addDialog = await screen.findByRole('dialog')
+    fireEvent.change(within(addDialog).getByLabelText('Job Title'), { target: { value: 'Frontend Engineer' } })
+    fireEvent.change(within(addDialog).getByLabelText('Company'), { target: { value: 'Stripe' } })
+    fireEvent.change(within(addDialog).getByLabelText('Stage'), { target: { value: 'interviewing' } })
+    fireEvent.change(within(addDialog).getByLabelText('Interview Date'), { target: { value: '2026-12-20' } })
+    fireEvent.change(within(addDialog).getByLabelText(/Interview Time/i), { target: { value: '14:30' } })
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Add Application' }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/student/applications/external',
+        expect.objectContaining({
+          interview_date: expect.stringMatching(/^2026-12-20T14:30:00[+-]\d{2}:\d{2}$/),
+        })
+      )
+    )
+
+    const interviewingLane = screen.getByRole('region', { name: 'Interviewing' })
+    fireEvent.click(await within(interviewingLane).findByRole('button', { name: /details & notes/i }))
+    const detailDialog = await screen.findByRole('dialog')
+    expect(within(detailDialog).getByLabelText('Interview Date')).toHaveValue('2026-12-20')
+    expect(within(detailDialog).getByLabelText(/Interview Time/i)).toHaveValue('14:30')
+    expect(
+      within(detailDialog).getByRole('link', { name: 'Add Frontend Engineer interview to Google Calendar' })
+    ).toBeInTheDocument()
+    expect(
+      within(detailDialog).getByRole('button', { name: 'Download .ics file for Frontend Engineer interview' })
+    ).toBeInTheDocument()
   })
 
   it('maintains sequential heading levels with no skipped levels across the board and sidebar', async () => {

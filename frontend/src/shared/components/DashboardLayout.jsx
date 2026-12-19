@@ -19,6 +19,7 @@ import { useTheme } from '../hooks/useTheme'
 import { routeTitleFor } from '../utils/routeTitles'
 import { usePopover } from '../hooks/usePopover'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../hooks/useCachedQuery'
+import { buildInterviewReminder } from '../../features/applications/utils/calendarExport'
 
 const CreditsDrawer = lazy(() => import('./CreditsDrawer'))
 
@@ -363,13 +364,10 @@ export default function DashboardLayout({ children }) {
     interviewingApps.forEach((interviewing, index) => {
       const appKey =
         interviewing.application_id ?? interviewing.id ?? interviewing.job_id ?? index
-      derivedList.push({
-        id: `interviewing-status:${appKey}`,
-        title: 'Interview Scheduled',
-        body: `Status updated to "Interviewing" for ${interviewing.job_title || interviewing.job?.title || 'Job'}.`,
-        type: 'interview',
-        action: 'applications',
-      })
+      const reminder = buildInterviewReminder(interviewing, appKey)
+      if (reminder) {
+        derivedList.push(reminder)
+      }
     })
 
     const alertList = serverJobAlerts.map((alert) => ({
