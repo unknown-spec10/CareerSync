@@ -1,6 +1,7 @@
 # pyright: reportGeneralTypeIssues=false, reportOptionalMemberAccess=false, reportAttributeAccessIssue=false
 """API routes split out of the former monolithic app module (paths/methods unchanged)."""
 
+import copy
 import datetime as dt
 import io
 import json
@@ -589,6 +590,11 @@ def _render_student_resume_pdf(
             detail="Add profile details before generating a PDF resume.",
         )
 
+    normalized_snapshot = (
+        copy.deepcopy(parsed.normalized)
+        if parsed is not None and isinstance(parsed.normalized, dict)
+        else {}
+    )
     auth_location = ", ".join(
         part
         for part in (
@@ -605,9 +611,13 @@ def _render_student_resume_pdf(
         "location": auth_location,
     }
 
+    # Release the read transaction before CPU-bound PDF rendering so the DB
+    # connection returns to the pool during ReportLab layout.
+    db.rollback()
+
     try:
         pdf_bytes, page_count = generate_resume_pdf_with_meta(
-            parsed or {},
+            normalized_snapshot,
             template=payload.template,
             fallback_personal=fallback_personal,
             overrides=payload.overrides,
