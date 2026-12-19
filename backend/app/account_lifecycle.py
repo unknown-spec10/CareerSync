@@ -21,7 +21,10 @@ import secrets
 import tempfile
 import urllib.parse
 import zipfile
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +65,16 @@ logger = logging.getLogger(__name__)
 MAX_EXPORT_FILE_BYTES = 15 * 1024 * 1024  # 15 MiB per stored binary file
 MAX_EXPORT_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MiB total binary budget
 EXPORT_SPOOL_THRESHOLD_BYTES = 5 * 1024 * 1024  # spill ZIP to disk above 5 MiB
+EXPORT_STORAGE_READ_WORKERS = 4  # cap concurrent storage reads to bound memory
+
+
+@dataclass(frozen=True)
+class _ExportBinaryDescriptor:
+    """Plain-data descriptor for a stored binary object snapshotted before DB release."""
+
+    storage_path: str
+    display_name: str
+    arc_path: str
 
 
 def count_employer_owned_jobs(db: Session, user: User) -> int:
@@ -349,6 +362,60 @@ def _read_storage_file_bytes(
     return content, None
 
 
+def _iter_storage_reads_bounded(
+    storage_client: Any,
+    descriptors: list[_ExportBinaryDescriptor],
+    max_workers: int,
+) -> Iterator[tuple[_ExportBinaryDescriptor, bytes | None, str | None]]:
+    """Fetch binary export objects with bounded concurrency in deterministic order.
+
+    At most ``max_workers`` storage reads are in flight simultaneously so peak
+    instance memory stays bounded even when an account owns many large files.
+    Worker threads only touch ``storage_client`` and plain string keys—never
+    SQLAlchemy sessions or ORM models.
+    """
+    if not descriptors:
+        return
+
+    worker_count = max(1, min(max_workers, len(descriptors)))
+    if worker_count == 1:
+        for desc in descriptors:
+            content, skip_reason = _read_storage_file_bytes(storage_client, desc.storage_path)
+            yield desc, content, skip_reason
+        return
+
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        in_flight: deque[
+            tuple[_ExportBinaryDescriptor, Future[tuple[bytes | None, str | None]]]
+        ] = deque()
+        next_idx = 0
+
+        def _fill_window() -> None:
+            nonlocal next_idx
+            while next_idx < len(descriptors) and len(in_flight) < worker_count:
+                desc = descriptors[next_idx]
+                future = executor.submit(
+                    _read_storage_file_bytes, storage_client, desc.storage_path
+                )
+                in_flight.append((desc, future))
+                next_idx += 1
+
+        _fill_window()
+        while in_flight:
+            desc, future = in_flight.popleft()
+            try:
+                content, skip_reason = future.result()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Could not read storage object %s for data export: %s",
+                    desc.storage_path,
+                    exc,
+                )
+                content, skip_reason = None, "not_found"
+            _fill_window()
+            yield desc, content, skip_reason
+
+
 def build_user_data_export_archive(
     db: Session,
     user: User,
@@ -360,17 +427,20 @@ def build_user_data_export_archive(
     """
     exported_at = utcnow()
     date_stamp = exported_at.strftime("%Y%m%d")
-    download_name = f"careersync-data-export-{user.id}-{date_stamp}.zip"
+    user_id = user.id
+    user_email = user.email
+    profile_picture_url = user.profile_picture_url
+    download_name = f"careersync-data-export-{user_id}-{date_stamp}.zip"
 
-    employer = db.scalars(select(Employer).where(Employer.user_id == user.id)).first()
+    employer = db.scalars(select(Employer).where(Employer.user_id == user_id)).first()
     applicant = db.scalars(
-        select(Applicant).where(Applicant.user_id == user.id).order_by(Applicant.id.desc())
+        select(Applicant).where(Applicant.user_id == user_id).order_by(Applicant.id.desc())
     ).first()
 
     # 1. Account profile (explicit allowlist — never export password hashes or tokens)
     account_data: dict[str, Any] = {
-        "id": user.id,
-        "email": user.email,
+        "id": user_id,
+        "email": user_email,
         "name": user.name,
         "phone": user.phone,
         "role": user.role,
@@ -713,6 +783,38 @@ def build_user_data_export_archive(
         for up in uploads_rows
     ]
 
+    binary_descriptors: list[_ExportBinaryDescriptor] = []
+    for up in uploads_rows:
+        if not up.storage_path:
+            continue
+        safe_name = sanitize_filename(
+            up.file_name or Path(up.storage_path).name or f"resume_{up.id}.pdf"
+        )
+        binary_descriptors.append(
+            _ExportBinaryDescriptor(
+                storage_path=up.storage_path,
+                display_name=up.file_name or f"upload_{up.id}",
+                arc_path=f"files/resumes/{up.id}_{safe_name}",
+            )
+        )
+
+    if profile_picture_url:
+        avatar_key = avatar_object_key(profile_picture_url, user_id)
+        if avatar_key:
+            safe_avatar = sanitize_filename(Path(avatar_key).name or "avatar.png")
+            binary_descriptors.append(
+                _ExportBinaryDescriptor(
+                    storage_path=avatar_key,
+                    display_name=Path(avatar_key).name,
+                    arc_path=f"files/avatar/{safe_avatar}",
+                )
+            )
+
+    # Release the read transaction before remote storage reads and ZIP deflation so
+    # this request does not pin a pooled database connection during slow I/O.
+    if callable(getattr(db, "in_transaction", None)) and db.in_transaction():
+        db.rollback()
+
     # 3. Assemble bounded ZIP archive (spooled to disk above 5 MiB)
     spooled: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
         max_size=EXPORT_SPOOL_THRESHOLD_BYTES, mode="w+b"
@@ -746,60 +848,31 @@ def build_user_data_export_archive(
             included_files.append(entry_name)
 
         if storage_client is not None:
-            for up in uploads_rows:
-                if not up.storage_path:
-                    continue
-                content, skip_reason = _read_storage_file_bytes(storage_client, up.storage_path)
+            for desc, content, skip_reason in _iter_storage_reads_bounded(
+                storage_client,
+                binary_descriptors,
+                EXPORT_STORAGE_READ_WORKERS,
+            ):
                 if content is None:
                     skipped_files.append(
                         {
-                            "file": up.file_name or f"upload_{up.id}",
+                            "file": desc.display_name,
                             "reason": skip_reason or "not_found",
                         }
                     )
                     continue
                 size = len(content)
                 if total_binary_bytes + size > MAX_EXPORT_ARCHIVE_BYTES:
-                    skipped_files.append(
-                        {"file": up.file_name or f"upload_{up.id}", "reason": "archive_limit"}
-                    )
+                    skipped_files.append({"file": desc.display_name, "reason": "archive_limit"})
                     continue
-                safe_name = sanitize_filename(
-                    up.file_name or Path(up.storage_path).name or f"resume_{up.id}.pdf"
-                )
-                arc_path = f"files/resumes/{up.id}_{safe_name}"
-                zf.writestr(arc_path, content)
-                included_files.append(arc_path)
+                zf.writestr(desc.arc_path, content)
+                included_files.append(desc.arc_path)
                 total_binary_bytes += size
-
-            if user.profile_picture_url:
-                avatar_key = avatar_object_key(user.profile_picture_url, user.id)
-                if avatar_key:
-                    avatar_bytes, skip_reason = _read_storage_file_bytes(storage_client, avatar_key)
-                    if avatar_bytes is not None:
-                        size = len(avatar_bytes)
-                        if total_binary_bytes + size <= MAX_EXPORT_ARCHIVE_BYTES:
-                            safe_avatar = sanitize_filename(Path(avatar_key).name or "avatar.png")
-                            arc_path = f"files/avatar/{safe_avatar}"
-                            zf.writestr(arc_path, avatar_bytes)
-                            included_files.append(arc_path)
-                            total_binary_bytes += size
-                        else:
-                            skipped_files.append(
-                                {"file": Path(avatar_key).name, "reason": "archive_limit"}
-                            )
-                    else:
-                        skipped_files.append(
-                            {
-                                "file": Path(avatar_key).name,
-                                "reason": skip_reason or "not_found",
-                            }
-                        )
 
         manifest = {
             "exported_at": _iso(exported_at),
-            "user_id": user.id,
-            "email": user.email,
+            "user_id": user_id,
+            "email": user_email,
             "included_files": included_files,
             "skipped_files": skipped_files,
             "total_binary_bytes": total_binary_bytes,
