@@ -2486,4 +2486,130 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByRole('button', { name: /submit application/i })
     expect(countResumeGets()).toBe(1)
   })
+
+  it('previews, saves, and reapplies experience tiers and company filters without undefined keys', async () => {
+    const restoreDialog = installBrowserDialog()
+    const savedList = [
+      {
+        id: 21,
+        name: 'Acme Interns',
+        q: 'React',
+        location: 'Bengaluru',
+        work_type: 'remote',
+        experience_tiers: ['intern', 'fresher'],
+        company_id: 42,
+        company_name: 'Acme Corp',
+        sort: 'relevance',
+        alerts_enabled: true,
+      },
+      {
+        id: 22,
+        name: 'Cleared Company Search',
+        q: '',
+        location: '',
+        work_type: '',
+        experience_tiers: ['early_career'],
+        company_id: null,
+        company_name: null,
+        sort: 'recent',
+        alerts_enabled: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Bengaluru, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: savedList, limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({
+          data: {
+            jobs: [job],
+            total: 1,
+            facets: {
+              companies: [{ id: 42, name: 'Acme Corp', count: 12 }],
+              experience_tiers: { intern: 5, fresher: 7 },
+            },
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({
+          data: {
+            saved_search: {
+              id: 23,
+              ...body,
+              experience_tiers: body.experience_tiers || [],
+              company_name: body.company_id === 42 ? 'Acme Corp' : null,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs()
+
+      await screen.findByText('React Developer')
+
+      // Select Intern + Fresher tiers and Acme Corp in FilterBar
+      await user.click(screen.getByLabelText('Intern'))
+      await user.click(screen.getByLabelText('Fresher'))
+      await user.selectOptions(screen.getByLabelText('Company filter'), '42')
+
+      // Open Save job search modal and verify preview & suggested name
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+
+      expect(within(dialog).getByLabelText(/search name/i)).toHaveValue('Intern, Fresher · Acme Corp')
+      const tierTags = within(dialog).getByTestId('save-search-tier-tags')
+      expect(within(tierTags).getByText('Intern')).toBeInTheDocument()
+      expect(within(tierTags).getByText('Fresher')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('save-search-company')).toHaveTextContent('Acme Corp')
+
+      // Submit and verify payload includes experience_tiers and numeric company_id
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/student/saved-searches',
+          expect.objectContaining({
+            name: 'Intern, Fresher · Acme Corp',
+            experience_tiers: ['intern', 'fresher'],
+            company_id: 42,
+            alerts_enabled: true,
+          })
+        )
+      )
+
+      // Apply the saved search whose employer was removed (company_id: null)
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const menu = screen.getByTestId('saved-searches-menu')
+      expect(within(menu).getByText('"React" · Bengaluru · remote · Intern, Fresher · Acme Corp')).toBeInTheDocument()
+      expect(within(menu).getByText('Early Career')).toBeInTheDocument()
+
+      await user.click(within(menu).getByRole('button', { name: /^cleared company search/i }))
+      expect(screen.getByLabelText('Intern')).not.toBeChecked()
+      expect(screen.getByLabelText('Early Career')).toBeChecked()
+      expect(screen.getByLabelText('Company filter')).toHaveValue('')
+
+      // Reapply Acme Interns and verify tiers + company restore cleanly
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      await user.click(within(menu).getByRole('button', { name: /^acme interns/i }))
+      expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toHaveValue('React')
+      expect(screen.getByPlaceholderText(/^location$/i)).toHaveValue('Bengaluru')
+      expect(screen.getByLabelText(/work type filter/i)).toHaveValue('remote')
+      expect(screen.getByLabelText('Intern')).toBeChecked()
+      expect(screen.getByLabelText('Fresher')).toBeChecked()
+      expect(screen.getByLabelText('Early Career')).not.toBeChecked()
+      expect(screen.getByLabelText('Company filter')).toHaveValue('42')
+    } finally {
+      restoreDialog()
+    }
+  })
 })
