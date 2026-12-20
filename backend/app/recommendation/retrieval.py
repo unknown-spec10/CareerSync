@@ -89,38 +89,62 @@ def get_tfidf_scorer(
 
 
 def passes_hard_filters(profile: dict, job: Job) -> bool:
-    """Lenient location + experience gate.
+    """Lenient location, work-type, and experience gate.
 
-    Remote jobs always pass. On-site/hybrid jobs pass unless the applicant has
-    a known location that matches neither city nor state. Experience passes
-    unless the job requires clearly more years than the applicant shows
-    (beyond a tolerance band, so ranking — not retrieval — decides close calls).
+    Evaluates explicit job preferences (``experience_tiers``, ``work_types``,
+    and every entry in ``preferred_locations``) when saved, and falls back to
+    the legacy single-location / experience-years checks when no preferences
+    are configured.
     """
-    # Experience gate. `effective_experience_years` is the dated total when the
-    # resume has dates and one-year-per-role when it does not; counting entries
-    # alone treated one six-year role as one year and four internships as four.
-    min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
-    applicant_years = float(profile.get("effective_experience_years") or 0.0)
-    if min_exp > applicant_years + _EXPERIENCE_TOLERANCE_YEARS:
+    # Experience gate: explicit experience tiers take precedence when the job
+    # carries a known tier; otherwise fall back to the years tolerance band.
+    pref_tiers = [
+        str(tier).strip().lower() for tier in (profile.get("experience_tiers") or []) if tier
+    ]
+    job_tier = str(getattr(job, "experience_tier", "") or "").strip().lower()
+    if pref_tiers and job_tier and job_tier != "unknown":
+        if job_tier not in pref_tiers:
+            return False
+    else:
+        min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
+        applicant_years = float(profile.get("effective_experience_years") or 0.0)
+        if min_exp > applicant_years + _EXPERIENCE_TOLERANCE_YEARS:
+            return False
+
+    # Work-type gate
+    work_type = str(getattr(job, "work_type", "") or "").strip().lower()
+    pref_work_types = [str(wt).strip().lower() for wt in (profile.get("work_types") or []) if wt]
+    if pref_work_types and work_type and work_type not in pref_work_types:
         return False
 
     # Location gate
-    work_type = str(getattr(job, "work_type", "") or "").lower()
     if work_type == "remote":
         return True
-    applicant_loc = profile.get("location")
-    if not applicant_loc:
+
+    pref_locs = [
+        str(loc).strip().lower()
+        for loc in (profile.get("preferred_locations") or [])
+        if str(loc).strip()
+    ]
+    if pref_locs:
+        locations_to_check = pref_locs
+    else:
+        applicant_loc = profile.get("location")
+        if not applicant_loc:
+            return True
+        locations_to_check = [str(applicant_loc).strip().lower()]
+
+    job_city = str(getattr(job, "location_city", "") or "").strip().lower()
+    job_state = str(getattr(job, "location_state", "") or "").strip().lower()
+    for loc_lower in locations_to_check:
+        if job_city and job_city in loc_lower:
+            return True
+        if job_state and job_state in loc_lower:
+            return True
+
+    if work_type == "hybrid" and not pref_locs:
         return True
-    loc_lower = str(applicant_loc).lower()
-    job_city = str(getattr(job, "location_city", "") or "").lower()
-    job_state = str(getattr(job, "location_state", "") or "").lower()
-    if job_city and job_city in loc_lower:
-        return True
-    if job_state and job_state in loc_lower:
-        return True
-    if work_type == "hybrid":
-        return True
-    # Strict on-site mismatch only when the job names a concrete place.
+    # Strict mismatch only when the job names a concrete place.
     if job_city or job_state:
         return False
     return True
