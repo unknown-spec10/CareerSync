@@ -721,7 +721,7 @@ export default function JobDetailsPage() {
               )}
               <div className="text-body text-ink-muted leading-relaxed">
                 {job?.source_type === 'external' && job?.description_html ? (
-                  <SanitizedJobHtml html={job.description_html} />
+                  <SanitizedJobHtml html={job.description_html} baseHeadingLevel={3} />
                 ) : (
                   <JobDescription baseHeadingLevel={3}>{job?.description || 'No description available.'}</JobDescription>
                 )}

@@ -256,6 +256,53 @@ def test_sanitization_and_url_validation():
     assert not is_valid_apply_url("/relative")
 
 
+def test_sanitization_preserves_headings_and_tables_with_attribute_filtering():
+    raw = (
+        "<h1>Role Summary</h1><h2>Team</h2><h3>Responsibilities</h3>"
+        "<h4>Requirements</h4><h5>Nice to Have</h5><h6>Footnote</h6>"
+        "<table>"
+        "<caption>Compensation Bands</caption>"
+        "<thead><tr>"
+        "<th scope='COL' colspan='2' onclick='evil()'>Band</th>"
+        "<th scope='invalid-scope' rowspan='2'>Notes</th>"
+        "</tr></thead>"
+        "<tbody><tr>"
+        "<th scope='row'>L4</th>"
+        "<td colspan='1' rowspan='1' style='color:red'>$160k - $190k</td>"
+        "<td><a href='https://example.com/benefits' title='Benefits'>Details</a> "
+        "<a href='javascript:alert(1)'>Bad</a></td>"
+        "</tr></tbody>"
+        "<tfoot><tr><td colspan='3'>Equity included</td></tr></tfoot>"
+        "</table>"
+        "<script>alert(1)</script><style>table{}</style><iframe src='https://evil.test'></iframe>"
+    )
+    safe = sanitize_description_html(raw)
+    for tag in ("<h1>", "<h2>", "<h3>", "<h4>", "<h5>", "<h6>"):
+        assert tag in safe
+    for tag in ("<table>", "<caption>", "<thead>", "<tbody>", "<tfoot>", "<tr>", "<th", "<td"):
+        assert tag in safe
+    assert 'scope="col"' in safe
+    assert 'scope="row"' in safe
+    assert 'colspan="2"' in safe
+    assert 'rowspan="2"' in safe
+    assert 'colspan="3"' in safe
+    assert "invalid-scope" not in safe
+    assert "onclick" not in safe
+    assert "style=" not in safe
+    assert "<script" not in safe
+    assert "<style" not in safe
+    assert "<iframe" not in safe
+    assert "javascript:" not in safe
+    assert 'href="https://example.com/benefits"' in safe
+    assert 'rel="noopener noreferrer"' in safe
+
+    _, plain = sanitize_description(raw)
+    assert "Compensation Bands" in plain
+    assert "Band | Notes" in plain
+    assert "L4 | $160k - $190k | Details Bad" in plain
+    assert "Equity included" in plain
+
+
 def test_india_location_rules():
     assert is_india_location(["Bengaluru"], "")
     assert is_india_location(["Remote - India"], "")

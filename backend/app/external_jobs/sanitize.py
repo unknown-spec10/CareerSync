@@ -9,8 +9,38 @@ from urllib.parse import urlparse
 
 import nh3
 
-ALLOWED_TAGS = {"p", "br", "ul", "ol", "li", "strong", "em", "b", "i", "h2", "h3", "h4", "a"}
-ALLOWED_ATTRIBUTES = {"a": {"href", "title"}}
+ALLOWED_TAGS = {
+    "p",
+    "br",
+    "ul",
+    "ol",
+    "li",
+    "strong",
+    "em",
+    "b",
+    "i",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "a",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "th",
+    "td",
+    "caption",
+}
+ALLOWED_ATTRIBUTES = {
+    "a": {"href", "title"},
+    "th": {"scope", "colspan", "rowspan"},
+    "td": {"colspan", "rowspan"},
+}
+VALID_TH_SCOPES = {"col", "row", "colgroup", "rowgroup"}
 URL_SCHEMES = {"http", "https", "mailto"}
 
 _BLOCK_TAGS = {
@@ -26,10 +56,28 @@ _BLOCK_TAGS = {
     "h4",
     "h5",
     "h6",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "caption",
     "tr",
     "section",
     "article",
 }
+
+
+def _filter_attribute(tag: str, attr: str, value: str) -> str | None:
+    """Restrict table header scope and span attributes to valid values."""
+    if tag == "th" and attr == "scope":
+        normalized = value.strip().lower()
+        return normalized if normalized in VALID_TH_SCOPES else None
+    if tag in ("th", "td") and attr in ("colspan", "rowspan"):
+        stripped = value.strip()
+        if stripped.isdigit() and int(stripped) >= 1:
+            return str(int(stripped))
+        return None
+    return value
 
 
 def is_valid_apply_url(url: str | None) -> bool:
@@ -50,13 +98,24 @@ class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
+        self._row_has_cell = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
-        if tag in _BLOCK_TAGS:
+        if tag == "tr":
+            self._row_has_cell = False
+            self.parts.append("\n")
+        elif tag in ("th", "td"):
+            if self._row_has_cell:
+                self.parts.append(" | ")
+            self._row_has_cell = True
+        elif tag in _BLOCK_TAGS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in _BLOCK_TAGS:
+        if tag == "tr":
+            self._row_has_cell = False
+            self.parts.append("\n")
+        elif tag in _BLOCK_TAGS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
@@ -90,6 +149,7 @@ def sanitize_description_html(raw_html: str | None) -> str:
             str(raw_html),
             tags=ALLOWED_TAGS,
             attributes=ALLOWED_ATTRIBUTES,
+            attribute_filter=_filter_attribute,
             url_schemes=URL_SCHEMES,
             link_rel="noopener noreferrer",
         )
