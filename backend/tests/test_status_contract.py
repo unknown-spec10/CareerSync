@@ -70,7 +70,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 def _job(db, employer_id: int, title: str, *, days_until_expiry: int = 30) -> Job:

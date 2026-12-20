@@ -309,7 +309,7 @@ def test_min_experience_and_skill_split():
 def db_factory(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'external.db'}")
     Base.metadata.create_all(bind=engine)
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     yield factory
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
@@ -528,7 +528,7 @@ def api_env(tmp_path):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = TestingSessionLocal()
     # id=1 student (no applicant row), id=2 admin, id=3 another student
     db.add_all(

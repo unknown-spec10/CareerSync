@@ -41,7 +41,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 STUDENT_ID = 21
 
@@ -114,7 +114,7 @@ def test_concurrent_double_spend_is_prevented():
 
     tmp = Path(tempfile.gettempdir()) / f"cg_credits_{_uuid.uuid4().hex}.db"
     file_engine = create_engine(f"sqlite:///{tmp.as_posix()}")
-    FileSession = sessionmaker(autocommit=False, autoflush=False, bind=file_engine)
+    FileSession = sessionmaker(autoflush=False, bind=file_engine)
     _Base.metadata.create_all(bind=file_engine)
 
     try:

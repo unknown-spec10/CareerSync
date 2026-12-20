@@ -64,7 +64,7 @@ def upload_env(monkeypatch, tmp_path):
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    session_factory = sessionmaker(autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
     db = session_factory()
     db.add(

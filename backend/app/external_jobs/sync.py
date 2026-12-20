@@ -429,7 +429,7 @@ async def sync_company(
 
 def make_session_factory(bind: Any) -> Any:
     """Create a short-lived session factory bound to an existing engine/connection."""
-    return sessionmaker(bind=bind, autocommit=False, autoflush=False, expire_on_commit=False)
+    return sessionmaker(bind=bind, autoflush=False, expire_on_commit=False)
 
 
 _SUBMITTED_FILTER_EXCLUDED = _SUBMITTED_EXCLUDED

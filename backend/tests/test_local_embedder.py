@@ -345,7 +345,7 @@ def fixture_variant_db(monkeypatch):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     session = factory()
     try:
@@ -578,7 +578,7 @@ def fixture_ranking_sqlite():
     def _record_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
         statements.append(statement)
 
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     session = factory()
     try:
         yield SimpleNamespace(engine=engine, session=session, statements=statements)
