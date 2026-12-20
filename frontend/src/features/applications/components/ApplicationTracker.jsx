@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   Bookmark, Calendar, Check, CheckCircle, Clock, Copy, ExternalLink, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
@@ -217,7 +217,10 @@ const EXTERNAL_STATUS_OPTIONS = [
   { value: 'withdrawn', label: 'Withdrawn' },
 ]
 
-function ApplicationCard({
+const EMPTY_APPLICATIONS = []
+const EMPTY_PENDING_IDS = new Set()
+
+const ApplicationCard = memo(function ApplicationCard({
   app,
   laneId,
   index,
@@ -585,7 +588,7 @@ function ApplicationCard({
       </div>
     </div>
   )
-}
+})
 
 /**
  * Presentational five-lane application board.
@@ -594,8 +597,8 @@ function ApplicationCard({
  * presentation. It performs no fetching and no writes: the page passes the
  * already-loaded applications plus the callbacks it should invoke.
  */
-export default function ApplicationTracker({
-  applications = [],
+const ApplicationTracker = memo(function ApplicationTracker({
+  applications = EMPTY_APPLICATIONS,
   loading = false,
   pendingStatusIds,
   onOfferDecision,
@@ -606,8 +609,8 @@ export default function ApplicationTracker({
   onSaveNotes,
   onPrepareAI,
 }) {
-  const grouped = groupApplicationsByLane(applications)
-  const pending = pendingStatusIds || new Set()
+  const grouped = useMemo(() => groupApplicationsByLane(applications), [applications])
+  const pending = pendingStatusIds ?? EMPTY_PENDING_IDS
 
   return (
     <div className="overflow-x-auto pb-2">
@@ -662,4 +665,6 @@ export default function ApplicationTracker({
       </div>
     </div>
   )
-}
+})
+
+export default ApplicationTracker

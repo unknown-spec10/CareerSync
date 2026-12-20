@@ -1,12 +1,29 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
-import MyApplicationsPage from './MyApplicationsPage'
 import { expectSequentialHeadings } from '../../../test/headingOrder'
+
+let trackerRenderCount = 0
+
+vi.mock('../components/ApplicationTracker', async (importOriginal) => {
+  const actual = await importOriginal()
+  const { memo } = await import('react')
+  const Inner = actual.default.type ?? actual.default
+  const CountedTracker = memo(function CountedApplicationTracker(props) {
+    trackerRenderCount += 1
+    return Inner(props)
+  })
+  return {
+    ...actual,
+    default: CountedTracker,
+  }
+})
 
 vi.mock('../../../shared/api/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
+
+import MyApplicationsPage from './MyApplicationsPage'
 
 import api from '../../../shared/api/api'
 import { clearQueryCache } from '../../../shared/hooks/useCachedQuery'
@@ -1194,5 +1211,119 @@ describe('MyApplicationsPage — board layout contract', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
+  })
+
+  it('triggers zero ApplicationTracker re-renders while typing in both modals and still updates on search, filter, and status changes', async () => {
+    const populatedApps = Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      application_id: i + 1,
+      job_id: i % 2 === 0 ? i + 100 : null,
+      is_external: i % 2 !== 0,
+      job_title: `Role ${i + 1}`,
+      company: `Company ${i + 1}`,
+      status: ['applied', 'interviewing', 'offered', 'rejected', 'withdrawn'][i % 5],
+      applied_at: '2026-08-01',
+      student_notes: `Initial notes ${i + 1}`,
+      cover_letter: `Initial letter ${i + 1}`,
+    }))
+    let movedRole1 = false
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: {
+            applications: populatedApps.map((app) =>
+              movedRole1 && app.application_id === 1 ? { ...app, status: 'interviewing' } : app
+            ),
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockImplementation(() => {
+      movedRole1 = true
+      return Promise.resolve({ data: { success: true } })
+    })
+
+    trackerRenderCount = 0
+    renderApplications()
+    await screen.findByText('Role 1')
+
+    // 1. Opening and typing 10 keystrokes in Add External Job modal -> 0 tracker re-renders.
+    const rendersBeforeAddModal = trackerRenderCount
+    fireEvent.click(screen.getByRole('button', { name: /add external job/i }))
+    const addDialog = await screen.findByRole('dialog')
+    const addTitle = within(addDialog).getByLabelText('Job Title')
+    const addNotes = within(addDialog).getByLabelText('Student Notes')
+    const addCoverLetter = within(addDialog).getByLabelText(/cover letter \(optional\)/i)
+    for (let i = 1; i <= 5; i += 1) {
+      fireEvent.change(addTitle, { target: { value: 'Staff'.slice(0, i) } })
+      fireEvent.change(addNotes, { target: { value: 'Notes'.slice(0, i) } })
+    }
+    fireEvent.change(addCoverLetter, { target: { value: 'Draft cover letter' } })
+    expect(trackerRenderCount - rendersBeforeAddModal).toBe(0)
+
+    // Trigger validation error, close, and reopen -> fields and errors reset cleanly.
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Add Application' }))
+    expect(within(addDialog).getByText('Please enter a company name.')).toBeInTheDocument()
+    fireEvent.click(within(addDialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: /add external job/i }))
+    const reopenedAddDialog = await screen.findByRole('dialog')
+    expect(within(reopenedAddDialog).getByLabelText('Job Title')).toHaveValue('')
+    expect(within(reopenedAddDialog).getByLabelText('Student Notes')).toHaveValue('')
+    expect(within(reopenedAddDialog).queryByText('Please enter a company name.')).not.toBeInTheDocument()
+    fireEvent.click(within(reopenedAddDialog).getByRole('button', { name: 'Cancel' }))
+
+    // 2. Opening and typing 10 keystrokes in Application Details modal -> 0 tracker re-renders.
+    const rendersBeforeDetailModal = trackerRenderCount
+    const appliedLane = screen.getByRole('region', { name: 'Applied' })
+    const detailButtons = within(appliedLane).getAllByRole('button', { name: /details & notes/i })
+    fireEvent.click(detailButtons[0])
+    const detailDialog = await screen.findByRole('dialog')
+    expect(detailDialog).toHaveTextContent('Application Details — Company 1')
+    const detailNotes = within(detailDialog).getByLabelText('Student Notes')
+    const detailCoverLetter = within(detailDialog).getByLabelText(/cover letter \(optional\)/i)
+    for (let i = 1; i <= 10; i += 1) {
+      fireEvent.change(detailNotes, { target: { value: `Updated notes ${i}` } })
+    }
+    fireEvent.change(detailCoverLetter, { target: { value: 'Refined letter' } })
+    expect(trackerRenderCount - rendersBeforeDetailModal).toBe(0)
+
+    // Closing and opening another application re-initializes the modal fields.
+    fireEvent.click(within(detailDialog).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(detailButtons[1])
+    const secondDetailDialog = await screen.findByRole('dialog')
+    expect(secondDetailDialog).toHaveTextContent('Application Details — Company 6')
+    expect(within(secondDetailDialog).getByLabelText('Student Notes')).toHaveValue('Initial notes 6')
+    fireEvent.click(within(secondDetailDialog).getByRole('button', { name: 'Cancel' }))
+
+    // 3. Search, source filter, and status updates still re-render and update the board.
+    const rendersBeforeFilter = trackerRenderCount
+    fireEvent.click(screen.getByRole('button', { name: 'External' }))
+    expect(trackerRenderCount).toBeGreaterThan(rendersBeforeFilter)
+    expect(within(appliedLane).queryByText('Role 1')).not.toBeInTheDocument()
+    expect(within(appliedLane).getByText('Role 6')).toBeInTheDocument()
+
+    const rendersBeforeSearch = trackerRenderCount
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: /search applications/i }), {
+      target: { value: 'Role 1' },
+    })
+    expect(trackerRenderCount).toBeGreaterThan(rendersBeforeSearch)
+    expect(within(appliedLane).getByText('Role 1')).toBeInTheDocument()
+
+    // Clear search and update status for Role 1 -> moves to Interviewing lane.
+    fireEvent.change(screen.getByRole('searchbox', { name: /search applications/i }), {
+      target: { value: '' },
+    })
+    const rendersBeforeStatus = trackerRenderCount
+    fireEvent.change(within(appliedLane).getByRole('combobox', { name: /^stage for role 1$/i }), {
+      target: { value: 'interviewing' },
+    })
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/api/student/applications/1/status', 'interviewing')
+    )
+    const interviewingLane = screen.getByRole('region', { name: 'Interviewing' })
+    expect(await within(interviewingLane).findByText('Role 1')).toBeInTheDocument()
+    expect(trackerRenderCount).toBeGreaterThan(rendersBeforeStatus)
   })
 })
