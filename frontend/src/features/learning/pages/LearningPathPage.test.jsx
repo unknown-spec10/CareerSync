@@ -640,7 +640,7 @@ describe('LearningPathPage — honest media CTA contract', () => {
         responseType: 'blob',
       })
       expect(createObjectURL).toHaveBeenCalledTimes(1)
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics')
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics'))
       expect(await screen.findByText('Calendar Exported')).toBeInTheDocument()
     } finally {
       window.URL.createObjectURL = origCreate
