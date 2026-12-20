@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { FileText, Sparkles } from 'lucide-react'
 import api from '../../../shared/api/api'
@@ -34,10 +34,11 @@ import JobPreferencesSection from '../components/JobPreferencesSection'
 import EducationSection from '../components/EducationSection'
 import ExperienceSection from '../components/ExperienceSection'
 import ResumeSection from '../components/ResumeSection'
-import ResumeBuilderModal from '../components/ResumeBuilderModal'
-import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import SkillsSection from '../components/SkillsSection'
 import SecuritySection from '../components/SecuritySection'
+
+const ResumeBuilderModal = lazy(() => import('../components/ResumeBuilderModal'))
+const ResumeUploadModal = lazy(() => import('../../../shared/components/ResumeUploadModal'))
 
 const extractSkillNames = (skillsList) =>
   Array.isArray(skillsList)
@@ -1017,46 +1018,54 @@ export default function StudentProfile() {
         onClose={() => setPendingTemplate(null)}
       />
 
-      <ResumeUploadModal
-        isOpen={showUploadModal}
-        onClose={closeUploadModal}
-        hasProfile={hasParsedResume}
-        refreshResume={refreshResume}
-        refreshRecommendations={refreshRecommendations}
-        onLibraryUpdated={refreshLibraryAfterUpload}
-        onUploadComplete={handleUploadComplete}
-        currentParseUpdatedAt={resumeData?.parse_updated_at ?? null}
-        fileInputId="resume-file"
-        showLocationField={false}
-        title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
-      />
+      {showUploadModal && (
+        <Suspense fallback={null}>
+          <ResumeUploadModal
+            isOpen={showUploadModal}
+            onClose={closeUploadModal}
+            hasProfile={hasParsedResume}
+            refreshResume={refreshResume}
+            refreshRecommendations={refreshRecommendations}
+            onLibraryUpdated={refreshLibraryAfterUpload}
+            onUploadComplete={handleUploadComplete}
+            currentParseUpdatedAt={resumeData?.parse_updated_at ?? null}
+            fileInputId="resume-file"
+            showLocationField={false}
+            title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
+          />
+        </Suspense>
+      )}
 
-      <ResumeBuilderModal
-        isOpen={showBuilderModal}
-        onClose={() => setShowBuilderModal(false)}
-        profileSummary={activeSummary}
-        profileSkills={activeSkills}
-        profileExperience={activeExperience}
-        profileProjects={serverProjects}
-        profileEducation={activeEducation}
-        profileCertifications={serverCertifications}
-        defaultLabel={
-          selectedJobId
-            ? (() => {
-                const rec = recommendations.find(
-                  (r) => String(r.job?.id || r.job_id) === String(selectedJobId)
-                )
-                const title = rec?.job?.title || rec?.title
-                return title ? `${title} Tailored Resume` : 'Tailored ATS Resume'
-              })()
-            : 'Classic ATS Resume'
-        }
-        generating={resumeLibrary.generating}
-        atCap={resumeLibrary.resumes.length >= resumeLibrary.maxResumes}
-        maxResumes={resumeLibrary.maxResumes}
-        onPreview={resumeLibrary.previewResume}
-        onGenerate={handleGenerateResume}
-      />
+      {showBuilderModal && (
+        <Suspense fallback={null}>
+          <ResumeBuilderModal
+            isOpen={showBuilderModal}
+            onClose={() => setShowBuilderModal(false)}
+            profileSummary={activeSummary}
+            profileSkills={activeSkills}
+            profileExperience={activeExperience}
+            profileProjects={serverProjects}
+            profileEducation={activeEducation}
+            profileCertifications={serverCertifications}
+            defaultLabel={
+              selectedJobId
+                ? (() => {
+                    const rec = recommendations.find(
+                      (r) => String(r.job?.id || r.job_id) === String(selectedJobId)
+                    )
+                    const title = rec?.job?.title || rec?.title
+                    return title ? `${title} Tailored Resume` : 'Tailored ATS Resume'
+                  })()
+                : 'Classic ATS Resume'
+            }
+            generating={resumeLibrary.generating}
+            atCap={resumeLibrary.resumes.length >= resumeLibrary.maxResumes}
+            maxResumes={resumeLibrary.maxResumes}
+            onPreview={resumeLibrary.previewResume}
+            onGenerate={handleGenerateResume}
+          />
+        </Suspense>
+      )}
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>

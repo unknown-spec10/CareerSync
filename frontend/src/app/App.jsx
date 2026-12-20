@@ -168,9 +168,11 @@ function AppShell() {
           <Footer />
         </Suspense>
       )}
-      <Suspense fallback={null}>
-        <PendingApplyPrompt />
-      </Suspense>
+      {user?.role === 'student' && (
+        <Suspense fallback={null}>
+          <PendingApplyPrompt />
+        </Suspense>
+      )}
     </div>
   )
 }
