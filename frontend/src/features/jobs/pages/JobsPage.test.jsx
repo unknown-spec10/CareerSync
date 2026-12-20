@@ -2440,6 +2440,55 @@ describe('JobsPage — job listing & application contract', () => {
     expect(modalOutline.some((h) => h.level === 5 && h.text === 'Responsibilities')).toBe(true)
   })
 
+  it('maintains sequential heading levels and renders tables for external jobs in Quick View modal', async () => {
+    const user = userEvent.setup()
+    const externalJob = {
+      ...job,
+      source_type: 'external',
+      apply_url: 'https://boards.greenhouse.io/acme/jobs/123',
+      description: 'Role overview plain text',
+      description_html:
+        '<h1>About Acme</h1><h2>What You Will Do</h2><h3>Core Stack</h3><h4>Nice to Have</h4>'
+        + '<table><caption>Compensation</caption><thead><tr><th scope="col">Level</th><th scope="col">Range</th></tr></thead>'
+        + '<tbody><tr><th scope="row">L4</th><td>INR 35L - 45L</td></tr></tbody></table>',
+    }
+    const externalRec = { ...recommendation, job: externalJob }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [externalRec], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [externalJob], total: 1 } })
+      return Promise.resolve({ data: {} })
+    })
+
+    const { container } = renderJobs()
+    await screen.findByRole('heading', { level: 2, name: 'React Developer' })
+
+    await user.click(screen.getByRole('button', { name: /quick view/i }))
+    await screen.findByRole('heading', { level: 3, name: 'About This Role' })
+    const dialog = container.querySelector('dialog')
+    expect(dialog).not.toBeNull()
+
+    const modalOutline = expectSequentialHeadings(dialog, { requireH1: false })
+    expect(modalOutline.some((h) => h.level === 2 && h.text === 'React Developer')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 3 && h.text === 'About This Role')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'About Acme')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 5 && h.text === 'What You Will Do')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 6 && h.text === 'Core Stack')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 6 && h.text === 'Nice to Have')).toBe(true)
+
+    const table = dialog.querySelector('table')
+    expect(table).not.toBeNull()
+    expect(table.querySelector('caption')?.textContent).toBe('Compensation')
+    expect(table.querySelector('th[scope="col"]')?.textContent).toBe('Level')
+    expect(table.querySelector('th[scope="row"]')?.textContent).toBe('L4')
+    expect(table.querySelector('td')?.textContent).toBe('INR 35L - 45L')
+  })
+
   it('defers GET /api/student/resumes until ApplyReviewModal opens and reuses the cached list', async () => {
     const resumes = [
       { id: 10, label: 'Backend CV', is_primary: false },

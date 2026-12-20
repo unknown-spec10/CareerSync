@@ -1577,7 +1577,7 @@ export default function JobsPage() {
                     <h3 className="app-section-title mb-3">About This Role</h3>
                     <div className="text-body text-ink-muted leading-relaxed">
                       {selectedJob.source_type === 'external' && selectedJob.description_html ? (
-                        <SanitizedJobHtml html={selectedJob.description_html} />
+                        <SanitizedJobHtml html={selectedJob.description_html} baseHeadingLevel={4} />
                       ) : (
                         <JobDescription baseHeadingLevel={4}>{selectedJob.description}</JobDescription>
                       )}

@@ -752,6 +752,42 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(outline.some((h) => h.level === 4 && h.text === 'Responsibilities')).toBe(true)
   })
 
+  it('maintains sequential heading levels and renders tables for external jobs via SanitizedJobHtml', async () => {
+    const externalPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://jobs.lever.co/acme/role-5',
+        description_html:
+          '<h1>Role Overview</h1><h2>Team Structure</h2><h3>Interview Loop</h3><h4>Preparation Tips</h4>'
+          + '<table><caption>Interview Rounds</caption><thead><tr><th scope="col">Round</th><th scope="col">Duration</th></tr></thead>'
+          + '<tbody><tr><th scope="row">Architecture</th><td>60 mins</td></tr></tbody></table>',
+      },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderDetails()
+    await screen.findByRole('heading', { level: 1, name: 'Backend Developer' })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Job Description')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Role Overview')).toBe(true)
+    expect(outline.some((h) => h.level === 4 && h.text === 'Team Structure')).toBe(true)
+    expect(outline.some((h) => h.level === 5 && h.text === 'Interview Loop')).toBe(true)
+    expect(outline.some((h) => h.level === 6 && h.text === 'Preparation Tips')).toBe(true)
+
+    const table = container.querySelector('table')
+    expect(table).not.toBeNull()
+    expect(table.querySelector('caption')?.textContent).toBe('Interview Rounds')
+    expect(table.querySelector('th[scope="col"]')?.textContent).toBe('Round')
+    expect(table.querySelector('th[scope="row"]')?.textContent).toBe('Architecture')
+    expect(table.querySelector('td')?.textContent).toBe('60 mins')
+  })
+
   it('defers GET /api/student/resumes until ApplyReviewModal opens on JobDetailsPage', async () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {
