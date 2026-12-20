@@ -13,12 +13,12 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react'
-import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
 import Modal from '../../../shared/components/Modal'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import { requestResumePreview } from '../hooks/useResumeLibrary'
 import { PDF_TEMPLATES, RESUME_SECTION_META, isStarterTemplateSummary } from '../utils/resumeTemplates'
 import {
   buildResumePayload,
@@ -43,28 +43,6 @@ function formatEducationTitle(item) {
   const institution = String(item?.institution || '').trim()
   const degree = [item?.degree, item?.field].filter(Boolean).join(' in ').trim()
   return [institution, degree].filter(Boolean).join(' - ') || 'Education Entry'
-}
-
-async function defaultPreviewRequest(payload) {
-  try {
-    const response = await api.post('/api/student/resumes/preview', payload, {
-      responseType: 'blob',
-      invalidateCache: false,
-    })
-    const rawCount =
-      response?.headers?.['x-resume-page-count'] ??
-      response?.headers?.['X-Resume-Page-Count'] ??
-      null
-    const parsedCount = rawCount != null ? Number.parseInt(String(rawCount), 10) : NaN
-    const pageCount = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : null
-    const blob =
-      response?.data instanceof Blob
-        ? response.data
-        : new Blob([response?.data || ''], { type: 'application/pdf' })
-    return { ok: true, blob, pageCount }
-  } catch (err) {
-    return { ok: false, error: getApiError(err, 'Could not render PDF preview.') }
-  }
 }
 
 export default function ResumeBuilderModal({
@@ -239,7 +217,7 @@ export default function ResumeBuilderModal({
     setPreviewError('')
 
     try {
-      const previewFn = onPreview || defaultPreviewRequest
+      const previewFn = onPreview || requestResumePreview
       const result = await previewFn(requestedPayload)
 
       if (reqId !== previewRequestSeqRef.current) return

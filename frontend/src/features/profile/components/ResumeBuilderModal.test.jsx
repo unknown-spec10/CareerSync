@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ResumeBuilderModal from './ResumeBuilderModal'
+import api from '../../../shared/api/api'
 import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 
 describe('ResumeBuilderModal', () => {
@@ -404,5 +405,47 @@ describe('ResumeBuilderModal', () => {
       'aria-expanded',
       'false'
     )
+  })
+
+  it('uses requestResumePreview and displays decoded Blob JSON errors when onPreview is omitted', async () => {
+    const user = userEvent.setup()
+    const errorBlob = new Blob(
+      [JSON.stringify({ detail: 'Profile needs at least one section to preview.' })],
+      { type: 'application/json' }
+    )
+    const postSpy = vi.spyOn(api, 'post').mockRejectedValueOnce({
+      response: { status: 400, data: errorBlob },
+    })
+
+    try {
+      render(
+        <ResumeBuilderModal
+          isOpen
+          onClose={vi.fn()}
+          profileSummary="CS junior."
+          onGenerate={vi.fn()}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: /^preview pdf$/i }))
+
+      expect(postSpy).toHaveBeenCalledWith(
+        '/api/student/resumes/preview',
+        {
+          template: 'classic',
+          label: 'Classic ATS Resume',
+          set_as_primary: true,
+        },
+        {
+          responseType: 'blob',
+          invalidateCache: false,
+        }
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Profile needs at least one section to preview.'
+      )
+    } finally {
+      postSpy.mockRestore()
+    }
   })
 })
