@@ -19,13 +19,12 @@ export function safeExternalApplyUrl(url) {
  */
 export function startExternalApply(job, { onTracked } = {}) {
   const url = safeExternalApplyUrl(job?.apply_url)
-  if (!url) return { opened: false, error: 'This listing does not have a valid application URL.' }
+  if (!url) return { started: false, url: null, error: 'This listing does not have a valid application URL.' }
 
-  let opened = null
   try {
-    opened = window.open(url, '_blank', 'noopener,noreferrer')
+    window.open(url, '_blank', 'noopener,noreferrer')
   } catch {
-    opened = null
+    return { started: false, url, error: 'Could not open the company site.' }
   }
 
   const pending = {
@@ -48,5 +47,5 @@ export function startExternalApply(job, { onTracked } = {}) {
       // record their own outcome even if click tracking failed transiently.
     })
 
-  return { opened: opened !== null, error: null }
+  return { started: true, url, error: null }
 }

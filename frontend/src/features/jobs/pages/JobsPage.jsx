@@ -65,7 +65,7 @@ function safeExternalWebsite(url) {
 export default function JobsPage() {
   const navigate = useNavigate()
   const toast = useToast()
-  const { success: toastSuccess, error: toastError } = toast
+  const { success: toastSuccess, error: toastError, info: toastInfo } = toast
   const currentUser = useMemo(() => secureStorage.getItem('user'), [])
   const isStudent = currentUser?.role === 'student'
   const isSignedInNonStudent = Boolean(currentUser && !isStudent)
@@ -541,8 +541,25 @@ export default function JobsPage() {
     }
     const jobObj = typeof jobOrId === 'object' && jobOrId !== null ? jobOrId : { id: jobOrId }
     if (jobObj.source_type === 'external') {
-      const result = startExternalApply(jobObj)
-      if (!result.opened) toastError(result.error || 'Could not open the company site.')
+      const result = startExternalApply(jobObj, {
+        onTracked: () => {
+          invalidate(CACHE_KEYS.applications)
+          refetchApplications()
+        },
+      })
+      if (!result.started) {
+        toastError(result.error || 'Could not open the company site.')
+      } else {
+        const companyLabel = jobObj.company || 'company'
+        toastInfo(
+          `Opened ${companyLabel} application in a new tab. Tracked as In Progress.`,
+          5000,
+          {
+            label: 'Open link',
+            onClick: () => window.open(result.url, '_blank', 'noopener,noreferrer'),
+          }
+        )
+      }
       setSelectedJobDetails(null)
       return
     }
@@ -557,7 +574,7 @@ export default function JobsPage() {
     setSelectedJobDetails(null)
     setApplyError('')
     setApplyReviewJob(jobObj)
-  }, [navigate, toastError, needsResume, openUploadModal])
+  }, [navigate, toastError, toastInfo, refetchApplications, needsResume, openUploadModal])
 
   const handleSaveExternalJob = useCallback(async (job) => {
     const user = secureStorage.getItem('user')
