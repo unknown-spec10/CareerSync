@@ -205,4 +205,61 @@ describe('UpgradePage — honest plan surface', () => {
     const outline = expectSequentialHeadings(container)
     expect(outline.some((h) => h.level === 2 && h.text === 'Practice Pro')).toBe(true)
   })
+
+  it('renders an onboarding banner and profile links without Current Plan badges when GET /api/credits/balance returns HTTP 404', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Applicant profile not found' } },
+    })
+
+    const { container } = renderUpgrade()
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /set up your profile to activate credits/i })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/applicant profile not found/i)).not.toBeInTheDocument()
+
+    // Both plan cards remain visible and readable, but neither claims Current Plan.
+    expect(screen.getByRole('heading', { level: 2, name: /free student/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: /practice pro/i })).toBeInTheDocument()
+    expect(screen.queryByText(/current plan/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /activate pro \(demo\)/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /current active plan/i })).not.toBeInTheDocument()
+
+    // Banner and both plan cards link directly to /student/profile.
+    const goToProfile = screen.getByRole('link', { name: /go to profile/i })
+    expect(goToProfile).toHaveAttribute('href', '/student/profile')
+    expect(screen.getByRole('link', { name: /^upload resume to unlock$/i })).toHaveAttribute(
+      'href',
+      '/student/profile'
+    )
+    expect(screen.getByRole('link', { name: /^upload resume to unlock pro$/i })).toHaveAttribute(
+      'href',
+      '/student/profile'
+    )
+
+    expect(api.post).not.toHaveBeenCalled()
+    expectSequentialHeadings(container)
+  })
+
+  it('renders an inline error alert with a working Retry button on HTTP 500', async () => {
+    const user = userEvent.setup()
+    api.get
+      .mockRejectedValueOnce({
+        response: { status: 500, data: { detail: 'Credit service unavailable' } },
+      })
+      .mockResolvedValueOnce({ data: { is_premium: false, current_credits: 60 } })
+
+    renderUpgrade()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/could not load your credit account/i)
+    expect(alert).toHaveTextContent('Credit service unavailable')
+    expect(screen.queryByText(/set up your profile to activate credits/i)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^retry$/i }))
+
+    expect(await screen.findByRole('button', { name: /activate pro \(demo\)/i })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
 })

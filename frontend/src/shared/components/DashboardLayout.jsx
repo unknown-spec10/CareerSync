@@ -785,9 +785,10 @@ export default function DashboardLayout({ children }) {
             <div className="flex shrink-0 items-center gap-md">
               
               {/* Plan entry point. The demo has no checkout, so this must not
-                  promise a purchase, and a student already on Pro has nothing
-                  to upgrade to — the drawer's "Change plan" is their path. */}
-              {user?.role === 'student' && !credits?.is_premium && (
+                  promise a purchase, a student with no credit profile yet is
+                  guided to upload a resume first, and a student already on Pro
+                  has nothing to upgrade to — the drawer's "Change plan" is their path. */}
+              {user?.role === 'student' && Boolean(credits) && !credits.is_premium && (
                 <Link
                   to="/dashboard/upgrade"
                   className="hidden sm:inline-flex app-btn-primary app-btn-sm"

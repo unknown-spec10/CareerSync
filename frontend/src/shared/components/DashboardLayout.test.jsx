@@ -179,6 +179,15 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     )
   })
 
+  it('hides the See plans header link when GET /api/credits/balance returns HTTP 404', async () => {
+    mockStudentServer({ creditsStatus: 404 })
+    renderLayout()
+
+    const wallet = await screen.findByRole('button', { name: /ai credits/i })
+    await waitFor(() => expect(wallet).toHaveTextContent('No credits yet'))
+    expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
+
   it('displays daily credit usage and the active daily cap in the credits drawer', async () => {
     mockServer({
       credits: {
