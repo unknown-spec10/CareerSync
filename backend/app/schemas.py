@@ -753,10 +753,61 @@ class StudentExperienceEntry(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+VALID_WORK_TYPES = ("remote", "hybrid", "on-site")
+VALID_EXPERIENCE_TIERS = ("intern", "fresher", "early_career", "experienced")
+
+
+class StudentJobPreferencesInput(BaseModel):
+    """Structured job preferences persisted on Applicant.job_preferences."""
+
+    target_roles: list[str] = Field(default_factory=list, max_length=10)
+    preferred_locations: list[str] = Field(default_factory=list, max_length=20)
+    work_types: list[str] = Field(default_factory=list, max_length=3)
+    experience_tiers: list[str] = Field(default_factory=list, max_length=4)
+    visa_sponsorship: bool = False
+    min_salary: str | None = Field(None, max_length=100)
+
+    @field_validator("work_types")
+    @classmethod
+    def _validate_work_types(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            norm = str(raw or "").strip().lower()
+            if norm == "onsite":
+                norm = "on-site"
+            if norm not in VALID_WORK_TYPES:
+                raise ValueError(
+                    f"Unsupported work_type '{raw}'. Allowed: {', '.join(VALID_WORK_TYPES)}"
+                )
+            if norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        return cleaned
+
+    @field_validator("experience_tiers")
+    @classmethod
+    def _validate_experience_tiers(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            norm = str(raw or "").strip().lower().replace(" ", "_")
+            if norm not in VALID_EXPERIENCE_TIERS:
+                raise ValueError(
+                    f"Unsupported experience_tier '{raw}'. "
+                    f"Allowed: {', '.join(VALID_EXPERIENCE_TIERS)}"
+                )
+            if norm not in seen:
+                seen.add(norm)
+                cleaned.append(norm)
+        return cleaned
+
+
 class StudentProfileUpdateRequest(BaseModel):
     """Inline edit and manual onboarding payload for PATCH /api/student/profile."""
 
     personal: StudentPersonalInfoInput | None = None
+    job_preferences: StudentJobPreferencesInput | None = None
     skills: list[str | dict[str, Any]] | None = Field(None, max_length=100)
     education: list[StudentEducationEntry] | None = Field(None, max_length=20)
     experience: list[StudentExperienceEntry] | None = Field(None, max_length=30)
@@ -779,6 +830,16 @@ class StudentProfileResponse(BaseModel):
     jee_rank: Any | None = None
     summary: str | None = None
     personal_info: dict[str, Any] = Field(default_factory=dict)
+    job_preferences: dict[str, Any] = Field(
+        default_factory=lambda: {
+            "target_roles": [],
+            "preferred_locations": [],
+            "work_types": [],
+            "experience_tiers": [],
+            "visa_sponsorship": False,
+            "min_salary": None,
+        }
+    )
     resume_filename: str | None = None
     primary_resume_id: int | None = None
     profile_picture_url: str | None = None

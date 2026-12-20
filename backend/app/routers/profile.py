@@ -199,6 +199,7 @@ def _build_student_profile_response(
             "projects": [],
             "certifications": [],
             "jee_rank": None,
+            "job_preferences": profile_view.job_preferences(applicant),
             "resume_filename": resume_filename,
             "primary_resume_id": primary_resume_id,
             "llm_provenance": None,
@@ -271,6 +272,7 @@ def _build_student_profile_response(
         "jee_rank": normalized.get("jee_rank"),
         "summary": summary,
         "personal_info": personal_info,
+        "job_preferences": profile_view.job_preferences(applicant),
         "resume_filename": resume_filename,
         "primary_resume_id": primary_resume_id,
         "profile_picture_url": profile_pic,
@@ -310,6 +312,7 @@ def get_student_profile(
             "projects": [],
             "certifications": [],
             "jee_rank": None,
+            "job_preferences": profile_view.default_job_preferences(),
             "llm_provenance": None,
             "parse_status": None,
             "parse_updated_at": None,
@@ -449,6 +452,39 @@ def update_student_profile(
     if payload.summary is not None:
         edited_fields.append("summary")
         normalized["summary"] = clean_profile_text(payload.summary, max_length=3000)
+
+    if payload.job_preferences is not None:
+        edited_fields.append("job_preferences")
+        cleaned_roles: list[str] = []
+        seen_roles: set[str] = set()
+        for raw_role in payload.job_preferences.target_roles:
+            role_text = clean_profile_text(str(raw_role), max_length=120)
+            if role_text and role_text.lower() not in seen_roles:
+                seen_roles.add(role_text.lower())
+                cleaned_roles.append(role_text)
+
+        cleaned_locations: list[str] = []
+        seen_locations: set[str] = set()
+        for raw_loc in payload.job_preferences.preferred_locations:
+            loc_text = clean_profile_text(str(raw_loc), max_length=120)
+            if loc_text and loc_text.lower() not in seen_locations:
+                seen_locations.add(loc_text.lower())
+                cleaned_locations.append(loc_text)
+
+        raw_salary = payload.job_preferences.min_salary
+        cleaned_salary = (
+            clean_profile_text(raw_salary, max_length=100) if raw_salary is not None else ""
+        )
+
+        applicant.job_preferences = {
+            "target_roles": cleaned_roles,
+            "preferred_locations": cleaned_locations,
+            "work_types": list(payload.job_preferences.work_types),
+            "experience_tiers": list(payload.job_preferences.experience_tiers),
+            "visa_sponsorship": bool(payload.job_preferences.visa_sponsorship),
+            "min_salary": cleaned_salary or None,
+        }
+        applicant.preferred_locations = list(cleaned_locations)
 
     now = utcnow()
     existing_provenance = (

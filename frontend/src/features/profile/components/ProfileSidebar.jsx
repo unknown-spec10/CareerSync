@@ -1,5 +1,5 @@
 import { useLocation } from 'react-router-dom'
-import { Lock, BookOpen, Briefcase, Code, Upload, User } from 'lucide-react'
+import { Lock, BookOpen, Briefcase, Code, SlidersHorizontal, Upload, User } from 'lucide-react'
 import Heading from '../../../shared/components/Heading'
 
 /**
@@ -12,6 +12,7 @@ import Heading from '../../../shared/components/Heading'
  */
 const SECTIONS = [
   { id: 'personal', label: 'Personal Information', Icon: User },
+  { id: 'job-preferences', label: 'Job Preferences', Icon: SlidersHorizontal },
   { id: 'education', label: 'Education', Icon: BookOpen },
   { id: 'experience', label: 'Experience', Icon: Briefcase },
   { id: 'resume', label: 'Resume', Icon: Upload },

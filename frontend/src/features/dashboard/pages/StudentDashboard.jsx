@@ -16,6 +16,7 @@ import StatusBadge from '../../../shared/components/StatusBadge'
 import Heading from '../../../shared/components/Heading'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { isInProgressStatus } from '../../../shared/utils/applicationStatus'
+import { hasAnyJobPreferences } from '../../profile/utils/profileDraft'
 import {
   loadApplications,
   loadDashboardRecommendations,
@@ -293,6 +294,8 @@ export default function StudentDashboard() {
   ).length
   const latestScored = (interviewSessions ?? []).find((s) => s.overall_score != null) ?? null
 
+  const hasJobPreferences = hasAnyJobPreferences(studentProfile?.job_preferences)
+
   // First-run checklist. Every `done` flag is a signal this page already
   // loads — nothing is inferred from the absence of a failed read.
   const onboardingSteps = [
@@ -308,6 +311,14 @@ export default function StudentDashboard() {
       templateTo: '/student/profile?setup=manual&template=software_engineer',
       templateLabel: 'Use Starter Template',
       onImportLinkedIn: () => linkedInInputRef.current?.click(),
+    },
+    {
+      key: 'preferences',
+      label: 'Set your job preferences',
+      hint: 'Choose target roles, locations, work types, and experience tiers to personalize your matches.',
+      done: hasJobPreferences,
+      to: '/student/profile#job-preferences',
+      actionLabel: 'Set preferences',
     },
     {
       key: 'matches',
@@ -438,7 +449,7 @@ export default function StudentDashboard() {
             <div>
               <h2 id="onboarding-heading" className="app-section-title">Get set up</h2>
               <p className="mt-1 text-caption text-ink-muted">
-                Three steps, then this dashboard is built from your own data.
+                Four steps, then this dashboard is built from your own data.
               </p>
             </div>
             <span className="text-caption font-medium text-ink-muted shrink-0">
