@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import * as cachedQuery from '../../../shared/hooks/useCachedQuery'
@@ -10,31 +10,35 @@ vi.mock('../../../shared/api/api', () => ({
 
 // The Evaluating stub hands the page whatever payload the test wants: a coding
 // debrief by default, a discussion debrief with a role when one is set.
-const stub = vi.hoisted(() => ({ payload: null }))
+const stub = vi.hoisted(() => ({ payload: null, lastMode: undefined }))
 
 vi.mock('../components/Evaluating', () => ({
-  default: ({ onReady }) => (
-    <button
-      type="button"
-      onClick={() =>
-        onReady(stub.payload || {
-          session_id: 'sess-9',
-          status: 'READY',
-          executive_summary: 'Done.',
-          rubric: {
-            problem_solving: { score: 4, max: 5, summary: 'Sound.' },
-            code_quality: { score: 4, max: 5, summary: 'Clean.' },
-            communication: { score: 4, max: 5, summary: 'Clear.' },
-            ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
-          },
-          key_moments: [],
-          study_plan: [],
-        })
-      }
-    >
-      EVALUATING_STUB
-    </button>
-  ),
+  default: ({ mode, onReady }) => {
+    stub.lastMode = mode
+    return (
+      <button
+        type="button"
+        data-mode={mode ?? ''}
+        onClick={() =>
+          onReady(stub.payload || {
+            session_id: 'sess-9',
+            status: 'READY',
+            executive_summary: 'Done.',
+            rubric: {
+              problem_solving: { score: 4, max: 5, summary: 'Sound.' },
+              code_quality: { score: 4, max: 5, summary: 'Clean.' },
+              communication: { score: 4, max: 5, summary: 'Clear.' },
+              ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
+            },
+            key_moments: [],
+            study_plan: [],
+          })
+        }
+      >
+        EVALUATING_STUB
+      </button>
+    )
+  },
 }))
 
 import api from '../../../shared/api/api'
@@ -43,6 +47,7 @@ import InterviewResultsPage from './InterviewResultsPage'
 beforeEach(() => {
   vi.clearAllMocks()
   stub.payload = null
+  stub.lastMode = undefined
   api.get.mockResolvedValue({
     data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
   })
@@ -217,5 +222,66 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(params.get('mode')).toBe('coding')
     expect(params.get('lang')).toBe('javascript')
     expect(params.get('job')).toBe('77')
+  })
+
+  it('forwards location.state.mode to Evaluating immediately and updates from history row.mode', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('/api/live-interview/history')) {
+        return Promise.resolve({
+          data: [
+            {
+              session_id: 'sess-12',
+              problem_title: 'Design a Rate Limiter',
+              mode: 'discussion',
+              status: 'evaluating',
+            },
+          ],
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    const { unmount } = render(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/dashboard/interview/results/sess-12', state: { mode: 'behavioral' } },
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    // Initially uses route state mode before history settles, then updates from history row.mode.
+    expect(screen.getByRole('button', { name: 'EVALUATING_STUB' })).toHaveAttribute(
+      'data-mode',
+      'behavioral'
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'EVALUATING_STUB' })).toHaveAttribute(
+        'data-mode',
+        'discussion'
+      )
+    })
+    expect(stub.lastMode).toBe('discussion')
+    unmount()
+
+    // Direct reload without location.state resolves mode from history row.mode.
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-12']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'EVALUATING_STUB' })).toHaveAttribute(
+        'data-mode',
+        'discussion'
+      )
+    })
+    expect(stub.lastMode).toBe('discussion')
   })
 })

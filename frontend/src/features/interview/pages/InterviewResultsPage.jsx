@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import { invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
@@ -9,10 +9,13 @@ import Evaluating from '../components/Evaluating'
 
 export default function InterviewResultsPage() {
   const { sessionId } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  const routeMode = typeof location.state?.mode === 'string' ? location.state.mode : null
   const [debrief, setDebrief] = useState(null)
   const [title, setTitle] = useState('Live interview')
   const [historyProblemId, setHistoryProblemId] = useState('')
+  const [historyMode, setHistoryMode] = useState(null)
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
   const [learningCreditError, setLearningCreditError] = useState(false)
@@ -20,6 +23,7 @@ export default function InterviewResultsPage() {
 
   useEffect(() => {
     let alive = true
+    setHistoryMode(null)
     void api
       .get('/api/live-interview/history')
       .then(({ data }) => {
@@ -27,6 +31,7 @@ export default function InterviewResultsPage() {
         const row = data.find((r) => r.session_id === sessionId)
         if (row?.problem_title) setTitle(row.problem_title)
         if (row?.problem_id) setHistoryProblemId(row.problem_id)
+        if (row?.mode) setHistoryMode(row.mode)
       })
       .catch(() => {})
     return () => {
@@ -69,8 +74,10 @@ export default function InterviewResultsPage() {
     }
   }
 
+  const sessionMode = historyMode || routeMode || null
+
   if (!debrief) {
-    return <Evaluating sid={sessionId} onReady={onReady} />
+    return <Evaluating sid={sessionId} mode={sessionMode} onReady={onReady} />
   }
 
   // All debrief actions live in one header row: Download and AI Guru as
