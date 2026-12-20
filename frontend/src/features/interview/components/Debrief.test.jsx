@@ -145,18 +145,38 @@ describe('Debrief', () => {
     // Monaco viewer is NOT loaded on initial paint.
     expect(codeViewerSpy).not.toHaveBeenCalled()
 
-    // Clicking the key moment timestamp jumps to Transcript and highlights the closest turn (03:15).
-    await user.click(screen.getByRole('button', { name: 'Jump to transcript at 03:12' }))
+    // Activating the key moment timestamp via keyboard jumps to Transcript,
+    // highlights the closest turn (03:15), and moves focus onto the turn card.
+    const jumpButton = screen.getByRole('button', { name: 'Jump to transcript at 03:12' })
+    jumpButton.focus()
+    await user.keyboard('{Enter}')
     expect(screen.getByRole('tab', { name: 'Transcript' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByText('Session transcript')).toBeInTheDocument()
     expect(screen.getByText('3 turns')).toBeInTheDocument()
     expect(screen.getByText('Key moment')).toBeInTheDocument()
+    const targetTurnText = screen.getByText(/worst-case eviction complexity/i)
+    const targetTurnCard = targetTurnText.closest('[tabindex="-1"]')
+    expect(targetTurnCard).toBeInTheDocument()
+    expect(document.activeElement).toBe(targetTurnCard)
 
-    // Filter transcript by keyword.
+    // Filter transcript by keyword so the target turn is hidden.
     await user.type(screen.getByLabelText('Filter transcript'), 'Redis')
     expect(screen.getByText('1 matching')).toBeInTheDocument()
     expect(screen.getByText(/sliding window counter in Redis/i)).toBeInTheDocument()
     expect(screen.queryByText(/eviction complexity/i)).not.toBeInTheDocument()
+
+    // Return to Overview and jump to the same key moment again: the active
+    // search filter is cleared and focus moves back onto the target turn card.
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    const repeatJumpButton = screen.getByRole('button', { name: 'Jump to transcript at 03:12' })
+    repeatJumpButton.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('tab', { name: 'Transcript' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByLabelText('Filter transcript')).toHaveValue('')
+    expect(screen.getByText('3 turns')).toBeInTheDocument()
+    const refocusedTurnCard = screen.getByText(/worst-case eviction complexity/i).closest('[tabindex="-1"]')
+    expect(refocusedTurnCard).toBeInTheDocument()
+    expect(document.activeElement).toBe(refocusedTurnCard)
 
     // Switch to Submitted code tab — lazy code viewer renders and Copy code works.
     await user.click(screen.getByRole('tab', { name: 'Submitted code' }))
@@ -955,5 +975,59 @@ it('announces submitted code and reference solution copy success and failure via
     ).toBe(true)
     expect(copyRefBtn).toHaveTextContent('Copy failed')
     expect(copyRefBtn).toHaveFocus()
+  })
+
+  it('honors prefers-reduced-motion and calls focus with preventScroll on timestamp jump', async () => {
+    const user = userEvent.setup()
+    const origMatchMedia = window.matchMedia
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    const scrollIntoViewSpy = vi.fn()
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    let reducedMotion = true
+    window.matchMedia = vi.fn().mockImplementation((query) => ({
+      matches: query === '(prefers-reduced-motion: reduce)' ? reducedMotion : false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy
+
+    try {
+      render(<Debrief title="Rate Limiter" debrief={debrief} onNewMock={vi.fn()} />)
+
+      const jumpButton = screen.getByRole('button', { name: 'Jump to transcript at 03:12' })
+      jumpButton.focus()
+      focusSpy.mockClear()
+      await user.keyboard('{Enter}')
+
+      const targetTurnCard = screen.getByText(/worst-case eviction complexity/i).closest('[tabindex="-1"]')
+      expect(targetTurnCard).toBeInTheDocument()
+      expect(targetTurnCard).toHaveAttribute('tabindex', '-1')
+      expect(document.activeElement).toBe(targetTurnCard)
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+      expect(screen.getByRole('heading', { name: 'Session transcript' })).toHaveAttribute('tabindex', '-1')
+
+      // With reduced motion disabled, scrollIntoView uses smooth scrolling.
+      reducedMotion = false
+      scrollIntoViewSpy.mockClear()
+      focusSpy.mockClear()
+
+      await user.click(screen.getByRole('tab', { name: 'Overview' }))
+      const repeatJumpButton = screen.getByRole('button', { name: 'Jump to transcript at 03:12' })
+      repeatJumpButton.focus()
+      focusSpy.mockClear()
+      await user.keyboard('{Enter}')
+
+      const refocusedCard = screen.getByText(/worst-case eviction complexity/i).closest('[tabindex="-1"]')
+      expect(document.activeElement).toBe(refocusedCard)
+      expect(scrollIntoViewSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+    } finally {
+      window.matchMedia = origMatchMedia
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+      focusSpy.mockRestore()
+    }
   })
 })
