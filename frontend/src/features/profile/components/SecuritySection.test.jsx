@@ -42,9 +42,9 @@ function LoginRoute() {
   )
 }
 
-function renderSection(props = {}) {
+function renderSection(props = {}, initialEntry = '/student/profile') {
   return render(
-    <MemoryRouter initialEntries={['/student/profile']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route
           path="/student/profile"
@@ -240,6 +240,129 @@ describe('SecuritySection — password visibility toggles', () => {
       const hide = screen.getByRole('button', { name: `Hide ${label}` })
       expect(hide).toHaveAttribute('aria-pressed', 'true')
     }
+  })
+})
+
+describe('SecuritySection — OAuth Set Password & Google account linking', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('renders Set Password mode without Current Password and disables Unlink Google when hasPassword is false', async () => {
+    const user = userEvent.setup()
+    api.patch.mockResolvedValueOnce({ data: { status: 'success' } })
+
+    renderSection({
+      hasPassword: false,
+      loginMethod: 'google',
+      googleLinked: true,
+      userEmail: 'jane.smith@gmail.com',
+    })
+
+    expect(screen.getByText('jane.smith@gmail.com · Connected')).toBeInTheDocument()
+    const unlinkButton = screen.getByRole('button', { name: /^unlink google$/i })
+    expect(unlinkButton).toBeDisabled()
+    expect(screen.getByText(/set a password first to unlink google/i)).toBeInTheDocument()
+    expect(screen.getByText(/not set — create a password to sign in with email/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^current password$/i)).not.toBeInTheDocument()
+
+    await user.type(screen.getByLabelText(/^new password$/i), 'newpassword1')
+    await user.type(screen.getByLabelText(/^confirm new password$/i), 'newpassword1')
+    await user.click(screen.getByRole('button', { name: /^set password$/i }))
+
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
+    expect(api.patch).toHaveBeenCalledWith('/api/auth/change-password', {
+      new_password: 'newpassword1',
+    })
+    expect(await screen.findByText('Password set. Please sign in again.')).toBeInTheDocument()
+  })
+
+  it('starts Google linking when Link Google is clicked and redirects to auth_url', async () => {
+    const user = userEvent.setup()
+    const originalLocation = window.location
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        origin: 'http://localhost:3000',
+        pathname: '/student/profile',
+        href: 'http://localhost:3000/student/profile',
+      },
+    })
+    api.post.mockResolvedValueOnce({
+      data: { auth_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=link%3A1' },
+    })
+
+    try {
+      renderSection({ hasPassword: true, googleLinked: false })
+      await user.click(screen.getByRole('button', { name: /^link google$/i }))
+
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/auth/google/link/start',
+          {},
+          { withCredentials: true }
+        )
+      )
+      expect(window.location.href).toBe(
+        'https://accounts.google.com/o/oauth2/v2/auth?state=link%3A1'
+      )
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      })
+    }
+  })
+
+  it('unlinks Google when a password is set and refreshes profile', async () => {
+    const user = userEvent.setup()
+    const refreshProfile = vi.fn().mockResolvedValue(undefined)
+    api.delete.mockResolvedValueOnce({ data: { status: 'success', google_linked: false } })
+
+    renderSection({
+      hasPassword: true,
+      googleLinked: true,
+      userEmail: 'jane.smith@gmail.com',
+      refreshProfile,
+    })
+
+    const unlinkButton = screen.getByRole('button', { name: /^unlink google$/i })
+    expect(unlinkButton).toBeEnabled()
+    await user.click(unlinkButton)
+
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/api/auth/google/link'))
+    expect(toast.success).toHaveBeenCalledWith('Google account unlinked')
+    expect(refreshProfile).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces Google link callback success and inline errors from query params', async () => {
+    const refreshProfile = vi.fn().mockResolvedValue(undefined)
+    const { unmount } = renderSection(
+      { hasPassword: true, googleLinked: true, refreshProfile },
+      '/student/profile?google_linked=1#security'
+    )
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Google account linked successfully')
+    )
+    expect(refreshProfile).toHaveBeenCalledTimes(1)
+    unmount()
+
+    vi.clearAllMocks()
+    renderSection(
+      { hasPassword: true, googleLinked: false },
+      '/student/profile?google_link_error=This%20Google%20account%20is%20already%20linked#security'
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('This Google account is already linked')
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })
 
@@ -608,20 +731,20 @@ describe('SecuritySection — verified primary email change', () => {
     expect(mocks.logout).not.toHaveBeenCalled()
   })
 
-  it('gates Change Password for Google OAuth accounts and encodes Change primary email in the support link', () => {
+  it('shows Set Password mode for Google OAuth accounts and encodes Change primary email in the support link', () => {
     renderSection({
       userEmail: 'alex.rivera@gmail.com',
       hasPassword: false,
+      googleLinked: true,
     })
 
-    // No password inputs or submit button rendered for OAuth accounts
+    // OAuth-only accounts get Set Password mode (no Current Password or Update Password)
     expect(screen.queryByLabelText(/^current password$/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/^new password$/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/^confirm new password$/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /update password/i })).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/you sign in with google\. password changes are managed through your google account\./i)
-    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /set password/i })).toBeInTheDocument()
+    expect(screen.getByLabelText(/^new password$/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/^confirm new password$/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^set password$/i })).toBeInTheDocument()
     expect(api.patch).not.toHaveBeenCalled()
 
     // Support mailto link encodes subject=Change%20primary%20email

@@ -313,7 +313,9 @@ def get_current_user_info(current_user: Annotated[User, Depends(get_current_user
     )
     logger.info(f"current_user.profile_picture_url in DB: {current_user.profile_picture_url}")
     user_response = UserResponse.model_validate(current_user)
+    user_response.login_method = getattr(current_user, "login_method", None) or "password"
     user_response.has_password = has_password(current_user)
+    user_response.google_linked = bool(getattr(current_user, "login_subject", None))
     if user_response.profile_picture_url:
         # Serve through the API: the bucket stays private (it also holds resumes)
         # and the URL stays valid no matter where the object physically lives.

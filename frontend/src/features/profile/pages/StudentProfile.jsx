@@ -99,12 +99,14 @@ export default function StudentProfile() {
     pendingEmail,
     isVerified,
     hasPassword,
+    loginMethod,
+    googleLinked,
     resumeData,
     recommendations,
     hasParsedResume,
     hasResumeFile,
   } = overview.data
-  const { loading, loadingResumeData, error } = overview
+  const { loading, loadingResumeData, error, refreshProfile } = overview
 
   const autoEditRequested =
     searchParams.get('setup') === 'manual' || searchParams.get('edit') === 'true'
@@ -350,6 +352,7 @@ export default function StudentProfile() {
   })
 
   const isResumeHash = location.hash === '#resume'
+  const isSecurityHash = location.hash === '#security'
   const isJobPreferencesHash = location.hash === '#job-preferences'
   const showBackToDashboard = isResumeHash || location.state?.from === '/student/dashboard'
 
@@ -361,10 +364,13 @@ export default function StudentProfile() {
   useEffect(() => {
     const hashTargetId = isResumeHash
       ? 'resume'
-      : isJobPreferencesHash
-        ? 'job-preferences'
-        : null
-    if (!hashTargetId || loading || loadingResumeData || scrolledForHashRef.current) return
+      : isSecurityHash
+        ? 'security'
+        : isJobPreferencesHash
+          ? 'job-preferences'
+          : null
+    if (!hashTargetId || loading || scrolledForHashRef.current) return
+    if (!isSecurityHash && loadingResumeData) return
     const targetSection = document.getElementById(hashTargetId)
     if (!targetSection) return
     scrolledForHashRef.current = true
@@ -378,7 +384,7 @@ export default function StudentProfile() {
         block: 'start',
       })
     }
-  }, [isResumeHash, isJobPreferencesHash, loading, loadingResumeData])
+  }, [isResumeHash, isSecurityHash, isJobPreferencesHash, loading, loadingResumeData])
 
   useEffect(() => {
     if (
@@ -915,7 +921,9 @@ export default function StudentProfile() {
               pendingEmail={pendingEmail}
               isVerified={isVerified}
               hasPassword={hasPassword}
-              onRefreshProfile={overview.refreshProfile}
+              loginMethod={loginMethod}
+              googleLinked={googleLinked}
+              onRefreshProfile={refreshProfile}
               toast={toast}
             />
           </div>
