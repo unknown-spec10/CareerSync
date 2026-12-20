@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Check, Sparkles, ArrowRight, Zap, Loader2, AlertTriangle } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Check, Sparkles, ArrowRight, Zap, Loader2, AlertTriangle, FileText } from 'lucide-react'
 
 import api from '../../../shared/api/api'
 import { loadCredits } from '../../../shared/api/queries'
@@ -48,6 +49,7 @@ export default function UpgradePage() {
   const loadError = balance === null && queryError
     ? getApiError(queryError, 'Unable to load your credit account details')
     : ''
+  const needsProfile = !loadError && balance === null
 
   const handleUpgrade = async () => {
     try {
@@ -139,11 +141,39 @@ export default function UpgradePage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
+          <div className="max-w-4xl mx-auto">
+            {needsProfile && (
+              <section
+                aria-label="Profile setup required"
+                className="mb-6 flex flex-col justify-between gap-4 rounded-panel border border-primary-200 bg-primary-50/70 p-5 dark:border-primary-500/30 dark:bg-primary-500/10 sm:flex-row sm:items-center sm:p-6"
+              >
+                <div className="flex items-start gap-4 sm:items-center">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-card border border-hairline bg-surface-container-lowest text-primary">
+                    <FileText className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <Heading level={2} className="text-body font-semibold text-ink">
+                      Set up your profile to activate credits
+                    </Heading>
+                    <p className="mt-1 text-caption text-ink-muted">
+                      Upload a resume to create your student profile and unlock your {FREE_WEEKLY_CREDITS} weekly practice credits.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  to="/student/profile"
+                  className="app-btn-primary app-btn-sm inline-flex shrink-0 items-center justify-center gap-2"
+                >
+                  Go to profile
+                </Link>
+              </section>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
             
             {/* FREE TIER CARD */}
             <div className={`relative flex flex-col surface-card p-6 ${balance?.is_premium ? 'bg-surface-sunken shadow-none' : ''}`}>
-              {!balance?.is_premium && (
+              {balance && !balance.is_premium && (
                 <div className="absolute top-4 right-4 px-2 py-0.5 text-overline uppercase bg-surface-sunken text-ink-muted rounded-pill">
                   Current Plan
                 </div>
@@ -176,7 +206,14 @@ export default function UpgradePage() {
                 ))}
               </div>
 
-              {balance?.is_premium ? (
+              {needsProfile ? (
+                <Link
+                  to="/student/profile"
+                  className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2"
+                >
+                  <span>Upload resume to unlock</span>
+                </Link>
+              ) : balance?.is_premium ? (
                 <button type="button"
                   onClick={() => setConfirmDowngradeOpen(true)}
                   disabled={processing}
@@ -238,7 +275,14 @@ export default function UpgradePage() {
                 ))}
               </div>
 
-              {balance?.is_premium ? (
+              {needsProfile ? (
+                <Link
+                  to="/student/profile"
+                  className="app-btn-sm inline-flex w-full items-center justify-center gap-2 rounded-pill border border-white/35 text-caption font-semibold text-white transition-colors hover:bg-primary-700"
+                >
+                  <span>Upload resume to unlock Pro</span>
+                </Link>
+              ) : balance?.is_premium ? (
                 <button type="button"
                   disabled
                   className="app-btn-secondary app-btn-sm inline-flex w-full items-center justify-center gap-2 cursor-not-allowed"
@@ -258,6 +302,7 @@ export default function UpgradePage() {
               )}
             </div>
 
+            </div>
           </div>
         )}
 
