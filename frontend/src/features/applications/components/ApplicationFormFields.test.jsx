@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import ApplicationFormFields from './ApplicationFormFields'
 import { STAGE_OPTIONS } from './ApplicationTracker'
+import * as calendarExport from '../../../shared/utils/calendarExport'
 
 const BASE_VALUES = {
   external_title: '',
@@ -14,6 +15,9 @@ const BASE_VALUES = {
 }
 
 describe('ApplicationFormFields', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
   it('renders all seven fields with prefixed IDs, constraints, and custom placeholders for external applications', () => {
     const onFieldChange = vi.fn()
     const onSubmit = vi.fn((e) => e.preventDefault())
@@ -64,7 +68,10 @@ describe('ApplicationFormFields', () => {
     const timeInput = screen.getByLabelText(/Interview Time/i)
     expect(timeInput).toHaveAttribute('id', 'ext-interview-time')
     expect(timeInput).toHaveAttribute('type', 'time')
-    expect(screen.getByTestId('ext-interview-timezone').textContent.trim().length).toBeGreaterThan(0)
+    const tzBadge = screen.getByTestId('ext-interview-timezone')
+    expect(tzBadge).toHaveAttribute('id', 'ext-interview-timezone')
+    expect(timeInput).toHaveAttribute('aria-describedby', 'ext-interview-timezone')
+    expect(tzBadge.textContent.trim()).toMatch(/^Local timezone:\s+\S+/)
 
     fireEvent.change(timeInput, { target: { value: '14:30' } })
     expect(onFieldChange).toHaveBeenCalledWith('interview_time', '14:30')
@@ -114,6 +121,31 @@ describe('ApplicationFormFields', () => {
     const salaryInput = screen.getByLabelText('Salary Range')
     expect(salaryInput).toHaveAttribute('id', 'detail-salary')
     expect(salaryInput.closest('.grid')).not.toHaveClass('sm:grid-cols-2')
+
+    const timeInput = screen.getByLabelText(/Interview Time/i)
+    const tzBadge = screen.getByTestId('detail-interview-timezone')
+    expect(tzBadge).toHaveAttribute('id', 'detail-interview-timezone')
+    expect(timeInput).toHaveAttribute('aria-describedby', 'detail-interview-timezone')
+    expect(tzBadge.textContent.trim()).toMatch(/^Local timezone:\s+\S+/)
+  })
+
+  it('omits aria-describedby and hides the timezone badge when getLocalTimeZoneAbbr returns an empty string', () => {
+    vi.spyOn(calendarExport, 'getLocalTimeZoneAbbr').mockReturnValue('')
+
+    render(
+      <ApplicationFormFields
+        formId="add-external-job-form"
+        idPrefix="ext"
+        values={BASE_VALUES}
+        onFieldChange={vi.fn()}
+        onSubmit={vi.fn()}
+        showExternalFields
+      />
+    )
+
+    const timeInput = screen.getByLabelText(/Interview Time/i)
+    expect(timeInput).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByTestId('ext-interview-timezone')).not.toBeInTheDocument()
   })
 
   it.each([

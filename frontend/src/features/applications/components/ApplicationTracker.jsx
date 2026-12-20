@@ -5,6 +5,7 @@ import {
 import { Link } from 'react-router-dom'
 import StatusBadge from '../../../shared/components/StatusBadge'
 import EmptyState from '../../../shared/components/EmptyState'
+import FormField from '../../../shared/components/FormField'
 import Heading from '../../../shared/components/Heading'
 import { parseInterviewDate } from '../../../shared/utils/calendarExport'
 import CalendarExportActions from './CalendarExportActions'
@@ -217,10 +218,15 @@ const EXTERNAL_STATUS_OPTIONS = [
   { value: 'withdrawn', label: 'Withdrawn' },
 ]
 
+function getRoleTitle(app) {
+  return app.job_title || app.title || 'Untitled role'
+}
+
 function ApplicationCard({
   app,
   laneId,
   index,
+  isDuplicateRoleTitle = false,
   onPrepareAI,
   onOfferDecision,
   onWithdraw,
@@ -245,7 +251,9 @@ function ApplicationCard({
   const formattedDate = formatCalendarDate(appliedAt)
   const formattedInterviewDate = formatInterviewDateTime(app.interview_date)
 
-  const roleTitle = app.job_title || app.title || 'Untitled role'
+  const roleTitle = getRoleTitle(app)
+  const companyName = (app.company || app.company_name || '').trim()
+  const controlScope = isDuplicateRoleTitle && companyName ? `${roleTitle} at ${companyName}` : roleTitle
   const resumeLabel = typeof app.resume_label === 'string' ? app.resume_label.trim() : ''
   const resumeFilename = typeof app.resume_filename === 'string' ? app.resume_filename.trim() : ''
   const displayResume = resumeLabel || resumeFilename
@@ -485,27 +493,38 @@ function ApplicationCard({
                   className="inline-flex items-center gap-1.5 text-caption font-semibold text-primary-700 hover:underline dark:text-primary-300"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  Apply on Company Site
+                  Apply on Company Site{' '}
+                  <span className="sr-only">for {controlScope}</span>
                 </a>
               )}
-              <label className="block">
-                <span className="app-label mb-1 block">Status</span>
-                <select
-                  aria-label="Application status"
-                  value={EXTERNAL_STATUS_OPTIONS.some((opt) => opt.value === app.status) ? app.status : 'in_progress'}
-                  disabled={statusPending}
-                  onChange={(event) => onExternalStatusChange?.(app, event.target.value)}
-                  className="app-input-sm w-full"
-                >
-                  {EXTERNAL_STATUS_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block">
-                <span className="app-label mb-1 block">Notes</span>
-                <textarea
-                  aria-label="Application notes"
+              <FormField
+                as="select"
+                label={
+                  <>
+                    Status{' '}
+                    <span className="sr-only">for {controlScope}</span>
+                  </>
+                }
+                labelClassName="app-label mb-1 block"
+                value={EXTERNAL_STATUS_OPTIONS.some((opt) => opt.value === app.status) ? app.status : 'in_progress'}
+                disabled={statusPending}
+                onChange={(event) => onExternalStatusChange?.(app, event.target.value)}
+                className="app-input-sm w-full"
+              >
+                {EXTERNAL_STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </FormField>
+              <div>
+                <FormField
+                  as="textarea"
+                  label={
+                    <>
+                      Notes{' '}
+                      <span className="sr-only">for {controlScope}</span>
+                    </>
+                  }
+                  labelClassName="app-label mb-1 block"
                   value={notesDraft}
                   onChange={(event) => setNotesDraft(event.target.value)}
                   rows={2}
@@ -518,9 +537,10 @@ function ApplicationCard({
                   disabled={statusPending || notesDraft === (app.notes || '')}
                   className="mt-1.5 text-caption font-semibold text-primary-700 hover:underline disabled:opacity-50 dark:text-primary-300"
                 >
-                  Save notes
+                  Save notes{' '}
+                  <span className="sr-only">for {controlScope}</span>
                 </button>
-              </label>
+              </div>
             </div>
           )}
 
@@ -608,6 +628,11 @@ export default function ApplicationTracker({
 }) {
   const grouped = groupApplicationsByLane(applications)
   const pending = pendingStatusIds || new Set()
+  const roleTitleCounts = applications.reduce((counts, app) => {
+    const title = getRoleTitle(app)
+    counts.set(title, (counts.get(title) || 0) + 1)
+    return counts
+  }, new Map())
 
   return (
     <div className="overflow-x-auto pb-2">
@@ -645,6 +670,7 @@ export default function ApplicationTracker({
                     app={app}
                     laneId={lane.id}
                     index={idx}
+                    isDuplicateRoleTitle={(roleTitleCounts.get(getRoleTitle(app)) || 0) > 1}
                     onPrepareAI={onPrepareAI}
                     onOfferDecision={onOfferDecision}
                     onWithdraw={onWithdraw}
