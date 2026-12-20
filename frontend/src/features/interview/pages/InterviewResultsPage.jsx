@@ -11,28 +11,10 @@ export default function InterviewResultsPage() {
   const { sessionId } = useParams()
   const navigate = useNavigate()
   const [debrief, setDebrief] = useState(null)
-  const [title, setTitle] = useState('Live interview')
-  const [historyProblemId, setHistoryProblemId] = useState('')
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
   const [learningCreditError, setLearningCreditError] = useState(false)
   const [learningPathId, setLearningPathId] = useState(null)
-
-  useEffect(() => {
-    let alive = true
-    void api
-      .get('/api/live-interview/history')
-      .then(({ data }) => {
-        if (!alive || !Array.isArray(data)) return
-        const row = data.find((r) => r.session_id === sessionId)
-        if (row?.problem_title) setTitle(row.problem_title)
-        if (row?.problem_id) setHistoryProblemId(row.problem_id)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [sessionId])
 
   // If this session already paid for a path, say so up front: the CTA renders
   // "Open" instead of inviting a second (doomed) generation. Read-only probe —
@@ -110,9 +92,9 @@ export default function InterviewResultsPage() {
     </>
   )
 
-  const resolvedTitle = debrief.problem?.title || title
+  const resolvedTitle = debrief.problem?.title || 'Live interview'
   const resolvedMode = debrief.mode || debrief.problem?.mode || 'coding'
-  const problemId = debrief.problem?.id || historyProblemId
+  const problemId = debrief.problem?.id || ''
 
   const handleRetry = problemId
     ? () => {
