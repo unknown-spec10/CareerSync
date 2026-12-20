@@ -9,6 +9,7 @@ import api from './api'
 import {
   loadApplications,
   loadCredits,
+  loadCreditTransactions,
   loadDashboardRecommendations,
   loadLiveInterviewHistory,
   loadResumeScorecard,
@@ -143,6 +144,48 @@ describe('loadCredits — onboarding 404 is not a failed read', () => {
     const failure = await loadCredits().catch((err) => err)
     expect(failure.message).toBe('credits unavailable')
     expect(failure.status).toBe(500)
+  })
+})
+
+describe('loadCreditTransactions — onboarding 404 is not a failed read', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('normalizes array and non-array payloads from GET /api/credits/transactions', async () => {
+    const rows = [{ id: 1, transaction_type: 'spend', amount: -10 }]
+    api.get.mockResolvedValueOnce({ data: rows })
+    await expect(loadCreditTransactions()).resolves.toEqual(rows)
+    expect(api.get).toHaveBeenLastCalledWith('/api/credits/transactions')
+
+    api.get.mockResolvedValueOnce({ data: null })
+    await expect(loadCreditTransactions()).resolves.toEqual([])
+  })
+
+  it('resolves null on HTTP 404 when the student has no applicant profile yet', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 404, data: { detail: 'Applicant profile not found' } },
+    })
+    await expect(loadCreditTransactions()).resolves.toBeNull()
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('reports non-404 failures through the shared readFailure policy', async () => {
+    api.get.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Credit ledger unavailable' } },
+    })
+    const failure = await loadCreditTransactions().catch((err) => err)
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure.message).toBe('Credit ledger unavailable')
+    expect(failure.status).toBe(500)
+    expect(console.error).toHaveBeenCalledTimes(1)
   })
 })
 

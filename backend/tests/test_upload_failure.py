@@ -30,7 +30,7 @@ PDF_BYTES = b"%PDF-1.4\n% local test fixture\n1 0 obj\n<<>>\nendobj\ntrailer\n<<
 engine = create_engine(
     "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture()

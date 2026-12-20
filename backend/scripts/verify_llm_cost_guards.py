@@ -66,7 +66,7 @@ ENTRY = {
 calls = {"explanation": 0}
 
 
-def fake_explanation(applicant, job, breakdown, db=None):
+def fake_explanation(applicant, job, breakdown):
     calls["explanation"] += 1
     return "fresh explanation", "opencode"
 

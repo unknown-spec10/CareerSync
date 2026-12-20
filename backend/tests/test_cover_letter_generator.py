@@ -37,7 +37,7 @@ def env():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Session = sessionmaker(autoflush=False, bind=engine)
     db = Session()
 
     student = User(
@@ -251,7 +251,12 @@ def test_generate_cover_letter_insufficient_credits_returns_402(env):
         )
 
     assert res.status_code == 402
-    assert "insufficient credits" in res.json()["detail"].lower()
+    # #296 moved credit failures onto the structured HTTP 402 detail object.
+    detail = res.json()["detail"]
+    assert isinstance(detail, dict)
+    assert detail["reason"] == "insufficient_credits"
+    assert detail["can_upgrade_to_resolve"] is True
+    assert "insufficient credits" in detail["message"].lower()
     mock_llm.assert_not_called()
 
 

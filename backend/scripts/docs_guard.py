@@ -109,8 +109,9 @@ def _str(node: ast.expr | None) -> str:
 def _guard_of(fn: ast.AST) -> str:
     """Read the auth dependency a handler declares.
 
-    Declarations look like ``current_user=Depends(require_role("student"))`` or
-    ``Depends(get_current_user)``; the role literal decides ``user`` vs ``admin``.
+    Declarations look like ``current_user: Annotated[User, Depends(require_role("student"))]``
+    or ``Annotated[User, Depends(get_current_user)]``; the role literal decides
+    ``user`` vs ``admin``.
     Handlers guarded only by a hand-rolled token check (the interview abandon
     beacon) have no ``Depends`` at all and render as ``-``.
     """
@@ -283,7 +284,6 @@ CODE_EXTS = {
     ".toml",
     ".ini",
 }
-TOP_DIRS = ("backend/", "frontend/", "deploy/", "docs/", "scripts/", "data/")
 
 
 def _candidate_paths(token: str, repo_root: Path | None = None) -> list[Path] | None:

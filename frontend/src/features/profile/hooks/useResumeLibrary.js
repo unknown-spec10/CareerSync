@@ -22,6 +22,44 @@ const sortResumes = (list) =>
     return (b.id ?? 0) - (a.id ?? 0)
   })
 
+export async function requestResumePreview(payload) {
+  try {
+    const response = await api.post('/api/student/resumes/preview', payload, {
+      responseType: 'blob',
+      invalidateCache: false,
+    })
+    const rawCount =
+      response?.headers?.['x-resume-page-count'] ??
+      response?.headers?.['X-Resume-Page-Count'] ??
+      null
+    const parsedCount = rawCount != null ? Number.parseInt(String(rawCount), 10) : NaN
+    const pageCount = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : null
+    const blob =
+      response?.data instanceof Blob
+        ? response.data
+        : new Blob([response?.data || ''], { type: 'application/pdf' })
+    return { ok: true, blob, pageCount }
+  } catch (err) {
+    let detail = null
+    const errorData = err?.response?.data
+    if (errorData instanceof Blob) {
+      try {
+        const text = await errorData.text()
+        const parsed = JSON.parse(text)
+        if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
+          detail = parsed.detail
+        }
+      } catch {
+        // Non-JSON blob error; fall back to getApiError
+      }
+    }
+    return {
+      ok: false,
+      error: detail || getApiError(err, 'Could not render PDF preview.'),
+    }
+  }
+}
+
 /**
  * useResumeLibrary — reads and mutates the student's multi-resume library
  * (`GET /api/student/resumes`, `PATCH /api/student/resumes/:id`,
@@ -197,44 +235,6 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     [onPrimaryChanged]
   )
 
-  const previewResume = useCallback(async (payload) => {
-    try {
-      const response = await api.post('/api/student/resumes/preview', payload, {
-        responseType: 'blob',
-        invalidateCache: false,
-      })
-      const rawCount =
-        response?.headers?.['x-resume-page-count'] ??
-        response?.headers?.['X-Resume-Page-Count'] ??
-        null
-      const parsedCount = rawCount != null ? Number.parseInt(String(rawCount), 10) : NaN
-      const pageCount = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : null
-      const blob =
-        response?.data instanceof Blob
-          ? response.data
-          : new Blob([response?.data || ''], { type: 'application/pdf' })
-      return { ok: true, blob, pageCount }
-    } catch (err) {
-      let detail = null
-      const errorData = err?.response?.data
-      if (errorData instanceof Blob) {
-        try {
-          const text = await errorData.text()
-          const parsed = JSON.parse(text)
-          if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
-            detail = parsed.detail
-          }
-        } catch {
-          // Non-JSON blob error; fall back to getApiError
-        }
-      }
-      return {
-        ok: false,
-        error: detail || getApiError(err, 'Could not render PDF preview.'),
-      }
-    }
-  }, [])
-
   return {
     resumes,
     maxResumes,
@@ -247,6 +247,6 @@ export function useResumeLibrary({ enabled = true, onPrimaryChanged = null } = {
     setPrimaryResume,
     deleteResume,
     generateResume,
-    previewResume,
+    previewResume: requestResumePreview,
   }
 }

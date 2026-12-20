@@ -4,10 +4,11 @@ import api from '../api/api'
 import { useBusyAction } from '../hooks/useBusyAction'
 import { CACHE_KEYS, invalidate } from '../hooks/useCachedQuery'
 import { useCopyStatus } from '../hooks/useCopyStatus'
-import { getApiError } from '../utils/apiError'
+import { getApiError, parseCreditError } from '../utils/apiError'
+import CreditLimitNotice from './CreditLimitNotice'
 import LiveRegion from './LiveRegion'
 
-export const MAX_COVER_LETTER_LENGTH = 5000
+const MAX_COVER_LETTER_LENGTH = 5000
 
 function newIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -55,6 +56,7 @@ export default function CoverLetterComposer({
   const [localJobDescription, setLocalJobDescription] = useState('')
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState('')
+  const [creditError, setCreditError] = useState(null)
   const [draftStatusMessage, setDraftStatusMessage] = useState('')
   const {
     copied,
@@ -74,6 +76,7 @@ export default function CoverLetterComposer({
 
   useEffect(() => {
     setError('')
+    setCreditError(null)
     setDraftStatusMessage('')
     resetCopyStatus()
   }, [jobId, resetCopyStatus])
@@ -102,6 +105,7 @@ export default function CoverLetterComposer({
     setGenerating(true)
     onGeneratingChange?.(true)
     setError('')
+    setCreditError(null)
     resetCopyStatus()
     setDraftStatusMessage('Drafting cover letter with AI…')
     try {
@@ -129,12 +133,15 @@ export default function CoverLetterComposer({
       invalidate(CACHE_KEYS.credits)
     } catch (err) {
       setDraftStatusMessage('')
-      setError(
-        getApiError(
-          err,
-          'Could not generate a cover letter right now. Your existing text was kept intact.'
-        )
-      )
+      const fallback = 'Could not generate a cover letter right now. Your existing text was kept intact.'
+      const parsedCreditError = parseCreditError(err, fallback)
+      if (parsedCreditError) {
+        setCreditError(parsedCreditError)
+        setError(parsedCreditError.message || fallback)
+      } else {
+        setCreditError(null)
+        setError(getApiError(err, fallback))
+      }
     } finally {
       setGenerating(false)
       onGeneratingChange?.(false)
@@ -279,7 +286,9 @@ export default function CoverLetterComposer({
       </div>
 
       {/* Inline error notice (preserves existing draft text) */}
-      {error && (
+      {creditError ? (
+        <CreditLimitNotice error={creditError} />
+      ) : error ? (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-card border border-error/25 bg-error/10 px-3 py-2 text-caption text-error-ink"
@@ -287,7 +296,7 @@ export default function CoverLetterComposer({
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>
-      )}
+      ) : null}
 
       {/* Multi-line editable cover letter textarea */}
       <textarea

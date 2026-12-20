@@ -9,7 +9,7 @@ export function getTemplateDefaultOrder(templateId) {
     : ['summary', 'education', 'experience', 'projects', 'skills', 'certifications']
 }
 
-export function extractBullets(entry) {
+function extractBullets(entry) {
   if (!entry || typeof entry !== 'object') return []
   const bullets = []
   const rawResp = entry.responsibilities
@@ -34,7 +34,7 @@ export function extractBullets(entry) {
   return bullets
 }
 
-export function formatCertificationText(item) {
+function formatCertificationText(item) {
   if (item && typeof item === 'object') {
     const title = String(item.name || item.title || '').trim()
     const issuer = String(item.issuer || item.organization || '').trim()
@@ -44,7 +44,7 @@ export function formatCertificationText(item) {
   return String(item ?? '').trim()
 }
 
-export function parseSkillsDraft(skillsDraft) {
+function parseSkillsDraft(skillsDraft) {
   return String(skillsDraft || '')
     .split(',')
     .map((s) => s.trim())

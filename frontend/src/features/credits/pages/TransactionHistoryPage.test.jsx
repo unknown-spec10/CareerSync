@@ -134,15 +134,37 @@ describe('TransactionHistoryPage', () => {
     expect(console.error).toHaveBeenCalled()
   })
 
-  it('logs a handled 404 at warn, not error, while keeping the inline alert', async () => {
+  it('renders the onboarding empty state with a Go to profile link on HTTP 404 without alerts or filters', async () => {
     api.get.mockRejectedValue({
-      response: { status: 404, data: { detail: 'No ledger for this applicant yet' } },
+      response: { status: 404, data: { detail: 'Applicant profile not found' } },
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('No credit history yet')).toBeInTheDocument()
+    const profileLink = screen.getByRole('link', { name: /go to profile/i })
+    expect(profileLink).toHaveAttribute('href', '/student/profile')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/applicant profile not found/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^retry$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^refresh$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^all$/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('No transactions found')).not.toBeInTheDocument()
+    expect(screen.queryByText('Summary')).not.toBeInTheDocument()
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('logs a handled non-404 4xx at warn, not error, while keeping the inline alert', async () => {
+    api.get.mockRejectedValue({
+      response: { status: 400, data: { detail: 'Invalid credit history request' } },
     })
 
     renderPage()
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('No ledger for this applicant yet')
+    expect(alert).toHaveTextContent('Invalid credit history request')
     expect(console.error).not.toHaveBeenCalled()
     expect(console.warn).toHaveBeenCalled()
   })

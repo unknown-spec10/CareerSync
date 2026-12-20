@@ -37,7 +37,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 STUDENT_ID = 501
 ADMIN_ID = 502
@@ -1147,3 +1147,186 @@ def test_credit_transactions_search_escapes_like_wildcards(auth_client, db_sessi
     assert underscore.status_code == 200
     underscore_emails = [tx["user_email"] for tx in underscore.json()["transactions"]]
     assert underscore_emails == ["promo_100%@example.com"]
+
+
+# ------------------------------------------------------------------
+# User detail (role-aware) & employer verification
+# ------------------------------------------------------------------
+
+
+def test_admin_user_detail_returns_role_specific_context(auth_client, db_session):
+    db = db_session["db"]
+
+    employer_user = User(
+        id=801,
+        email="priya@acme-robotics.com",
+        password_hash="fakehash",
+        role="employer",
+        name="Priya Nair",
+        is_active=True,
+        is_verified=True,
+    )
+    employer_no_profile = User(
+        id=802,
+        email="new@startup.io",
+        password_hash="fakehash",
+        role="employer",
+        name="New Employer",
+        is_active=True,
+        is_verified=False,
+    )
+    db.add_all([employer_user, employer_no_profile])
+    db.flush()
+
+    employer = Employer(
+        user_id=employer_user.id,
+        company_name="Acme Robotics",
+        website="https://acme-robotics.com",
+        location_city="Austin",
+        location_state="TX",
+        is_verified=False,
+    )
+    db.add(employer)
+    db.flush()
+
+    db.add_all(
+        [
+            Job(employer_id=employer.id, title="Robotics Engineer", status="pending"),
+            Job(employer_id=employer.id, title="Firmware Engineer", status="pending"),
+            Job(employer_id=employer.id, title="Controls Lead", status="approved"),
+            Job(employer_id=employer.id, title="Archived Intern", status="expired"),
+            Job(employer_id=employer.id, title="Rejected Draft", status="rejected"),
+        ]
+    )
+    db.commit()
+
+    login_as(auth_client, ADMIN_ID)
+
+    # Employer with company profile & jobs across statuses
+    emp_resp = auth_client.get(f"/api/admin/users/{employer_user.id}")
+    assert emp_resp.status_code == 200
+    emp_body = emp_resp.json()
+    assert emp_body["email"] == "priya@acme-robotics.com"
+    assert emp_body["role"] == "employer"
+    assert emp_body["applicant_id"] is None
+    assert emp_body["employer"] == {
+        "id": employer.id,
+        "user_id": employer_user.id,
+        "company_name": "Acme Robotics",
+        "website": "https://acme-robotics.com",
+        "location_city": "Austin",
+        "location_state": "TX",
+        "is_verified": False,
+        "job_counts": {
+            "pending": 2,
+            "approved": 1,
+            "rejected": 1,
+            "expired": 1,
+            "total": 5,
+        },
+    }
+
+    # Employer without linked company profile
+    no_prof_resp = auth_client.get(f"/api/admin/users/{employer_no_profile.id}")
+    assert no_prof_resp.status_code == 200
+    assert no_prof_resp.json()["employer"] is None
+
+    # Student returns applicant_id and employer=None
+    stu_resp = auth_client.get(f"/api/admin/users/{STUDENT_ID}")
+    assert stu_resp.status_code == 200
+    stu_body = stu_resp.json()
+    assert stu_body["role"] == "student"
+    assert stu_body["applicant_id"] == db_session["applicant_id"]
+    assert stu_body["employer"] is None
+
+    # Admin returns account metadata and employer=None
+    adm_resp = auth_client.get(f"/api/admin/users/{ADMIN_ID}")
+    assert adm_resp.status_code == 200
+    adm_body = adm_resp.json()
+    assert adm_body["role"] == "admin"
+    assert adm_body["applicant_id"] is None
+    assert adm_body["employer"] is None
+    assert adm_body["is_active"] is True
+    assert adm_body["is_verified"] is True
+
+    # Missing user returns 404
+    missing = auth_client.get("/api/admin/users/999999")
+    assert missing.status_code == 404
+
+
+def test_admin_verify_employer_toggles_and_writes_audit_log(auth_client, db_session):
+    db = db_session["db"]
+    employer_id = db_session["employer_id"]
+
+    login_as(auth_client, ADMIN_ID)
+
+    # Verify employer: False -> True
+    verify_resp = auth_client.patch(
+        f"/api/admin/employers/{employer_id}/verify",
+        json={"is_verified": True},
+    )
+    assert verify_resp.status_code == 200
+    assert verify_resp.json()["is_verified"] is True
+
+    audits = db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.action == "admin_employer_verify_update",
+            AuditLog.target_type == "Employer",
+            AuditLog.target_id == employer_id,
+        )
+        .order_by(AuditLog.id)
+    ).all()
+    assert len(audits) == 1
+    assert audits[0].user_id == ADMIN_ID
+    assert audits[0].details["old_is_verified"] is False
+    assert audits[0].details["new_is_verified"] is True
+
+    # No-op when already True does not create a duplicate audit row
+    noop_resp = auth_client.patch(
+        f"/api/admin/employers/{employer_id}/verify",
+        json={"is_verified": True},
+    )
+    assert noop_resp.status_code == 200
+    assert noop_resp.json()["is_verified"] is True
+    audits_after_noop = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "admin_employer_verify_update",
+            AuditLog.target_id == employer_id,
+        )
+    ).all()
+    assert len(audits_after_noop) == 1
+
+    # Revoke verification: True -> False
+    revoke_resp = auth_client.patch(
+        f"/api/admin/employers/{employer_id}/verify",
+        json={"is_verified": False},
+    )
+    assert revoke_resp.status_code == 200
+    assert revoke_resp.json()["is_verified"] is False
+
+    audits_after_revoke = db.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.action == "admin_employer_verify_update",
+            AuditLog.target_id == employer_id,
+        )
+        .order_by(AuditLog.id)
+    ).all()
+    assert len(audits_after_revoke) == 2
+    assert audits_after_revoke[1].details["old_is_verified"] is True
+    assert audits_after_revoke[1].details["new_is_verified"] is False
+
+    # Reject extra fields
+    extra_resp = auth_client.patch(
+        f"/api/admin/employers/{employer_id}/verify",
+        json={"is_verified": True, "company_name": "Hacked"},
+    )
+    assert extra_resp.status_code == 422
+
+    # Missing employer returns 404
+    missing_resp = auth_client.patch(
+        "/api/admin/employers/999999/verify",
+        json={"is_verified": True},
+    )
+    assert missing_resp.status_code == 404

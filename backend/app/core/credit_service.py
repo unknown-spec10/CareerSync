@@ -56,11 +56,13 @@ class InsufficientCreditsError(Exception):
         current_credits: int,
         *,
         reason: str | None = None,
+        payload: dict | None = None,
     ):
         self.applicant_id = applicant_id
         self.cost = cost
         self.current_credits = current_credits
         self.reason = reason
+        self.payload = payload
         super().__init__(
             reason
             or (
@@ -68,6 +70,99 @@ class InsufficientCreditsError(Exception):
                 f"need {cost}, have {current_credits}"
             )
         )
+
+
+def next_daily_reset_at(now: datetime.datetime | None = None) -> datetime.datetime:
+    """Return the next UTC midnight, matching ``reset_daily_stats_if_needed``."""
+    ref = now or utcnow()
+    next_day = ref.date() + datetime.timedelta(days=1)
+    return datetime.datetime.combine(next_day, datetime.time.min)
+
+
+def _to_utc_iso(value: datetime.datetime | None) -> str | None:
+    """Serialize a naive or aware UTC datetime as an ISO-8601 string with ``Z``."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=datetime.UTC).isoformat().replace("+00:00", "Z")
+    return value.astimezone(datetime.UTC).isoformat().replace("+00:00", "Z")
+
+
+def build_credit_error_payload(
+    *,
+    message: str,
+    reason: str,
+    account,
+    stats=None,
+    cost: int | None = None,
+    now: datetime.datetime | None = None,
+    credits_used_today: int | None = None,
+    max_daily_credits: int | None = None,
+) -> dict:
+    """Build the structured HTTP 402 error detail payload."""
+    ref_now = now or utcnow()
+    is_premium = bool(getattr(account, "is_premium", False))
+    used_today = (
+        int(credits_used_today)
+        if credits_used_today is not None
+        else int(getattr(stats, "credits_used_today", 0) or 0)
+        if stats is not None
+        else 0
+    )
+    max_daily = (
+        int(max_daily_credits)
+        if max_daily_credits is not None
+        else int(CREDIT_CONFIG.get("MAX_DAILY_CREDITS_USAGE", 0) or 0)
+    )
+    remaining_today = max(0, max_daily - used_today) if max_daily > 0 else 0
+    daily_blocked = reason in (
+        "daily_limit_reached",
+        "daily_generation_limit_reached",
+    ) or (max_daily > 0 and cost is not None and used_today + cost > max_daily)
+    can_upgrade_to_resolve = (not is_premium) and (not daily_blocked)
+    next_refill = getattr(account, "next_refill_at", None)
+
+    payload: dict = {
+        "message": message,
+        "reason": reason,
+        "is_premium": is_premium,
+        "can_upgrade_to_resolve": can_upgrade_to_resolve,
+        "daily_reset_at": _to_utc_iso(next_daily_reset_at(ref_now)),
+        "next_refill_at": _to_utc_iso(next_refill),
+        "credits_used_today": used_today,
+        "max_daily_credits": max_daily,
+        "remaining_today": remaining_today,
+    }
+    if cost is not None:
+        payload["cost"] = cost
+    current_credits = getattr(account, "current_credits", None)
+    if current_credits is not None:
+        payload["credits"] = int(current_credits)
+    return payload
+
+
+_STRUCTURED_CREDIT_ERROR_KEYS = (
+    "message",
+    "reason",
+    "is_premium",
+    "can_upgrade_to_resolve",
+    "daily_reset_at",
+    "next_refill_at",
+    "credits_used_today",
+    "max_daily_credits",
+    "remaining_today",
+    "credits",
+    "cost",
+)
+
+
+def credit_error_detail(message: str, context: dict | None = None) -> dict | str:
+    """Extract the structured HTTP 402 detail dict from a ``check_eligibility`` result."""
+    if not isinstance(context, dict) or "reason" not in context:
+        return message
+    payload = {k: context[k] for k in _STRUCTURED_CREDIT_ERROR_KEYS if k in context}
+    payload.setdefault("message", message)
+    return payload
 
 
 def _premium_limit(account, premium_value: int, config_key: str) -> int:
@@ -282,10 +377,22 @@ class CreditService:
             limit_name = "full interviews this week"
 
             if current_count >= weekly_limit:
+                msg = f"Weekly limit reached ({weekly_limit} {limit_name})"
+                payload = build_credit_error_payload(
+                    message=msg,
+                    reason="weekly_interview_limit_reached",
+                    account=account,
+                    stats=stats,
+                    cost=cost,
+                )
                 return (
                     False,
-                    f"Weekly limit reached ({weekly_limit} {limit_name})",
-                    {"credits": getattr(account, "current_credits", 0), "limit_reached": True},
+                    msg,
+                    {
+                        **payload,
+                        "credits": getattr(account, "current_credits", 0),
+                        "limit_reached": True,
+                    },
                 )
         elif activity_type == "learning_path_generation":
             config_cost = self.db.scalars(
@@ -314,12 +421,30 @@ class CreditService:
         # Check credit balance
         current_credits = getattr(account, "current_credits", 0)
         if current_credits < cost:
-            next_refill = getattr(account, "next_refill_at", utcnow())
-            days_until_refill = (next_refill - utcnow()).days
+            now = utcnow()
+            next_refill = getattr(account, "next_refill_at", now)
+            days_until_refill = (next_refill - now).days
+            msg = (
+                f"Insufficient credits. Need {cost}, have {current_credits}. "
+                f"Refill in {days_until_refill} days."
+            )
+            payload = build_credit_error_payload(
+                message=msg,
+                reason="insufficient_credits",
+                account=account,
+                stats=stats,
+                cost=cost,
+                now=now,
+            )
             return (
                 False,
-                f"Insufficient credits. Need {cost}, have {current_credits}. Refill in {days_until_refill} days.",
-                {"credits": current_credits, "cost": cost, "next_refill_days": days_until_refill},
+                msg,
+                {
+                    **payload,
+                    "credits": current_credits,
+                    "cost": cost,
+                    "next_refill_days": days_until_refill,
+                },
             )
 
         # Check daily usage limit
@@ -327,13 +452,24 @@ class CreditService:
         max_daily_credits = int(CREDIT_CONFIG.get("MAX_DAILY_CREDITS_USAGE", 0) or 0)
         if max_daily_credits > 0 and credits_today + cost > max_daily_credits:
             remaining_today = max(0, max_daily_credits - credits_today)
+            msg = (
+                f"Daily usage limit reached ({credits_today}/{max_daily_credits} credits used today). "
+                f"Remaining today: {remaining_today}"
+            )
+            payload = build_credit_error_payload(
+                message=msg,
+                reason="daily_limit_reached",
+                account=account,
+                stats=stats,
+                cost=cost,
+                credits_used_today=credits_today,
+                max_daily_credits=max_daily_credits,
+            )
             return (
                 False,
-                (
-                    f"Daily usage limit reached ({credits_today}/{max_daily_credits} credits used today). "
-                    f"Remaining today: {remaining_today}"
-                ),
+                msg,
                 {
+                    **payload,
                     "credits": current_credits,
                     "daily_limit_reached": True,
                     "credits_used_today": credits_today,
@@ -393,14 +529,26 @@ class CreditService:
                     )
                     or 0
                 )
+                msg = (
+                    f"Daily usage limit reached ({used}/{max_daily} credits used today). "
+                    f"Remaining today: {max(0, max_daily - used)}"
+                )
+                payload = build_credit_error_payload(
+                    message=msg,
+                    reason="daily_limit_reached",
+                    account=account,
+                    stats=stats,
+                    cost=cost,
+                    now=now,
+                    credits_used_today=used,
+                    max_daily_credits=max_daily,
+                )
                 raise InsufficientCreditsError(
                     applicant_id,
                     cost,
                     getattr(account, "current_credits", 0),
-                    reason=(
-                        f"Daily usage limit reached ({used}/{max_daily} credits used today). "
-                        f"Remaining today: {max(0, max_daily - used)}"
-                    ),
+                    reason=msg,
+                    payload=payload,
                 )
         else:
             self.db.execute(
@@ -430,11 +578,21 @@ class CreditService:
                 .execution_options(synchronize_session=False)
             ).rowcount
             if not updated:
+                msg = f"Weekly limit reached ({weekly_limit} full interviews this week)"
+                payload = build_credit_error_payload(
+                    message=msg,
+                    reason="weekly_interview_limit_reached",
+                    account=account,
+                    stats=stats,
+                    cost=cost,
+                    now=now,
+                )
                 raise InsufficientCreditsError(
                     applicant_id,
                     cost,
                     getattr(account, "current_credits", 0),
-                    reason=(f"Weekly limit reached ({weekly_limit} full interviews this week)"),
+                    reason=msg,
+                    payload=payload,
                 )
             self.db.refresh(stats)
 
@@ -528,7 +686,29 @@ class CreditService:
                     )
                     or 0
                 )
-                raise InsufficientCreditsError(applicant_id, cost, current)
+                now = utcnow()
+                next_refill = getattr(account, "next_refill_at", now)
+                days_until_refill = (next_refill - now).days
+                msg = (
+                    f"Insufficient credits. Need {cost}, have {current}. "
+                    f"Refill in {days_until_refill} days."
+                )
+                payload = build_credit_error_payload(
+                    message=msg,
+                    reason="insufficient_credits",
+                    account=account,
+                    stats=stats,
+                    cost=cost,
+                    now=now,
+                )
+                payload["credits"] = int(current)
+                raise InsufficientCreditsError(
+                    applicant_id,
+                    cost,
+                    current,
+                    reason=msg,
+                    payload=payload,
+                )
 
             # Re-read the authoritative post-update values.
             self.db.refresh(account)
@@ -912,7 +1092,8 @@ class CreditService:
             "is_premium": getattr(account, "is_premium", False),
             "next_refill_days": days_until_refill,
             "next_refill_hours": hours_until_refill,
-            "next_refill_at": next_refill.isoformat(),
+            "next_refill_at": _to_utc_iso(next_refill),
+            "daily_reset_at": _to_utc_iso(next_daily_reset_at(now)),
             "usage_today": {
                 "credits": getattr(stats, "credits_used_today", 0) if stats else 0,
             },

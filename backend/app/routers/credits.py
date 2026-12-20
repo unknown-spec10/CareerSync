@@ -149,12 +149,12 @@ def _csv_safe(value: object) -> str:
 @router.get("/api/credits/transactions/ledger", response_model=CreditTransactionLedgerResponse)
 def get_credit_transactions_ledger(
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     transaction_type: Annotated[
         Literal["spend", "refill", "bonus", "refund"] | None, Query()
     ] = None,
-    current_user=Depends(get_current_user),
 ):
     """Get paginated credit transaction history with server-aggregated lifetime totals."""
     applicant = latest_applicant_for_user(db, current_user.id)
@@ -274,10 +274,10 @@ def get_credit_transactions_ledger(
 @router.get("/api/credits/transactions/export")
 def export_credit_transactions_csv(
     db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
     transaction_type: Annotated[
         Literal["spend", "refill", "bonus", "refund"] | None, Query()
     ] = None,
-    current_user=Depends(get_current_user),
 ):
     """Export the caller's credit transaction ledger as CSV."""
     applicant = latest_applicant_for_user(db, current_user.id)

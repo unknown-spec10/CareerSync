@@ -19,6 +19,7 @@ from ..core.billing_service import (
     verify_stripe_signature,
 )
 from ..core.credit_service import CreditService, commit_credits
+from ..db import User
 from ..db.helpers import latest_applicant_for_user
 from ..schemas import BillingCheckoutRequest, BillingSessionResponse
 from .deps import rate_limit
@@ -33,7 +34,7 @@ def post_billing_checkout_session(
     body: BillingCheckoutRequest,
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Create a hosted Stripe Checkout session for Practice Pro or a one-time credit pack."""
     rate_limit(request, max_requests=10, window=300, key=f"billing_checkout:{current_user.id}")
@@ -59,7 +60,7 @@ def post_billing_checkout_session(
 def post_billing_portal_session(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Create a hosted Stripe Customer Portal session for an existing customer."""
     rate_limit(request, max_requests=10, window=300, key=f"billing_portal:{current_user.id}")

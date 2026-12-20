@@ -37,7 +37,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture(autouse=True)
@@ -635,7 +635,7 @@ def test_four_concurrent_profile_patches_succeed_within_seven_connection_pool():
             pool_timeout=2.0,
         )
         Base.metadata.create_all(bind=pool_engine)
-        pool_session_local = sessionmaker(autocommit=False, autoflush=False, bind=pool_engine)
+        pool_session_local = sessionmaker(autoflush=False, bind=pool_engine)
 
         tokens: list[str] = []
         seed_db = pool_session_local()

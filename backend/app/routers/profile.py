@@ -7,13 +7,14 @@ import io
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from ..api_deps import get_db
 from ..auth import (
@@ -58,7 +59,12 @@ from ..schemas import (
     StudentProfileUpdateRequest,
 )
 from .auth.session import clean_profile_text
-from .deps import DATA_ROOT, authorize_applicant_access, rate_limit
+from .deps import (
+    DATA_ROOT,
+    authorize_applicant_access,
+    rate_limit,
+    serialize_tracked_job_application,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +199,7 @@ def _build_student_profile_response(
             "projects": [],
             "certifications": [],
             "jee_rank": None,
+            "job_preferences": profile_view.job_preferences(applicant),
             "resume_filename": resume_filename,
             "primary_resume_id": primary_resume_id,
             "llm_provenance": None,
@@ -214,9 +221,9 @@ def _build_student_profile_response(
     auth_phone = (getattr(current_user, "phone", None) or "").strip()
     auth_location = ""
     if getattr(applicant, "location_city", None):
-        auth_location = str(getattr(applicant, "location_city")).strip()
+        auth_location = str(applicant.location_city).strip()
     if getattr(applicant, "location_state", None):
-        state = str(getattr(applicant, "location_state")).strip()
+        state = str(applicant.location_state).strip()
         auth_location = f"{auth_location}, {state}" if auth_location else state
 
     personal_info = {
@@ -265,6 +272,7 @@ def _build_student_profile_response(
         "jee_rank": normalized.get("jee_rank"),
         "summary": summary,
         "personal_info": personal_info,
+        "job_preferences": profile_view.job_preferences(applicant),
         "resume_filename": resume_filename,
         "primary_resume_id": primary_resume_id,
         "profile_picture_url": profile_pic,
@@ -304,6 +312,7 @@ def get_student_profile(
             "projects": [],
             "certifications": [],
             "jee_rank": None,
+            "job_preferences": profile_view.default_job_preferences(),
             "llm_provenance": None,
             "parse_status": None,
             "parse_updated_at": None,
@@ -443,6 +452,44 @@ def update_student_profile(
     if payload.summary is not None:
         edited_fields.append("summary")
         normalized["summary"] = clean_profile_text(payload.summary, max_length=3000)
+
+    if payload.job_preferences is not None:
+        edited_fields.append("job_preferences")
+        prefs_input = payload.job_preferences
+        supplied = prefs_input.model_fields_set
+        merged_prefs = profile_view.job_preferences(applicant)
+        if "target_roles" in supplied:
+            cleaned_roles: list[str] = []
+            seen_roles: set[str] = set()
+            for raw_role in prefs_input.target_roles:
+                role_text = clean_profile_text(str(raw_role), max_length=120)
+                if role_text and role_text.lower() not in seen_roles:
+                    seen_roles.add(role_text.lower())
+                    cleaned_roles.append(role_text)
+            merged_prefs["target_roles"] = cleaned_roles
+        if "preferred_locations" in supplied:
+            cleaned_locations: list[str] = []
+            seen_locations: set[str] = set()
+            for raw_loc in prefs_input.preferred_locations:
+                loc_text = clean_profile_text(str(raw_loc), max_length=120)
+                if loc_text and loc_text.lower() not in seen_locations:
+                    seen_locations.add(loc_text.lower())
+                    cleaned_locations.append(loc_text)
+            merged_prefs["preferred_locations"] = cleaned_locations
+            applicant.preferred_locations = list(cleaned_locations)
+        if "work_types" in supplied:
+            merged_prefs["work_types"] = list(prefs_input.work_types)
+        if "experience_tiers" in supplied:
+            merged_prefs["experience_tiers"] = list(prefs_input.experience_tiers)
+        if "visa_sponsorship" in supplied:
+            merged_prefs["visa_sponsorship"] = bool(prefs_input.visa_sponsorship)
+        if "min_salary" in supplied:
+            raw_salary = prefs_input.min_salary
+            cleaned_salary = (
+                clean_profile_text(raw_salary, max_length=100) if raw_salary is not None else ""
+            )
+            merged_prefs["min_salary"] = cleaned_salary or None
+        applicant.job_preferences = merged_prefs
 
     now = utcnow()
     existing_provenance = (
@@ -1020,26 +1067,119 @@ def get_current_student_applicant(
             status_code=404, detail="Applicant profile not found. Please upload your resume."
         )
     return {
-        "id": getattr(applicant, "id"),
-        "applicant_id": getattr(applicant, "applicant_id"),
-        "display_name": getattr(applicant, "display_name"),
-        "location_city": getattr(applicant, "location_city"),
-        "location_state": getattr(applicant, "location_state"),
-        "country": getattr(applicant, "country"),
+        "id": applicant.id,
+        "applicant_id": applicant.applicant_id,
+        "display_name": applicant.display_name,
+        "location_city": applicant.location_city,
+        "location_state": applicant.location_state,
+        "country": applicant.country,
         "created_at": (
-            getattr(applicant, "created_at").isoformat()
+            applicant.created_at.isoformat()
             if getattr(applicant, "created_at", None) is not None
             else None
         ),
     }
 
 
+_JOB_APPLICATION_SERIALIZED_ATTRS = (
+    "id",
+    "job_id",
+    "upload_id",
+    "external_title",
+    "external_company",
+    "external_url",
+    "salary_range",
+    "interview_date",
+    "student_notes",
+    "cover_letter",
+    "status",
+    "notes",
+    "clicked_at",
+    "applied_at",
+    "updated_at",
+)
+_JOB_SERIALIZED_ATTRS = (
+    "employer_id",
+    "title",
+    "location_city",
+    "location_state",
+    "work_type",
+    "status",
+    "source_type",
+    "experience_tier",
+    "expires_at",
+)
+_EMPLOYER_SERIALIZED_ATTRS = ("company_name",)
+_UPLOAD_SERIALIZED_ATTRS = ("label", "file_name")
+_EXTERNAL_SOURCE_SERIALIZED_ATTRS = ("apply_url", "is_active", "is_india_eligible")
+
+_STUDENT_APPLICATION_LOAD_OPTIONS = (
+    load_only(
+        JobApplication.id,
+        JobApplication.job_id,
+        JobApplication.upload_id,
+        JobApplication.external_title,
+        JobApplication.external_company,
+        JobApplication.external_url,
+        JobApplication.salary_range,
+        JobApplication.interview_date,
+        JobApplication.student_notes,
+        JobApplication.cover_letter,
+        JobApplication.status,
+        JobApplication.notes,
+        JobApplication.clicked_at,
+        JobApplication.applied_at,
+        JobApplication.updated_at,
+        raiseload=True,
+    ),
+    load_only(
+        Job.id,
+        Job.employer_id,
+        Job.title,
+        Job.location_city,
+        Job.location_state,
+        Job.work_type,
+        Job.status,
+        Job.source_type,
+        Job.experience_tier,
+        Job.expires_at,
+        raiseload=True,
+    ),
+    load_only(Employer.id, Employer.company_name, raiseload=True),
+    load_only(Upload.id, Upload.label, Upload.file_name, raiseload=True),
+    load_only(
+        ExternalJobSource.job_id,
+        ExternalJobSource.apply_url,
+        ExternalJobSource.is_active,
+        ExternalJobSource.is_india_eligible,
+        raiseload=True,
+    ),
+)
+
+
+def _student_application_base_select():
+    return (
+        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
+        .options(*_STUDENT_APPLICATION_LOAD_OPTIONS)
+        .outerjoin(Job, JobApplication.job_id == Job.id)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
+        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+    )
+
+
+def _snapshot_entity(entity: Any, attrs: tuple[str, ...]) -> SimpleNamespace | None:
+    if entity is None:
+        return None
+    return SimpleNamespace(**{attr: getattr(entity, attr) for attr in attrs})
+
+
 def _serialize_student_application(
     app: JobApplication,
-    job: Job | None = None,
-    employer: Employer | None = None,
-    upload: Upload | None = None,
-    external_source: ExternalJobSource | None = None,
+    job: Job | SimpleNamespace | None = None,
+    employer: Employer | SimpleNamespace | None = None,
+    upload: Upload | SimpleNamespace | None = None,
+    external_source: ExternalJobSource | SimpleNamespace | None = None,
 ) -> dict[str, Any]:
     now = utcnow()
     is_manual_external = app.job_id is None
@@ -1121,14 +1261,7 @@ def _list_student_applications(
     if applicant is not None:
         owner_conditions.append(JobApplication.applicant_id == applicant.id)
 
-    stmt = (
-        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
-        .outerjoin(Job, JobApplication.job_id == Job.id)
-        .outerjoin(Employer, Job.employer_id == Employer.id)
-        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
-        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(or_(*owner_conditions))
-    )
+    stmt = _student_application_base_select().where(or_(*owner_conditions))
     if status_filter:
         normalized = "in_progress" if status_filter == "clicked" else status_filter
         stmt = stmt.where(JobApplication.status == normalized)
@@ -1281,16 +1414,7 @@ def upsert_external_job_application(
         db.rollback()
         raise
     db.refresh(application)
-    return {
-        "id": application.id,
-        "application_id": application.id,
-        "job_id": application.job_id,
-        "status": application.status,
-        "notes": application.notes,
-        "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
-        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
-    }
+    return serialize_tracked_job_application(application)
 
 
 @router.patch("/api/student/applications/{application_id}/status")
@@ -1354,12 +1478,7 @@ def update_student_job_application(
         raise HTTPException(status_code=404, detail="Applicant profile not found")
 
     row = db.execute(
-        select(JobApplication, Job, Employer, Upload, ExternalJobSource)
-        .outerjoin(Job, JobApplication.job_id == Job.id)
-        .outerjoin(Employer, Job.employer_id == Employer.id)
-        .outerjoin(Upload, JobApplication.upload_id == Upload.id)
-        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(
+        _student_application_base_select().where(
             JobApplication.id == application_id,
             or_(
                 JobApplication.applicant_id == applicant.id,
@@ -1425,10 +1544,23 @@ def update_student_job_application(
             )
         )
 
-    db.commit()
-    db.refresh(application)
+    # Snapshot read-only joined entities before commit() expires them so
+    # serialization does not trigger lazy reloads of deferred columns.
+    job_snapshot = _snapshot_entity(job, _JOB_SERIALIZED_ATTRS)
+    employer_snapshot = _snapshot_entity(employer, _EMPLOYER_SERIALIZED_ATTRS)
+    upload_snapshot = _snapshot_entity(upload, _UPLOAD_SERIALIZED_ATTRS)
+    external_source_snapshot = _snapshot_entity(external_source, _EXTERNAL_SOURCE_SERIALIZED_ATTRS)
 
-    return _serialize_student_application(application, job, employer, upload, external_source)
+    db.commit()
+    db.refresh(application, attribute_names=_JOB_APPLICATION_SERIALIZED_ATTRS)
+
+    return _serialize_student_application(
+        application,
+        job_snapshot,
+        employer_snapshot,
+        upload_snapshot,
+        external_source_snapshot,
+    )
 
 
 @router.delete("/api/student/applications/{application_id}")

@@ -78,8 +78,10 @@ export default function InterviewSessionPage() {
         }
 
         if (TERMINAL_DEBRIEF_STATUSES.has(state.status)) {
+          const mode = state.mode || state.problem?.mode || undefined
           navigate(`/dashboard/interview/results/${encodeURIComponent(state.session_id)}`, {
             replace: true,
+            state: mode ? { mode } : undefined,
           })
           return
         }
@@ -147,9 +149,12 @@ export default function InterviewSessionPage() {
   const handleEnded = useCallback(
     (endedSessionId) => {
       const targetId = endedSessionId || iv.session?.session_id || sessionId
-      navigate(`/dashboard/interview/results/${encodeURIComponent(targetId)}`)
+      const mode = iv.session?.mode || iv.session?.problem?.mode || iv.mode || undefined
+      navigate(`/dashboard/interview/results/${encodeURIComponent(targetId)}`, {
+        state: mode ? { mode } : undefined,
+      })
     },
-    [iv.session?.session_id, navigate, sessionId]
+    [iv.mode, iv.session?.mode, iv.session?.problem?.mode, iv.session?.session_id, navigate, sessionId]
   )
 
   return (

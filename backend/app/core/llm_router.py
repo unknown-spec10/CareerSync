@@ -146,6 +146,53 @@ def _empty_content_guard(
     raise RuntimeError(message)
 
 
+def _raise_for_opencode_status(status_code: int, body_text: str) -> None:
+    """Map non-200 OpenCode HTTP responses to AdapterClientError (400/401/403) or RuntimeError."""
+    if status_code in (400, 401, 403):
+        # Client errors - do NOT trip the breaker.
+        raise AdapterClientError(f"OpenCode API status {status_code}: {body_text}")
+    if status_code != 200:
+        raise RuntimeError(f"OpenCode API status {status_code}: {body_text}")
+
+
+class _SseStreamAccumulator:
+    """Track OpenAI-compatible SSE stream state across chunks."""
+
+    def __init__(self) -> None:
+        self.saw_content: bool = False
+        self.finish_reason: str | None = None
+        self.usage: dict[str, Any] | None = None
+        self.done: bool = False
+
+    def feed(self, line: Any) -> str | None:
+        if self.done:
+            return None
+        parsed = _parse_sse_line(line)
+        if parsed is _SSE_DONE:
+            self.done = True
+            return None
+        if parsed is None:
+            return None
+        delta, line_finish, line_usage = parsed
+        if line_finish:
+            self.finish_reason = line_finish
+        if line_usage is not None:
+            self.usage = line_usage
+        if delta:
+            self.saw_content = True
+            return delta
+        return None
+
+    def check_complete(self, model: str, max_tokens: int) -> None:
+        """Raise if the stream ended without emitting any content delta."""
+        if not self.saw_content:
+            _empty_content_guard(model, self.finish_reason, self.usage, max_tokens)
+            # A reasoning model can also end an empty stream with "stop" (or no
+            # finish_reason at all). Never hand an empty 200 stream to an SSE
+            # consumer — chat already raises on an empty body, streams must too.
+            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
+
+
 # ---------------------------------------------------------------------------
 # Provider adapters — one per live provider, same chat()/stream() interface.
 # Callers ask for a capability ("chat", "explanation"); the router uses the
@@ -328,6 +375,28 @@ class OpenCodeAdapter:
     def has_credentials(self) -> bool:
         return bool(settings.OPENCODE_API_KEY)
 
+    def _prepare_stream_body(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        response_format: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]:
+        if not self.has_credentials():
+            raise ValueError("OpenCode API key is not configured.")
+        body = self._body(
+            messages,
+            model,
+            temperature,
+            max_tokens,
+            response_format,
+            reasoning_effort,
+        )
+        body["stream"] = True
+        return body
+
     def chat(
         self,
         messages: list[dict[str, str]],
@@ -358,11 +427,8 @@ class OpenCodeAdapter:
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
         with _closing_response(raw_response) as r:
-            if r.status_code in (400, 401, 403):
-                # Client errors - do NOT trip the breaker.
-                raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
             if r.status_code != 200:
-                raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
+                _raise_for_opencode_status(r.status_code, r.text)
             try:
                 payload = r.json()
                 choice = (payload.get("choices") or [{}])[0]
@@ -387,9 +453,7 @@ class OpenCodeAdapter:
         extra_headers: dict[str, str] | None = None,
         reasoning_effort: str | None = None,
     ) -> Iterator[str]:
-        if not self.has_credentials():
-            raise ValueError("OpenCode API key is not configured.")
-        body = self._body(
+        body = self._prepare_stream_body(
             messages,
             model,
             temperature,
@@ -397,7 +461,6 @@ class OpenCodeAdapter:
             response_format,
             reasoning_effort,
         )
-        body["stream"] = True
         try:
             raw_response = self._get_session().post(
                 self._url(),
@@ -408,43 +471,20 @@ class OpenCodeAdapter:
             )
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}")
+        acc = _SseStreamAccumulator()
         with _closing_response(raw_response) as r:
-            if r.status_code in (400, 401, 403):
-                raise AdapterClientError(f"OpenCode API status {r.status_code}: {r.text}")
             if r.status_code != 200:
-                raise RuntimeError(f"OpenCode API status {r.status_code}: {r.text}")
-            saw_content = False
-            finish_reason: str | None = None
-            usage: dict[str, Any] | None = None
-            done = False
+                _raise_for_opencode_status(r.status_code, r.text)
             for line in r.iter_lines():
-                if done:
-                    continue
-                parsed = _parse_sse_line(line)
-                if parsed is _SSE_DONE:
-                    done = True
-                    continue
-                if parsed is None:
-                    continue
-                delta, line_finish, line_usage = parsed
-                if line_finish:
-                    finish_reason = line_finish
-                if line_usage is not None:
-                    usage = line_usage
+                delta = acc.feed(line)
                 if delta:
-                    saw_content = True
                     yield delta
 
         # A stream that ends on the length cap without emitting a single delta
         # is the same failure as an empty non-streaming body: the reasoning
         # tokens ate the whole budget. A truncated stream that did emit text is
         # left to the caller (it may still be useful).
-        if not saw_content:
-            _empty_content_guard(model, finish_reason, usage, max_tokens)
-            # A reasoning model can also end an empty stream with "stop" (or no
-            # finish_reason at all). Never hand an empty 200 stream to an SSE
-            # consumer — chat already raises on an empty body, streams must too.
-            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
+        acc.check_complete(model, max_tokens)
 
     async def astream(
         self,
@@ -457,9 +497,7 @@ class OpenCodeAdapter:
         extra_headers: dict[str, str] | None = None,
         reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
-        if not self.has_credentials():
-            raise ValueError("OpenCode API key is not configured.")
-        body = self._body(
+        body = self._prepare_stream_body(
             messages,
             model,
             temperature,
@@ -467,13 +505,10 @@ class OpenCodeAdapter:
             response_format,
             reasoning_effort,
         )
-        body["stream"] = True
         client_timeout = httpx.Timeout(
             connect=5.0, read=float(timeout), write=float(timeout), pool=5.0
         )
-        saw_content = False
-        finish_reason: str | None = None
-        usage: dict[str, Any] | None = None
+        acc = _SseStreamAccumulator()
         try:
             client = self._get_async_client()
             async with client.stream(
@@ -483,38 +518,19 @@ class OpenCodeAdapter:
                 json=body,
                 timeout=client_timeout,
             ) as r:
-                if r.status_code in (400, 401, 403):
-                    err_text = (await r.aread()).decode("utf-8", errors="replace")
-                    raise AdapterClientError(f"OpenCode API status {r.status_code}: {err_text}")
                 if r.status_code != 200:
                     err_text = (await r.aread()).decode("utf-8", errors="replace")
-                    raise RuntimeError(f"OpenCode API status {r.status_code}: {err_text}")
-                done = False
+                    _raise_for_opencode_status(r.status_code, err_text)
                 async for line in r.aiter_lines():
-                    if done:
-                        continue
-                    parsed = _parse_sse_line(line)
-                    if parsed is _SSE_DONE:
-                        done = True
-                        continue
-                    if parsed is None:
-                        continue
-                    delta, line_finish, line_usage = parsed
-                    if line_finish:
-                        finish_reason = line_finish
-                    if line_usage is not None:
-                        usage = line_usage
+                    delta = acc.feed(line)
                     if delta:
-                        saw_content = True
                         yield delta
         except (AdapterClientError, RuntimeError, ValueError):
             raise
         except Exception as e:
             raise RuntimeError(f"OpenCode request failed: {e}") from e
 
-        if not saw_content:
-            _empty_content_guard(model, finish_reason, usage, max_tokens)
-            raise RuntimeError("Empty response candidates returned from OpenCode stream.")
+        acc.check_complete(model, max_tokens)
 
 
 class LLMRouter:

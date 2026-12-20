@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ArrowDown,
   ChevronLeft,
@@ -6,6 +7,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileText,
   Filter,
   Gift,
   Loader2,
@@ -55,6 +57,7 @@ const TransactionHistoryPage = () => {
   const [totalCount, setTotalCount] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [skip, setSkip] = useState(0)
+  const [needsProfile, setNeedsProfile] = useState(false)
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -66,6 +69,7 @@ const TransactionHistoryPage = () => {
     try {
       setLoading(true)
       setLoadError('')
+      setNeedsProfile(false)
       const params = { skip: nextSkip, limit: PAGE_SIZE }
       if (nextFilter !== 'all') {
         params.transaction_type = nextFilter
@@ -88,8 +92,16 @@ const TransactionHistoryPage = () => {
         setSummary(payload?.summary ?? deriveSummaryFromRows(items))
       }
     } catch (error) {
-      logApiFailure('Error fetching transactions:', error)
+      if (error?.response?.status === 404) {
+        setNeedsProfile(true)
+        setTransactions([])
+        setTotalCount(0)
+        setHasMore(false)
+        setSummary(EMPTY_SUMMARY)
+        return
+      }
       // A failed read must never be presented as "you have no transactions".
+      logApiFailure('Error loading credit transactions:', error)
       setLoadError(getApiError(error, 'Unable to load your credit history'))
     } finally {
       setLoading(false)
@@ -181,7 +193,7 @@ const TransactionHistoryPage = () => {
   const rangeEnd = Math.min(skip + transactions.length, totalCount)
   const showPagination = !loadError && (totalCount > PAGE_SIZE || skip > 0)
 
-  if (loading && transactions.length === 0 && !loadError) {
+  if (loading && transactions.length === 0 && !loadError && !needsProfile) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8">
         <div role="status" className="surface-card p-6">
@@ -197,7 +209,7 @@ const TransactionHistoryPage = () => {
     )
   }
 
-  const transactionsStatusMessage = loadError || loading
+  const transactionsStatusMessage = loadError || loading || needsProfile
     ? ''
     : transactions.length === 0
       ? filter === 'all'
@@ -217,57 +229,61 @@ const TransactionHistoryPage = () => {
           <h1 className="app-page-title mb-2">Credit Transaction History</h1>
           <p className="app-page-subtitle">Track your credit usage, refills, bonuses, and refunds</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={exporting || loading}
-            aria-busy={exporting}
-            className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
-          >
-            {exporting ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-            ) : (
-              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => fetchTransactions(skip, filter)}
-            disabled={loading}
-            className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
-          >
-            <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Refresh
-          </button>
-        </div>
+        {!needsProfile && (
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={exporting || loading}
+              aria-busy={exporting}
+              className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
+            >
+              {exporting ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchTransactions(skip, filter)}
+              disabled={loading}
+              className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
+            >
+              <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Refresh
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Filter Buttons */}
-      <div className="surface-card p-4 mb-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <Filter className="w-5 h-5 text-ink-subtle" />
-          <span className="text-caption font-medium text-ink-muted">Filter:</span>
-          <div className="flex flex-wrap gap-2">
-            {['all', 'spend', 'refill', 'bonus', 'refund'].map((type) => (
-              <button
-                type="button"
-                key={type}
-                aria-pressed={filter === type}
-                onClick={() => handleFilterChange(type)}
-                className={`rounded-pill font-medium transition-all ${
-                  filter === type
-                    ? 'app-btn-primary app-btn-sm rounded-pill'
-                    : 'app-btn-secondary app-btn-sm rounded-pill'
-                }`}
-              >
-                {type.charAt(0).toUpperCase() + type.slice(1)}
-              </button>
-            ))}
+      {!needsProfile && (
+        <div className="surface-card p-4 mb-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter className="w-5 h-5 text-ink-subtle" />
+            <span className="text-caption font-medium text-ink-muted">Filter:</span>
+            <div className="flex flex-wrap gap-2">
+              {['all', 'spend', 'refill', 'bonus', 'refund'].map((type) => (
+                <button
+                  type="button"
+                  key={type}
+                  aria-pressed={filter === type}
+                  onClick={() => handleFilterChange(type)}
+                  className={`rounded-pill font-medium transition-all ${
+                    filter === type
+                      ? 'app-btn-primary app-btn-sm rounded-pill'
+                      : 'app-btn-secondary app-btn-sm rounded-pill'
+                  }`}
+                >
+                  {type.charAt(0).toUpperCase() + type.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {loadError && (
         <ErrorNotice
@@ -278,8 +294,27 @@ const TransactionHistoryPage = () => {
         />
       )}
 
+      {/* Missing Profile Onboarding State */}
+      {needsProfile && (
+        <div className="surface-card">
+          <EmptyState
+            icon={FileText}
+            title="No credit history yet"
+            description="Upload a resume to set up your student profile and activate your weekly practice credits."
+            action={
+              <Link
+                to="/student/profile"
+                className="app-btn-primary app-btn-sm mt-4 inline-flex items-center gap-2"
+              >
+                Go to profile
+              </Link>
+            }
+          />
+        </div>
+      )}
+
       {/* Transactions List */}
-      {!loadError && (
+      {!loadError && !needsProfile && (
         <div className="surface-card overflow-hidden">
           {transactions.length > 0 ? (
             <div className="divide-y divide-hairline">
@@ -395,7 +430,7 @@ const TransactionHistoryPage = () => {
       )}
 
       {/* Summary Card */}
-      {!loadError && hasAnyLifetimeActivity && (
+      {!loadError && !needsProfile && hasAnyLifetimeActivity && (
         <div className="surface-card mt-6 p-6">
           <Heading level={2} variant="section" className="mb-4">Summary</Heading>
           <div className="grid grid-cols-3 gap-4">

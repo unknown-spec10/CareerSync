@@ -71,6 +71,21 @@ export const loadCredits = async () => {
 }
 
 /**
+ * GET /api/credits/transactions — the student's credit ledger.
+ * A 404 means no applicant profile exists yet (new account onboarding state),
+ * not a failed read, so it settles as null.
+ */
+export const loadCreditTransactions = async () => {
+  try {
+    const response = await api.get('/api/credits/transactions')
+    return Array.isArray(response.data) ? response.data : []
+  } catch (err) {
+    if (err?.response?.status === 404) return null
+    throw readFailure(err, 'Unable to load your credit history')
+  }
+}
+
+/**
  * GET /api/student/applications/jobs — the student's tracked applications.
  *
  * This is the only place in `src/` that names the endpoint: the layout bell,
