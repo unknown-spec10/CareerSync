@@ -200,12 +200,27 @@ export default function JobDetailsPage() {
       return
     }
     if (data?.job?.source_type === 'external') {
-      const result = startExternalApply(data.job)
-      if (!result.opened) {
+      const companyLabel = data.job.company || data?.employer?.company_name || 'company'
+      const result = startExternalApply(
+        { ...data.job, company: data.job.company || data?.employer?.company_name },
+        {
+          onTracked: () => {
+            invalidate(CACHE_KEYS.applications)
+            refetchApplications()
+          },
+        }
+      )
+      if (!result.started) {
         toast.error(result.error || 'Could not open the company site.')
       } else {
-        invalidate(CACHE_KEYS.applications)
-        refetchApplications()
+        toast.info(
+          `Opened ${companyLabel} application in a new tab. Tracked as In Progress.`,
+          5000,
+          {
+            label: 'Open link',
+            onClick: () => window.open(result.url, '_blank', 'noopener,noreferrer'),
+          }
+        )
       }
       return
     }

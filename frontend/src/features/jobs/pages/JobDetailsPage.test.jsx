@@ -844,3 +844,106 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
   })
 })
+
+describe('JobDetailsPage — external apply flow', () => {
+  const externalJobPayload = {
+    job: {
+      id: 5,
+      title: 'SDE Intern',
+      company: 'Acme',
+      location_city: 'Bengaluru, India',
+      workplace_type: 'remote',
+      source_type: 'external',
+      experience_tier: 'intern',
+      apply_url: 'https://acme.example/jobs/5',
+      required_skills: [],
+      description: 'Build backend services.',
+      is_active: true,
+    },
+    employer: { company_name: 'Acme' },
+    metadata: {},
+  }
+
+  it('shows info toast with Open link and updates Save Job to Saved after click tracking resolves when window.open returns null', async () => {
+    seedStudentSession()
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    let applications = []
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications } })
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const clickReq = deferred()
+    api.post.mockReturnValue(clickReq.promise)
+
+    renderDetails()
+
+    const applyBtn = await screen.findByRole('button', { name: /apply on company site/i })
+    const saveBtn = screen.getByRole('button', { name: /save job/i })
+    expect(saveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    const initialAppsCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+
+    await userEvent.click(applyBtn)
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://acme.example/jobs/5',
+      '_blank',
+      'noopener,noreferrer'
+    )
+    expect(api.post).toHaveBeenCalledWith('/api/jobs/5/click')
+    expect(screen.queryByText(/could not open the company site/i)).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(/opened acme application in a new tab\. tracked as in progress\./i)
+    ).toBeInTheDocument()
+
+    // Cache invalidation must wait until POST /api/jobs/5/click settles.
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+    ).toBe(initialAppsCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: /open link/i, hidden: true }))
+    expect(openSpy).toHaveBeenCalledTimes(2)
+    expect(openSpy).toHaveBeenLastCalledWith(
+      'https://acme.example/jobs/5',
+      '_blank',
+      'noopener,noreferrer'
+    )
+
+    applications = [{ job_id: 5, status: 'in_progress' }]
+    await act(async () => {
+      clickReq.resolve({ data: { application: { job_id: 5, status: 'in_progress' } } })
+    })
+
+    const savedBtn = await screen.findByRole('button', { name: /^saved$/i })
+    expect(savedBtn).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows an error toast and skips window.open and click tracking when apply_url is invalid', async () => {
+    seedStudentSession()
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const badPayload = {
+      ...externalJobPayload,
+      job: { ...externalJobPayload.job, apply_url: 'javascript:alert(1)' },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: badPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    await userEvent.click(await screen.findByRole('button', { name: /apply on company site/i }))
+
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(/this listing does not have a valid application url\./i)
+    ).toBeInTheDocument()
+  })
+})
