@@ -14,6 +14,8 @@ or a retired S3 host); only the part from ``avatars/`` onwards is used, so a
 bucket migration can never break an existing row.
 """
 
+import hashlib
+import hmac
 from pathlib import Path
 from typing import Annotated
 from xml.sax.saxutils import escape
@@ -31,10 +33,27 @@ from ..db import User
 router = APIRouter(tags=["media"])
 
 
+def _avatar_signature(user_id: int) -> str:
+    """Compute a per-user HMAC-SHA256 token bound to ``user_id``."""
+    from ..auth import _active_secret_key
+
+    key = _active_secret_key().encode("utf-8")
+    return hmac.new(key, f"avatar:{user_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def _verify_avatar_signature(user_id: int, sig: str | None) -> bool:
+    """Constant-time verification of the ``sig`` query parameter."""
+    if not sig:
+        return False
+    expected = _avatar_signature(user_id)
+    return hmac.compare_digest(expected, sig)
+
+
 def avatar_public_url(user_id: int) -> str:
-    """Absolute URL the SPA can put straight into an <img> tag."""
+    """Absolute HMAC-signed URL the SPA can put straight into an <img> tag."""
     base = (settings.BACKEND_URL or "").rstrip("/")
-    return f"{base}/api/media/avatar/{user_id}"
+    sig = _avatar_signature(user_id)
+    return f"{base}/api/media/avatar/{user_id}?sig={sig}"
 
 
 # The upload gate accepts these types. The same allowlist is applied on the read
@@ -125,22 +144,30 @@ def _neutral_placeholder_svg() -> bytes:
     return _placeholder_svg_for(0, "?")
 
 
+def _neutral_placeholder_response() -> Response:
+    return Response(
+        content=_neutral_placeholder_svg(),
+        media_type="image/svg+xml",
+        headers={
+            "Cache-Control": "public, max-age=60",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/api/media/avatar/{user_id}")
 def get_avatar(
     user_id: int,
     db: Annotated[Session, Depends(get_db)],
+    sig: str | None = None,
 ):
-    """Stream a user's avatar (public; only this user's avatar key is reachable)."""
+    """Stream a user's avatar (HMAC-gated; only this user's avatar key is reachable)."""
+    if not _verify_avatar_signature(user_id, sig):
+        return _neutral_placeholder_response()
+
     user = db.scalars(select(User).where(User.id == user_id)).first()
     if user is None:
-        return Response(
-            content=_neutral_placeholder_svg(),
-            media_type="image/svg+xml",
-            headers={
-                "Cache-Control": "public, max-age=60",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+        return _neutral_placeholder_response()
 
     key = avatar_object_key(user.profile_picture_url, user.id) or avatar_key(user.id, "me.jpg")
     # Prefer a short-lived signed URL: the browser fetches straight from the
