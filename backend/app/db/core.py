@@ -128,6 +128,7 @@ class Applicant(Base):
     preferred_locations: Mapped[Any | None] = mapped_column(
         JSON, nullable=True
     )  # Array of city/state
+    job_preferences: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     candidate_profile: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime.datetime | None] = mapped_column(

@@ -1,47 +1,110 @@
 import logging
 
+from ..core.role_taxonomy import DEFAULT_ROLE, resolve_role
+
 logger = logging.getLogger(__name__)
 
 
-def compute_location_match(applicant_loc: str | None, job) -> float:
-    """Calculate location match score (0.0 to 1.0)."""
-    job_work_type = str(getattr(job, "work_type", "") or "").lower()
-    job_city = str(getattr(job, "location_city", "") or "").lower()
-    job_state = str(getattr(job, "location_state", "") or "").lower()
+def compute_location_match(
+    applicant_loc: str | None,
+    job,
+    preferred_locations: list[str] | None = None,
+    work_types: list[str] | None = None,
+) -> float:
+    """Calculate location and work-arrangement match score (0.0 to 1.0)."""
+    job_work_type = str(getattr(job, "work_type", "") or "").strip().lower()
+    job_city = str(getattr(job, "location_city", "") or "").strip().lower()
+    job_state = str(getattr(job, "location_state", "") or "").strip().lower()
+
+    pref_work = {str(wt).strip().lower() for wt in (work_types or []) if str(wt).strip()}
+    work_mismatch = bool(pref_work and job_work_type and job_work_type not in pref_work)
 
     if job_work_type == "remote":
-        return 1.0
+        return 0.3 if work_mismatch else 1.0
 
-    if not applicant_loc:
-        return 0.6  # Neutral if no location preference
+    pref_locs = [
+        str(loc).strip().lower() for loc in (preferred_locations or []) if str(loc).strip()
+    ]
+    if pref_locs:
+        locations_to_check = pref_locs
+    elif applicant_loc and str(applicant_loc).strip():
+        locations_to_check = [str(applicant_loc).strip().lower()]
+    else:
+        return 0.35 if work_mismatch else 0.6  # Neutral if no location preference
 
-    loc_lower = applicant_loc.lower()
-    if job_city and job_city in loc_lower:
-        return 1.0
-    if job_state and job_state in loc_lower:
-        return 0.8
-    if job_work_type == "hybrid":
-        return 0.7
-    return 0.4
+    best_score = 0.7 if job_work_type == "hybrid" else 0.4
+    for loc_lower in locations_to_check:
+        if job_city and job_city in loc_lower:
+            best_score = 1.0
+            break
+        if job_state and job_state in loc_lower:
+            best_score = max(best_score, 0.8)
+
+    if work_mismatch:
+        return round(min(best_score, 0.4) * 0.75, 3)
+    return best_score
 
 
-def compute_experience_fit(experience_years: float, job) -> float:
-    """Calculate experience match score (0.0 to 1.0) from years, not entry count.
+def compute_experience_fit(
+    experience_years: float,
+    job,
+    experience_tiers: list[str] | None = None,
+) -> float:
+    """Calculate experience match score (0.0 to 1.0) from years and optional experience tiers.
 
     The caller supplies ``profile_view.effective_experience_years``: dated
-    duration when the resume has dates, one year per role otherwise. Counting
-    list entries treated a single six-year role as one year and four internships
-    as four years.
+    duration when the resume has dates, one year per role otherwise. When the
+    student has selected one or more ``experience_tiers`` and the job carries a
+    known ``experience_tier``, tier fit takes precedence while preserving the
+    neutral years-based score for unknown tiers or unset preferences.
     """
     min_exp = float(getattr(job, "min_experience_years", 0.0) or 0.0)
     years = max(0.0, float(experience_years or 0.0))
     if years <= 0.0:
-        return 1.0 if min_exp == 0.0 else 0.3
-    if years >= min_exp:
-        return 1.0
+        years_score = 1.0 if min_exp == 0.0 else 0.3
+    elif years >= min_exp:
+        years_score = 1.0
     elif min_exp > 0.0:
-        return years / min_exp
-    return 0.8
+        years_score = years / min_exp
+    else:
+        years_score = 0.8
+
+    pref_tiers = {str(t).strip().lower() for t in (experience_tiers or []) if str(t).strip()}
+    job_tier = str(getattr(job, "experience_tier", "") or "").strip().lower()
+    if pref_tiers and job_tier and job_tier != "unknown":
+        if job_tier in pref_tiers:
+            return max(years_score, 0.9)
+        return min(years_score, 0.3)
+
+    return years_score
+
+
+def compute_role_match(target_roles: list[str] | None, job) -> float | None:
+    """Score alignment between explicit target roles and a job title.
+
+    Returns ``None`` when no target roles are configured so existing students
+    without saved preferences see unchanged neutral scoring.
+    """
+    cleaned_roles = [str(r).strip() for r in (target_roles or []) if str(r).strip()]
+    if not cleaned_roles:
+        return None
+
+    job_title = str(getattr(job, "title", "") or "").strip()
+    if not job_title:
+        return 0.5
+
+    job_title_lower = job_title.lower()
+    for role in cleaned_roles:
+        if role.lower() in job_title_lower:
+            return 1.0
+
+    job_canonical = resolve_role(job_title)
+    target_canonicals = {resolve_role(role) for role in cleaned_roles}
+    if job_canonical in target_canonicals:
+        return 1.0
+    if job_canonical == DEFAULT_ROLE or DEFAULT_ROLE in target_canonicals:
+        return 0.5
+    return 0.2
 
 
 def compute_academic_fit(education_items: list, job) -> float:
@@ -90,6 +153,7 @@ def aggregate_scores(
     personalization_multiplier: float,
     embedding_fallback: bool = False,
     embedding_fallback_reason: str | None = None,
+    role_match_score: float | None = None,
 ) -> tuple[float, dict]:
     """Pure function to aggregate individual scoring tiers into a final matched score."""
 
@@ -133,7 +197,13 @@ def aggregate_scores(
 
     # 3. Apply multipliers (opportunity_multiplier: 0.5-1.0, personalization_multiplier: 0.7-1.3)
     adjusted_score = base_score * opportunity_multiplier
-    final_score = adjusted_score * personalization_multiplier
+    role_multiplier = 1.0
+    if role_match_score is not None:
+        if role_match_score >= 0.8:
+            role_multiplier = 1.08
+        elif role_match_score < 0.4:
+            role_multiplier = 0.90
+    final_score = adjusted_score * personalization_multiplier * role_multiplier
 
     # Clamp final score strictly between 0.0 and 1.0
     final_score = min(1.0, max(0.0, final_score))
@@ -159,5 +229,7 @@ def aggregate_scores(
         "embedding_fallback": embedding_fallback,
         "embedding_fallback_reason": embedding_fallback_reason,
     }
+    if role_match_score is not None:
+        score_breakdown["role_match_score"] = round(role_match_score, 3)
 
     return final_score, score_breakdown

@@ -42,6 +42,37 @@ const bob = {
   created_at: '2026-03-11T10:00:00Z',
 }
 
+const priya = {
+  id: 8,
+  email: 'priya@acme-robotics.com',
+  name: 'Priya Nair',
+  role: 'employer',
+  is_active: true,
+  is_verified: true,
+  applicant_id: null,
+  created_at: '2026-02-03T10:00:00Z',
+}
+
+const priyaDetail = {
+  ...priya,
+  employer: {
+    id: 14,
+    user_id: 8,
+    company_name: 'Acme Robotics',
+    website: 'https://acme-robotics.com',
+    location_city: 'Austin',
+    location_state: 'TX',
+    is_verified: false,
+    job_counts: {
+      pending: 2,
+      approved: 5,
+      rejected: 0,
+      expired: 0,
+      total: 7,
+    },
+  },
+}
+
 const creditTransaction = {
   id: 41,
   transaction_type: 'bonus',
@@ -64,15 +95,19 @@ function mockHappyPath() {
   api.get.mockImplementation((url, config) => {
     if (url === '/api/admin/users') {
       const search = config?.params?.search
+      const allUsers = [alice, bob, priya, adminUser]
       if (search) {
-        const match = [alice, bob, adminUser].filter(
+        const match = allUsers.filter(
           (user) =>
             user.email.toLowerCase().includes(search.toLowerCase()) ||
             user.name.toLowerCase().includes(search.toLowerCase())
         )
         return Promise.resolve({ data: { users: match, total: match.length } })
       }
-      return Promise.resolve({ data: { users: [alice, bob, adminUser], total: 3 } })
+      return Promise.resolve({ data: { users: allUsers, total: allUsers.length } })
+    }
+    if (url === `/api/admin/users/${priya.id}`) {
+      return Promise.resolve({ data: priyaDetail })
     }
     if (url === '/api/admin/credits/transactions') {
       const matchesAlice = config?.params?.applicant_id === 7
@@ -114,10 +149,22 @@ describe('AdminUsersPage', () => {
 
     expect(await screen.findByText('Alice Doe')).toBeInTheDocument()
     expect(screen.getByText('Bob Roe')).toBeInTheDocument()
+    expect(screen.getByText('Priya Nair')).toBeInTheDocument()
     expect(screen.getByText('alice@example.com')).toBeInTheDocument()
-    expect(screen.getAllByText('Active').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Active').length).toBeGreaterThanOrEqual(3)
     expect(screen.getByText('Inactive')).toBeInTheDocument()
-    expect(screen.getByText('Showing 1–3 of 3')).toBeInTheDocument()
+    expect(screen.getByText('Showing 1–4 of 4')).toBeInTheDocument()
+
+    // Role-matched row action buttons
+    expect(screen.getByRole('button', { name: /credits for alice@example.com/i })).toHaveTextContent(
+      'Credits'
+    )
+    expect(
+      screen.getByRole('button', { name: /company for priya@acme-robotics.com/i })
+    ).toHaveTextContent('Company')
+    expect(screen.getByRole('button', { name: /account for admin@example.com/i })).toHaveTextContent(
+      'Account'
+    )
 
     expect(api.get).toHaveBeenCalledWith('/api/admin/users', {
       params: { skip: 0, limit: 20 },
@@ -220,9 +267,9 @@ describe('AdminUsersPage', () => {
     renderPage()
     await screen.findByText('Alice Doe')
 
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
       params: { skip: 0, limit: 100, applicant_id: 7 },
     })
@@ -255,7 +302,7 @@ describe('AdminUsersPage', () => {
     expect(within(drawer).getAllByText('+25').length).toBeGreaterThan(0)
   })
 
-  it('disables the adjustment form when no applicant profile can be resolved', async () => {
+  it('shows plain-language profile setup guidance and hides applicant id when no applicant profile exists', async () => {
     const aliceWithoutApplicant = { ...alice, applicant_id: null }
     api.get.mockImplementation((url) => {
       if (url === '/api/admin/users') {
@@ -269,17 +316,18 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     expect(api.get).toHaveBeenCalledWith('/api/admin/credits/transactions', {
       params: { skip: 0, limit: 100, user_id: 5 },
     })
     expect(
-      await within(drawer).findByText(/no applicant profile was found/i)
+      await within(drawer).findByText(/has not finished setting up their profile yet/i)
     ).toBeInTheDocument()
+    expect(within(drawer).queryByText(/applicant id cannot be resolved/i)).not.toBeInTheDocument()
+    expect(within(drawer).queryByLabelText('Applicant id')).not.toBeInTheDocument()
     expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeDisabled()
-    expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('Not resolved')
   })
 
   it('preserves user.applicant_id even if mocked transaction rows carry a different applicant_id', async () => {
@@ -308,9 +356,9 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
     })
@@ -341,9 +389,9 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByTestId('balance-before')).toHaveTextContent('60')
     })
@@ -406,9 +454,9 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     const refundBadge = await within(drawer).findByText('Refund')
     expect(refundBadge).toHaveClass('bg-primary-500/10')
     expect(within(drawer).getByText('Credit Refund')).toBeInTheDocument()
@@ -437,14 +485,14 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
     })
     expect(within(drawer).getByLabelText('Applicant id')).toHaveValue('#7')
-    expect(within(drawer).queryByText(/no applicant profile was found/i)).toBeNull()
+    expect(within(drawer).queryByText(/has not finished setting up/i)).toBeNull()
 
     await userEvent.type(within(drawer).getByLabelText(/^amount$/i), '25')
     await userEvent.type(within(drawer).getByLabelText(/reason/i), 'First balance grant')
@@ -462,9 +510,9 @@ describe('AdminUsersPage', () => {
   it('reports an invalid credit adjustment inline and keeps the drawer open', async () => {
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
     })
@@ -488,9 +536,9 @@ describe('AdminUsersPage', () => {
 
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
     })
@@ -503,12 +551,115 @@ describe('AdminUsersPage', () => {
     expect(drawer).toBeInTheDocument()
   })
 
+  it('opens the employer drawer with company details, job counts, verification toggle, and zero credit requests', async () => {
+    api.patch
+      .mockResolvedValueOnce({
+        data: { ...priyaDetail.employer, is_verified: true },
+      })
+      .mockResolvedValueOnce({
+        data: { ...priyaDetail.employer, is_verified: false },
+      })
+
+    renderPage()
+    await screen.findByText('Priya Nair')
+    await userEvent.click(
+      screen.getByRole('button', { name: /company for priya@acme-robotics.com/i })
+    )
+
+    const drawer = await screen.findByRole('dialog', {
+      name: /company for priya@acme-robotics.com/i,
+    })
+
+    expect(api.get).toHaveBeenCalledWith(`/api/admin/users/${priya.id}`)
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/admin/credits/transactions',
+      expect.anything()
+    )
+
+    expect(await within(drawer).findByText('Acme Robotics')).toBeInTheDocument()
+    expect(within(drawer).getByText('Austin, TX')).toBeInTheDocument()
+    expect(within(drawer).getByRole('link', { name: 'acme-robotics.com' })).toHaveAttribute(
+      'href',
+      'https://acme-robotics.com'
+    )
+    expect(within(drawer).getByText('Unverified')).toBeInTheDocument()
+    expect(within(drawer).getByTestId('employer-jobs-pending')).toHaveTextContent('2')
+    expect(within(drawer).getByTestId('employer-jobs-approved')).toHaveTextContent('5')
+    expect(within(drawer).getByTestId('employer-jobs-total')).toHaveTextContent('7')
+    expect(within(drawer).getByRole('link', { name: /review listings in jobs/i })).toHaveAttribute(
+      'href',
+      '/admin/jobs'
+    )
+    expect(within(drawer).queryByText(/credit adjustments/i)).not.toBeInTheDocument()
+    expect(within(drawer).queryByText(/applicant id/i)).not.toBeInTheDocument()
+
+    // Verify employer
+    await userEvent.click(within(drawer).getByRole('button', { name: /verify employer/i }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/admin/employers/14/verify', {
+        is_verified: true,
+      })
+    })
+    expect(await within(drawer).findByText('Verified')).toBeInTheDocument()
+
+    // Revoke verification
+    await userEvent.click(within(drawer).getByRole('button', { name: /revoke verification/i }))
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/api/admin/employers/14/verify', {
+        is_verified: false,
+      })
+    })
+    expect(await within(drawer).findByText('Unverified')).toBeInTheDocument()
+  })
+
+  it('shows an inline error when employer verification fails and handles employers without a company profile', async () => {
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Unable to save verification' } },
+    })
+
+    renderPage()
+    await screen.findByText('Priya Nair')
+    await userEvent.click(
+      screen.getByRole('button', { name: /company for priya@acme-robotics.com/i })
+    )
+
+    const drawer = await screen.findByRole('dialog', {
+      name: /company for priya@acme-robotics.com/i,
+    })
+    await within(drawer).findByText('Acme Robotics')
+    await userEvent.click(within(drawer).getByRole('button', { name: /verify employer/i }))
+
+    const alert = await within(drawer).findByRole('alert')
+    expect(alert).toHaveTextContent('Unable to save verification')
+    expect(drawer).toBeInTheDocument()
+  })
+
+  it('opens the admin drawer with read-only account summary and zero credit requests', async () => {
+    renderPage()
+    await screen.findByText('Admin User')
+    await userEvent.click(screen.getByRole('button', { name: /account for admin@example.com/i }))
+
+    const drawer = await screen.findByRole('dialog', { name: /account for admin@example.com/i })
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/api/admin/credits/transactions',
+      expect.anything()
+    )
+
+    expect(within(drawer).getByText('Account summary')).toBeInTheDocument()
+    expect(within(drawer).getByText('admin@example.com')).toBeInTheDocument()
+    expect(within(drawer).getByText('Email verified')).toBeInTheDocument()
+    expect(within(drawer).getByText('Yes')).toBeInTheDocument()
+    expect(within(drawer).getByText('Joined')).toBeInTheDocument()
+    expect(within(drawer).queryByText(/credit adjustments/i)).not.toBeInTheDocument()
+    expect(within(drawer).queryByRole('button', { name: /apply adjustment/i })).not.toBeInTheDocument()
+  })
+
   it('wraps the user drawer in a ScrollableRegion and registers its sticky header height on --scroll-pad-top', async () => {
     renderPage()
     await screen.findByText('Alice Doe')
-    await userEvent.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await userEvent.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     const scrollRegion = drawer.querySelector('[data-scrollable-region]')
     expect(scrollRegion).not.toBeNull()
 

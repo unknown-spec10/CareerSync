@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../../shared/api/api'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import Modal from '../../../shared/components/Modal'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import { PENDING_APPLY_KEY } from '../utils/externalApply'
 
 function readPending() {
@@ -28,15 +30,19 @@ export default function PendingApplyPrompt() {
   const [pending, setPending] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+  const pendingJobIdRef = useRef(null)
 
   const checkPending = useCallback(() => {
     const user = secureStorage.getItem('user')
     if (!user || user.role !== 'student') return
     const next = readPending()
-    if (next) {
-      setPending(next)
-      setError('')
-    }
+    if (!next) return
+    if (pendingJobIdRef.current === next.jobId) return
+    pendingJobIdRef.current = next.jobId
+    setPending(next)
+    setError('')
+    setStatusMessage('')
   }, [])
 
   useEffect(() => {
@@ -53,18 +59,29 @@ export default function PendingApplyPrompt() {
     }
   }, [checkPending])
 
-  if (!pending) return null
-
   const update = async (status) => {
-    if (busy) return
+    if (busy || !pending) return
+    const { jobId, title, companyName } = pending
     setBusy(true)
     setError('')
+    setStatusMessage(
+      status === 'applied'
+        ? 'Recording application as applied…'
+        : 'Saving job for later…'
+    )
     try {
-      await api.patch(`/api/jobs/${pending.jobId}/application`, { status })
+      await api.patch(`/api/jobs/${jobId}/application`, { status })
       invalidate(CACHE_KEYS.applications)
       clearPending()
+      pendingJobIdRef.current = null
       setPending(null)
+      setStatusMessage(
+        status === 'applied'
+          ? `Marked ${title} at ${companyName} as applied.`
+          : `Saved ${title} at ${companyName} for later.`
+      )
     } catch (err) {
+      setStatusMessage('')
       setError(err?.response?.data?.detail || 'Could not update this application. Please try again.')
     } finally {
       setBusy(false)
@@ -72,50 +89,65 @@ export default function PendingApplyPrompt() {
   }
 
   const dismiss = () => {
+    if (busy) return
     clearPending()
+    pendingJobIdRef.current = null
     setPending(null)
     setError('')
+    setStatusMessage('')
   }
 
   return (
-    <div
-      role="dialog"
-      aria-label="Application follow-up"
-      className="fixed inset-x-3 bottom-3 z-[70] mx-auto max-w-xl rounded-panel border border-hairline bg-surface-overlay p-4 shadow-soft-lg sm:inset-x-auto sm:right-6"
-    >
-      <p className="text-sm font-semibold text-ink">
-        Did you apply for {pending.title} at {pending.companyName}?
-      </p>
-      <p className="mt-1 text-caption text-ink-muted">
-        We opened the company site in a new tab. Update your tracker with what happened.
-      </p>
-      {error && <p role="alert" className="mt-2 text-caption text-error-ink">{error}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => update('applied')}
-          disabled={busy}
-          className="app-btn-primary app-btn-sm disabled:opacity-50"
-        >
-          Yes, I applied
-        </button>
-        <button
-          type="button"
-          onClick={() => update('saved')}
-          disabled={busy}
-          className="app-btn-secondary app-btn-sm disabled:opacity-50"
-        >
-          Save for later
-        </button>
-        <button
-          type="button"
-          onClick={dismiss}
-          disabled={busy}
-          className="app-btn-secondary app-btn-sm disabled:opacity-50"
-        >
-          No / Dismiss
-        </button>
-      </div>
-    </div>
+    <>
+      <Modal
+        isOpen={Boolean(pending)}
+        onClose={dismiss}
+        title="Application follow-up"
+        error={error}
+        closeOnOverlayClick={!busy}
+        closeOnEscape={!busy}
+        showCloseButton={!busy}
+        footer={
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => update('applied')}
+              disabled={busy}
+              className="app-btn-primary app-btn-sm disabled:opacity-50"
+            >
+              Yes, I applied
+            </button>
+            <button
+              type="button"
+              onClick={() => update('saved')}
+              disabled={busy}
+              className="app-btn-secondary app-btn-sm disabled:opacity-50"
+            >
+              Save for later
+            </button>
+            <button
+              type="button"
+              onClick={dismiss}
+              disabled={busy}
+              className="app-btn-secondary app-btn-sm disabled:opacity-50"
+            >
+              No / Dismiss
+            </button>
+          </div>
+        }
+      >
+        {pending && (
+          <>
+            <p className="text-sm font-semibold text-ink">
+              Did you apply for {pending.title} at {pending.companyName}?
+            </p>
+            <p className="mt-1 text-caption text-ink-muted">
+              We opened the company site in a new tab. Update your tracker with what happened.
+            </p>
+          </>
+        )}
+      </Modal>
+      <LiveRegion message={statusMessage} />
+    </>
   )
 }

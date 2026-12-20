@@ -1936,7 +1936,7 @@ def seed_applications_and_run_recommender(db, applicants, jobs):
         import app.recommendation.reranking as reranking
 
         # Mock explanation generation to run lightning-fast during seeding
-        def mock_generate_explanation(applicant, job, breakdown, db=None):
+        def mock_generate_explanation(applicant, job, breakdown):
             req_skill_names = [s["name"] for s in job.required_skills or []]
             return (
                 f"Excellent match on required skills such as {', '.join(req_skill_names[:2])}.",

@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -30,6 +30,7 @@ from app.db import (  # noqa: E402
 )
 from app.external_jobs.adapters import (  # noqa: E402
     AdapterError,
+    NormalizedJob,
     build_board_url,
     fetch_board,
     parse_ashby,
@@ -255,6 +256,53 @@ def test_sanitization_and_url_validation():
     assert not is_valid_apply_url("/relative")
 
 
+def test_sanitization_preserves_headings_and_tables_with_attribute_filtering():
+    raw = (
+        "<h1>Role Summary</h1><h2>Team</h2><h3>Responsibilities</h3>"
+        "<h4>Requirements</h4><h5>Nice to Have</h5><h6>Footnote</h6>"
+        "<table>"
+        "<caption>Compensation Bands</caption>"
+        "<thead><tr>"
+        "<th scope='COL' colspan='2' onclick='evil()'>Band</th>"
+        "<th scope='invalid-scope' rowspan='2'>Notes</th>"
+        "</tr></thead>"
+        "<tbody><tr>"
+        "<th scope='row'>L4</th>"
+        "<td colspan='1' rowspan='1' style='color:red'>$160k - $190k</td>"
+        "<td><a href='https://example.com/benefits' title='Benefits'>Details</a> "
+        "<a href='javascript:alert(1)'>Bad</a></td>"
+        "</tr></tbody>"
+        "<tfoot><tr><td colspan='3'>Equity included</td></tr></tfoot>"
+        "</table>"
+        "<script>alert(1)</script><style>table{}</style><iframe src='https://evil.test'></iframe>"
+    )
+    safe = sanitize_description_html(raw)
+    for tag in ("<h1>", "<h2>", "<h3>", "<h4>", "<h5>", "<h6>"):
+        assert tag in safe
+    for tag in ("<table>", "<caption>", "<thead>", "<tbody>", "<tfoot>", "<tr>", "<th", "<td"):
+        assert tag in safe
+    assert 'scope="col"' in safe
+    assert 'scope="row"' in safe
+    assert 'colspan="2"' in safe
+    assert 'rowspan="2"' in safe
+    assert 'colspan="3"' in safe
+    assert "invalid-scope" not in safe
+    assert "onclick" not in safe
+    assert "style=" not in safe
+    assert "<script" not in safe
+    assert "<style" not in safe
+    assert "<iframe" not in safe
+    assert "javascript:" not in safe
+    assert 'href="https://example.com/benefits"' in safe
+    assert 'rel="noopener noreferrer"' in safe
+
+    _, plain = sanitize_description(raw)
+    assert "Compensation Bands" in plain
+    assert "Band | Notes" in plain
+    assert "L4 | $160k - $190k | Details Bad" in plain
+    assert "Equity included" in plain
+
+
 def test_india_location_rules():
     assert is_india_location(["Bengaluru"], "")
     assert is_india_location(["Remote - India"], "")
@@ -281,20 +329,11 @@ def test_experience_tier_classification():
 
 
 def test_min_experience_and_skill_split():
-    assert (
-        extract_min_experience_years("Backend Engineer", "1-3 years experience", "early_career")
-        == 1.0
-    )
-    assert (
-        extract_min_experience_years("Backend Engineer", "3+ years of Python", "early_career")
-        == 3.0
-    )
-    assert (
-        extract_min_experience_years("Senior Backend Engineer", "2+ years of Docker", "experienced")
-        == 4.0
-    )
-    assert extract_min_experience_years("Backend Engineer", "No number", "early_career") == 1.0
-    assert extract_min_experience_years("Backend Engineer", "No number", "unknown") == 0.0
+    assert extract_min_experience_years("1-3 years experience", "early_career") == 1.0
+    assert extract_min_experience_years("3+ years of Python", "early_career") == 3.0
+    assert extract_min_experience_years("2+ years of Docker", "experienced") == 4.0
+    assert extract_min_experience_years("No number", "early_career") == 1.0
+    assert extract_min_experience_years("No number", "unknown") == 0.0
     required, optional = extract_job_skills(
         "Requirements:\nPython, FastAPI, SQL\nNice to have:\nDocker, Python"
     )
@@ -309,7 +348,7 @@ def test_min_experience_and_skill_split():
 def db_factory(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'external.db'}")
     Base.metadata.create_all(bind=engine)
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     yield factory
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
@@ -517,6 +556,308 @@ def test_sync_lock_blocks_overlapping_run(db_factory):
         _sync_lock.release()
 
 
+def _record_sql(engine):
+    """Context helper returning a list of executed SQL statements via before_cursor_execute."""
+    statements: list[str] = []
+
+    def _listener(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _listener)
+    return statements, lambda: event.remove(engine, "before_cursor_execute", _listener)
+
+
+def test_sync_steady_state_is_constant_queries_and_never_updates_jobs(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+
+    def _run_steady_state_count(
+        job_count: int,
+    ) -> tuple[list[str], list[Job], list[ExternalJobSource]]:
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        _seed_tracked(db_factory)
+        payload = _greenhouse_payload(
+            [_gh_job(i, title=f"Software Engineer {i}") for i in range(1, job_count + 1)]
+        )
+
+        monkeypatch.setattr(sync_module, "utcnow", lambda: t1)
+        initial = _sync_with_payload(db_factory, payload)
+        assert initial[0].status == "ok"
+        assert initial[0].fetched == job_count and initial[0].upserted == job_count
+
+        monkeypatch.setattr(sync_module, "utcnow", lambda: t2)
+        statements, detach = _record_sql(engine)
+        try:
+            steady = _sync_with_payload(db_factory, payload)
+        finally:
+            detach()
+
+        assert steady[0].status == "ok"
+        assert steady[0].fetched == job_count
+        assert steady[0].upserted == job_count
+        assert steady[0].deactivated == 0
+
+        with db_factory() as db:
+            jobs = list(db.scalars(select(Job).order_by(Job.id.asc())).all())
+            sources = list(
+                db.scalars(select(ExternalJobSource).order_by(ExternalJobSource.job_id.asc())).all()
+            )
+        return statements, jobs, sources
+
+    stmts_small, _, _ = _run_steady_state_count(10)
+    stmts_large, jobs_60, sources_60 = _run_steady_state_count(60)
+
+    # Steady-state SQL count must be O(1) (identical for 10 vs 60 jobs) and <= 5 total statements
+    # (1 snapshot load + 4 per-company statements: load company, joinedload sources, bulk touch,
+    # update tracked_companies).
+    assert len(stmts_large) == len(stmts_small)
+    assert len(stmts_large) <= 5
+
+    # Zero UPDATE jobs statements on steady-state unchanged boards.
+    job_updates = [s for s in stmts_large if s.lstrip().upper().startswith("UPDATE JOBS")]
+    assert job_updates == []
+
+    # description_html must be deferred on the initial ExternalJobSource SELECT.
+    source_selects = [
+        s
+        for s in stmts_large
+        if "FROM external_job_sources" in s and s.lstrip().upper().startswith("SELECT")
+    ]
+    assert len(source_selects) == 1
+    assert "description_html" not in source_selects[0]
+
+    # Unchanged active rows have last_seen_at bumped to t2 while jobs.updated_at stays at t1.
+    assert len(jobs_60) == 60 and len(sources_60) == 60
+    assert all(j.updated_at == t1 for j in jobs_60)
+    assert all(s.last_seen_at == t2 for s in sources_60)
+    assert all(s.first_seen_at == t1 for s in sources_60)
+
+
+def test_sync_initial_insert_batches_jobs_into_single_flush(db_factory, monkeypatch):
+    from sqlalchemy.orm import Session as OrmSession
+
+    _seed_tracked(db_factory)
+    job_count = 55
+    payload = _greenhouse_payload(
+        [_gh_job(i, title=f"Backend Engineer {i}") for i in range(1, job_count + 1)]
+    )
+
+    flush_calls = {"count": 0}
+    orig_flush = OrmSession.flush
+
+    def counting_flush(self, objects=None):
+        flush_calls["count"] += 1
+        return orig_flush(self, objects=objects)
+
+    monkeypatch.setattr(OrmSession, "flush", counting_flush)
+    res = _sync_with_payload(db_factory, payload)
+
+    assert res[0].status == "ok"
+    assert res[0].fetched == job_count and res[0].upserted == job_count and res[0].deactivated == 0
+    # 1 explicit db.flush() for the batch of 55 new Job rows + 1 commit flush for ExternalJobSource
+    # & TrackedCompany (never N=55 per-row flushes).
+    assert flush_calls["count"] == 2
+
+    with db_factory() as db:
+        assert db.scalar(select(func.count()).select_from(Job)) == job_count
+        assert db.scalar(select(func.count()).select_from(ExternalJobSource)) == job_count
+
+
+def test_sync_metadata_updates_reactivation_and_eager_deactivation(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    company_id = _seed_tracked(db_factory)
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+    t3 = datetime.datetime(2026, 12, 3, 10, 0, 0)
+    t4 = datetime.datetime(2026, 12, 4, 10, 0, 0)
+
+    def _make_norm(
+        ext_id: str,
+        *,
+        title: str = "Software Engineer",
+        apply_url: str = "https://example.com/apply/1",
+        department: str | None = "Engineering",
+        compensation_text: str | None = "₹20L",
+        posted_at: datetime.datetime | None = datetime.datetime(2026, 11, 1, 9, 0, 0),
+    ) -> NormalizedJob:
+        return NormalizedJob(
+            external_job_id=ext_id,
+            title=title,
+            apply_url=apply_url,
+            description_html="<p>Requirements: Python, SQL</p>",
+            description_text="Requirements: Python, SQL",
+            locations=["Bengaluru, India"],
+            workplace_type="hybrid",
+            department=department,
+            compensation_text=compensation_text,
+            posted_at=posted_at,
+        )
+
+    # Initial insert of 5 jobs via _apply_sync_success directly so we can control all NormalizedJob fields.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm("j-url"),
+                _make_norm("j-dept"),
+                _make_norm("j-comp"),
+                _make_norm("j-posted"),
+                _make_norm("j-null-posted"),
+            ],
+            t1,
+        )
+        db.commit()
+
+    # Metadata-only updates (same content_hash): apply_url, department, compensation_text, posted_at.
+    # Also verify posted_at=None on j-null-posted does NOT trigger an update or wipe existing posted_at.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        fetched, upserted, deactivated = sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm("j-url", apply_url="https://example.com/apply/updated"),
+                _make_norm("j-dept", department="Platform"),
+                _make_norm("j-comp", compensation_text="₹25L"),
+                _make_norm("j-posted", posted_at=datetime.datetime(2026, 11, 15, 9, 0, 0)),
+                _make_norm("j-null-posted", posted_at=None),
+            ],
+            t2,
+        )
+        db.commit()
+    assert (fetched, upserted, deactivated) == (5, 5, 0)
+
+    with db_factory() as db:
+        by_ext = {
+            s.external_job_id: (s, db.get(Job, s.job_id))
+            for s in db.scalars(select(ExternalJobSource)).all()
+        }
+        assert by_ext["j-url"][0].apply_url == "https://example.com/apply/updated"
+        assert by_ext["j-url"][1].updated_at == t2
+        assert by_ext["j-dept"][0].department == "Platform"
+        assert by_ext["j-dept"][1].updated_at == t2
+        assert by_ext["j-comp"][0].compensation_text == "₹25L"
+        assert by_ext["j-comp"][1].updated_at == t2
+        assert by_ext["j-posted"][0].posted_at == datetime.datetime(2026, 11, 15, 9, 0, 0)
+        assert by_ext["j-posted"][1].updated_at == t2
+        # j-null-posted was treated as unchanged: posted_at preserved, job.updated_at stayed t1,
+        # last_seen_at bumped to t2.
+        assert by_ext["j-null-posted"][0].posted_at == datetime.datetime(2026, 11, 1, 9, 0, 0)
+        assert by_ext["j-null-posted"][0].last_seen_at == t2
+        assert by_ext["j-null-posted"][1].updated_at == t1
+
+        # Manually expire j-url's Job row while leaving source.is_active=True to verify reactivation.
+        by_ext["j-url"][1].status = "expired"
+        db.commit()
+
+    # Sync with j-url present (reactivated) and j-dept/j-comp/j-posted/j-null-posted missing (deactivated).
+    # Verify deactivation uses eager-loaded source.job with zero extra SELECT FROM jobs statements.
+    statements, detach = _record_sql(engine)
+    try:
+        with db_factory() as db:
+            company = db.get(TrackedCompany, company_id)
+            fetched, upserted, deactivated = sync_module._apply_sync_success(
+                db,
+                company,
+                [_make_norm("j-url", apply_url="https://example.com/apply/updated")],
+                t3,
+            )
+            db.commit()
+    finally:
+        detach()
+
+    assert (fetched, upserted, deactivated) == (1, 1, 4)
+    standalone_job_selects = [
+        s
+        for s in statements
+        if s.lstrip().upper().startswith("SELECT")
+        and "FROM jobs" in s
+        and "external_job_sources" not in s
+    ]
+    assert standalone_job_selects == []
+
+    with db_factory() as db:
+        by_ext = {
+            s.external_job_id: (s, db.get(Job, s.job_id))
+            for s in db.scalars(select(ExternalJobSource)).all()
+        }
+        assert by_ext["j-url"][0].is_active is True
+        assert by_ext["j-url"][1].status == "approved"
+        assert by_ext["j-url"][1].updated_at == t3
+        for missing_id in ("j-dept", "j-comp", "j-posted", "j-null-posted"):
+            assert by_ext[missing_id][0].is_active is False
+            assert by_ext[missing_id][1].status == "expired"
+            assert by_ext[missing_id][1].updated_at == t3
+
+    # Content change on j-url updates title, description, skills, and content_hash.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm(
+                    "j-url",
+                    title="Senior Python Engineer",
+                    apply_url="https://example.com/apply/updated",
+                )
+            ],
+            t4,
+        )
+        db.commit()
+    with db_factory() as db:
+        src = db.scalars(
+            select(ExternalJobSource).where(ExternalJobSource.external_job_id == "j-url")
+        ).one()
+        job = db.get(Job, src.job_id)
+        assert job.title == "Senior Python Engineer"
+        assert job.updated_at == t4
+
+
+def test_sync_chunked_bulk_touch_updates_all_batches(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    _seed_tracked(db_factory)
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+    job_count = 55
+    payload = _greenhouse_payload(
+        [_gh_job(i, title=f"Engineer {i}") for i in range(1, job_count + 1)]
+    )
+
+    monkeypatch.setattr(sync_module, "utcnow", lambda: t1)
+    _sync_with_payload(db_factory, payload)
+
+    monkeypatch.setattr(sync_module, "utcnow", lambda: t2)
+    monkeypatch.setattr(sync_module, "BULK_TOUCH_BATCH_SIZE", 20)
+    statements, detach = _record_sql(engine)
+    try:
+        res = _sync_with_payload(db_factory, payload)
+    finally:
+        detach()
+
+    assert res[0].status == "ok" and res[0].upserted == job_count
+    bulk_updates = [
+        s for s in statements if s.lstrip().upper().startswith("UPDATE EXTERNAL_JOB_SOURCES")
+    ]
+    assert len(bulk_updates) == 3  # ceil(55 / 20)
+
+    with db_factory() as db:
+        jobs = list(db.scalars(select(Job)).all())
+        sources = list(db.scalars(select(ExternalJobSource)).all())
+        assert all(j.updated_at == t1 for j in jobs)
+        assert all(s.last_seen_at == t2 for s in sources)
+
+
 # --------------------------------------------------------------------------- API integration
 
 
@@ -528,7 +869,7 @@ def api_env(tmp_path):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = TestingSessionLocal()
     # id=1 student (no applicant row), id=2 admin, id=3 another student
     db.add_all(
@@ -675,6 +1016,111 @@ def test_api_unified_board_click_prompt_patch_and_closed_history(api_env):
     assert detail.json()["application"]["status"] == "applied"
 
 
+def test_tracked_application_payload_parity_across_endpoints(api_env):
+    client = api_env["client"]
+    db = api_env["db"]
+    _sync_external_into(
+        api_env,
+        [
+            _gh_job(10, title="Platform Engineer Intern"),
+            _gh_job(11, title="Data Engineer Intern"),
+        ],
+    )
+    jobs = client.get("/api/jobs?page=1&page_size=20").json()["jobs"]
+    by_title = {j["title"]: j["id"] for j in jobs}
+    clicked_job_id = by_title["Platform Engineer Intern"]
+    saved_job_id = by_title["Data Engineer Intern"]
+
+    expected_keys = {
+        "id",
+        "application_id",
+        "job_id",
+        "status",
+        "notes",
+        "clicked_at",
+        "applied_at",
+        "updated_at",
+    }
+
+    # Before any tracking row exists, job detail returns None for application fields.
+    initial_detail = client.get(f"/api/jobs/{clicked_job_id}")
+    assert initial_detail.status_code == 200
+    assert initial_detail.json()["application"] is None
+    assert initial_detail.json()["current_application"] is None
+
+    # POST /click returns the canonical eight-key payload matching GET /api/jobs/{id} and /api/job/{id}.
+    clicked = client.post(f"/api/jobs/{clicked_job_id}/click")
+    assert clicked.status_code == 200, clicked.text
+    click_payload = clicked.json()["application"]
+    assert set(click_payload.keys()) == expected_keys
+    assert click_payload["application_id"] == click_payload["id"]
+    assert click_payload["job_id"] == clicked_job_id
+    assert click_payload["notes"] is None
+    assert click_payload["clicked_at"] is not None
+
+    detail_after_click = client.get(f"/api/jobs/{clicked_job_id}")
+    legacy_detail_after_click = client.get(f"/api/job/{clicked_job_id}")
+    assert detail_after_click.status_code == 200
+    assert legacy_detail_after_click.status_code == 200
+    assert detail_after_click.json()["application"] == click_payload
+    assert detail_after_click.json()["current_application"] == click_payload
+    assert legacy_detail_after_click.json()["application"] == click_payload
+
+    # PATCH /application returns the identical eight-key payload as GET /api/jobs/{id}.
+    patched = client.patch(
+        f"/api/jobs/{clicked_job_id}/application",
+        json={"status": "applied", "notes": "Submitted via Greenhouse"},
+    )
+    assert patched.status_code == 200, patched.text
+    patch_payload = patched.json()
+    assert set(patch_payload.keys()) == expected_keys
+    assert patch_payload["applied_at"] is not None
+    assert patch_payload["updated_at"] is not None
+
+    detail_after_patch = client.get(f"/api/jobs/{clicked_job_id}")
+    assert detail_after_patch.status_code == 200
+    assert detail_after_patch.json()["application"] == patch_payload
+
+    # Direct PATCH without a click preserves null clicked_at and notes identically.
+    saved = client.patch(
+        f"/api/jobs/{saved_job_id}/application",
+        json={"status": "saved"},
+    )
+    assert saved.status_code == 200, saved.text
+    saved_payload = saved.json()
+    assert set(saved_payload.keys()) == expected_keys
+    assert saved_payload["notes"] is None
+    assert saved_payload["clicked_at"] is None
+
+    saved_detail = client.get(f"/api/jobs/{saved_job_id}")
+    assert saved_detail.status_code == 200
+    assert saved_detail.json()["application"] == saved_payload
+    assert saved_detail.json()["current_application"] == saved_payload
+
+    # Null timestamps (clicked_at, applied_at, updated_at) serialize as None consistently.
+    saved_row = db.get(JobApplication, saved_payload["id"])
+    saved_row.clicked_at = None
+    saved_row.applied_at = None
+    saved_row.updated_at = None
+    db.commit()
+
+    null_detail = client.get(f"/api/jobs/{saved_job_id}")
+    assert null_detail.status_code == 200
+    null_app = null_detail.json()["application"]
+    assert set(null_app.keys()) == expected_keys
+    assert null_app["clicked_at"] is None
+    assert null_app["applied_at"] is None
+    assert null_app["updated_at"] is None
+
+    # POST /click on the row with null applied_at keeps applied_at as None across click and detail.
+    click_null_applied = client.post(f"/api/jobs/{saved_job_id}/click")
+    assert click_null_applied.status_code == 200, click_null_applied.text
+    click_null_payload = click_null_applied.json()["application"]
+    assert set(click_null_payload.keys()) == expected_keys
+    assert click_null_payload["applied_at"] is None
+    assert client.get(f"/api/jobs/{saved_job_id}").json()["application"] == click_null_payload
+
+
 def test_easy_apply_promotes_saved_row_in_place_and_counts_exclude_bookmarks(api_env):
     client = api_env["client"]
     db = api_env["db"]
@@ -797,3 +1243,41 @@ def test_admin_company_endpoints_and_sync_summary(api_env, monkeypatch):
     assert synced.status_code == 200
     assert synced.json()["companies_synced"] == 1
     assert synced.json()["results"][0]["upserted"] == 1
+
+
+def test_sanitization_handles_invalid_unicode_and_huge_span_values():
+    raw = (
+        "<table><tr>"
+        "<td colspan='\u00b2' rowspan='999999999999999999999'>Kept cell</td>"
+        "<td colspan='0' rowspan='-1'>Second cell</td>"
+        "<td colspan='1001' rowspan='2'>Third cell</td>"
+        "</tr></table>"
+    )
+    safe = sanitize_description_html(raw)
+    assert "Kept cell" in safe
+    assert "Second cell" in safe
+    assert "Third cell" in safe
+    assert 'colspan="\u00b2"' not in safe
+    assert "999999999999999999999" not in safe
+    assert 'colspan="0"' not in safe
+    assert 'rowspan="-1"' not in safe
+    assert 'colspan="1001"' not in safe
+    assert 'rowspan="2"' in safe
+
+
+def test_sync_updates_description_html_when_only_markup_changes(db_factory):
+    _seed_tracked(db_factory)
+    first_payload = _greenhouse_payload([_gh_job(1)])
+    first = _sync_with_payload(db_factory, first_payload)
+    assert first[0].status == "ok"
+
+    second_payload = _greenhouse_payload([_gh_job(1)])
+    second_payload["jobs"][0]["content"] = (
+        "<p>Requirements: <strong>Python</strong>, FastAPI, SQL</p>"
+    )
+    second = _sync_with_payload(db_factory, second_payload)
+    assert second[0].status == "ok"
+
+    with db_factory() as db:
+        source = db.scalars(select(ExternalJobSource)).one()
+        assert "<strong>Python</strong>" in (source.description_html or "")

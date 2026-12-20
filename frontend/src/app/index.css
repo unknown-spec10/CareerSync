@@ -470,10 +470,6 @@
     background: radial-gradient(closest-side, var(--glow-primary), transparent 72%);
   }
 
-  .hero-glow-accent {
-    background: radial-gradient(closest-side, var(--glow-accent), transparent 72%);
-  }
-
   .bg-grid-pattern {
     background-size: 50px 50px;
     background-image: 

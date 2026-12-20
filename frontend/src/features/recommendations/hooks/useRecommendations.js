@@ -6,7 +6,7 @@ import {
   loadStudentProfile,
 } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import { normalizeMatchScore } from '../../../shared/utils/skillMatch'
 import {
   useCachedQuery,
@@ -298,13 +298,15 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         setShowBypassModal(true)
         toast.info('Recommendations are in cooldown. Spend credits to refresh now!')
       } else if (status === 402) {
+        const creditError = parseCreditError(err, 'Upgrade or wait for refill.')
+        const detailMessage = creditError?.message || getApiError(err, 'Upgrade or wait for refill.')
         toast.error(
-          `Insufficient credits: ${data?.detail || 'Upgrade or wait for refill.'}`,
+          detailMessage,
           undefined,
-          { status: 402 }
+          { status: 402, creditError }
         )
       } else {
-        const detail = data?.detail || err.message || 'Failed to regenerate recommendations'
+        const detail = getApiError(err, err.message || 'Failed to regenerate recommendations')
         toast.error(detail)
       }
     } finally {
@@ -385,8 +387,28 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       setMoreMatches((prev) => prev.map(updateItem))
     }
     setRecommendationDetailsByJobId((prev) => {
-      if (!prev[jobId]) return prev
-      return { ...prev, [jobId]: { ...prev[jobId], is_saved: nextSaved } }
+      const existing = prev[jobId]
+      if (!existing) {
+        return {
+          ...prev,
+          [jobId]: {
+            job_id: jobId,
+            is_saved: nextSaved,
+            status: 'recommended',
+            is_dismissed: false,
+          },
+        }
+      }
+      return {
+        ...prev,
+        [jobId]: {
+          ...existing,
+          is_saved: nextSaved,
+          ...(nextSaved && existing.status === 'dismissed'
+            ? { status: 'recommended', is_dismissed: false }
+            : {}),
+        },
+      }
     })
     setSavedCount((prev) => Math.max(0, prev + (nextSaved ? 1 : -1)))
 
@@ -396,6 +418,22 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         { is_saved: nextSaved }
       )
       invalidate(CACHE_KEYS.dashboardRecommendations)
+      if (res.data && typeof res.data.is_saved === 'boolean') {
+        setRecommendationDetailsByJobId((prev) => {
+          const existing = prev[jobId] || { job_id: jobId }
+          return {
+            ...prev,
+            [jobId]: {
+              ...existing,
+              is_saved: res.data.is_saved,
+              ...(res.data.status !== undefined ? { status: res.data.status } : {}),
+              ...(typeof res.data.is_dismissed === 'boolean'
+                ? { is_dismissed: res.data.is_dismissed }
+                : {}),
+            },
+          }
+        })
+      }
       if (typeof res.data?.saved_count === 'number') {
         setSavedCount(res.data.saved_count)
       }
@@ -596,6 +634,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     loading,
     fetchError,
     needsResume,
+    hasApplicant: Boolean(!needsResume && (applicantId || secureStorage.getItem('db_applicant_id'))),
     candidateSkills,
     candidateCity,
     cooldownActive,

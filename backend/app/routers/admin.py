@@ -80,6 +80,14 @@ class AdminUserUpdate(BaseModel):
     is_active: bool
 
 
+class AdminEmployerVerifyUpdate(BaseModel):
+    """Only ``is_verified`` may change here; anything else is rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    is_verified: bool
+
+
 class JobRejectBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -345,6 +353,42 @@ def _user_dict(
     }
 
 
+def _employer_job_counts(db: Session, employer_id: int) -> dict[str, int]:
+    rows = db.execute(
+        select(Job.status, func.count(Job.id))
+        .where(Job.employer_id == employer_id)
+        .group_by(Job.status)
+    ).all()
+    counts = {status_value: 0 for status_value in VALID_JOB_STATUSES}
+    total = 0
+    for status_value, count in rows:
+        count_int = int(count or 0)
+        total += count_int
+        if status_value in counts:
+            counts[status_value] = count_int
+    counts["total"] = total
+    return counts
+
+
+def _employer_dict(
+    employer: Employer,
+    *,
+    job_counts: dict[str, int] | None = None,
+) -> dict:
+    data: dict = {
+        "id": employer.id,
+        "user_id": employer.user_id,
+        "company_name": employer.company_name,
+        "website": employer.website,
+        "location_city": employer.location_city,
+        "location_state": employer.location_state,
+        "is_verified": bool(employer.is_verified),
+    }
+    if job_counts is not None:
+        data["job_counts"] = job_counts
+    return data
+
+
 # ============================================================
 # OVERVIEW
 # ============================================================
@@ -468,6 +512,72 @@ def admin_list_users(
     }
 
 
+@router.get("/api/admin/users/{user_id}", dependencies=[Depends(require_role("admin"))])
+def admin_get_user_detail(
+    user_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Single user account details plus role-specific context (e.g., employer profile & jobs)."""
+    user = db.scalars(select(User).where(User.id == user_id)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    detail = _user_dict(user, db=db)
+    employer_data = None
+    if user.role == "employer":
+        employer = db.scalars(
+            select(Employer).where(Employer.user_id == user.id).order_by(desc(Employer.id))
+        ).first()
+        if employer is not None:
+            employer_data = _employer_dict(
+                employer,
+                job_counts=_employer_job_counts(db, employer.id),
+            )
+    detail["employer"] = employer_data
+    return detail
+
+
+@router.patch("/api/admin/employers/{employer_id}/verify")
+def admin_verify_employer(
+    employer_id: int,
+    payload: AdminEmployerVerifyUpdate,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("admin"))],
+):
+    """Toggle ``Employer.is_verified`` and record an audit log entry."""
+    employer = db.scalars(select(Employer).where(Employer.id == employer_id)).first()
+    if not employer:
+        raise HTTPException(status_code=404, detail="Employer not found")
+
+    old_value = bool(employer.is_verified)
+    new_value = bool(payload.is_verified)
+    if old_value == new_value:
+        return _employer_dict(employer)
+
+    employer.is_verified = new_value
+    _write_audit(
+        db,
+        action="admin_employer_verify_update",
+        target_type="Employer",
+        target_id=employer.id,
+        user_id=current_user.id,
+        details={
+            "old_is_verified": old_value,
+            "new_is_verified": new_value,
+            "company_name": employer.company_name,
+        },
+        commit=False,
+    )
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(employer)
+    logger.info(f"Admin {current_user.email} set employer {employer.id} is_verified={new_value}")
+    return _employer_dict(employer)
+
+
 @router.patch("/api/admin/users/{user_id}")
 def admin_update_user(
     user_id: int,
@@ -491,7 +601,7 @@ def admin_update_user(
         # Nothing changed: an audit row claiming an update would be a lie, and
         # the extra commit is pointless. Return the current state untouched.
         return _user_dict(user)
-    setattr(user, "is_active", payload.is_active)
+    user.is_active = payload.is_active
     if payload.is_active and getattr(user, "deletion_scheduled_for", None) is not None:
         # Reactivating an account in its deletion grace period cancels the pending purge.
         user.deletion_requested_at = None

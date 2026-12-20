@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import CoverLetterComposer from './CoverLetterComposer'
 
 vi.mock('../api/api', () => ({
@@ -12,7 +13,11 @@ import api from '../api/api'
 
 function ControlledComposer(props) {
   const [value, setValue] = useState(props.initialValue ?? '')
-  return <CoverLetterComposer {...props} value={value} onChange={setValue} />
+  return (
+    <MemoryRouter>
+      <CoverLetterComposer {...props} value={value} onChange={setValue} />
+    </MemoryRouter>
+  )
 }
 
 describe('CoverLetterComposer', () => {

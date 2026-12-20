@@ -11,7 +11,8 @@ describe('startExternalApply', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
-    window.open = vi.fn(() => ({}))
+    // Standards-compliant browsers return null whenever `noopener` is set.
+    window.open = vi.fn(() => null)
   })
 
   afterEach(() => {
@@ -26,7 +27,11 @@ describe('startExternalApply', () => {
 
     const result = startExternalApply(job, { onTracked })
 
-    expect(result.opened).toBe(true)
+    expect(result).toEqual({
+      started: true,
+      url: 'https://acme.example/jobs/55',
+      error: null,
+    })
     expect(window.open).toHaveBeenCalledWith(
       'https://acme.example/jobs/55',
       '_blank',
@@ -46,8 +51,26 @@ describe('startExternalApply', () => {
 
   it('rejects non-http apply URLs without opening a tab', () => {
     const result = startExternalApply({ id: 1, title: 'Bad', apply_url: 'javascript:alert(1)' })
-    expect(result.opened).toBe(false)
+    expect(result).toEqual({
+      started: false,
+      url: null,
+      error: 'This listing does not have a valid application URL.',
+    })
     expect(window.open).not.toHaveBeenCalled()
     expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('returns started: false without posting click tracking when window.open throws', () => {
+    window.open = vi.fn(() => {
+      throw new Error('Blocked')
+    })
+    const result = startExternalApply({ id: 55, title: 'SDE Intern', company: 'Acme', apply_url: 'https://acme.example/jobs/55' })
+    expect(result).toEqual({
+      started: false,
+      url: 'https://acme.example/jobs/55',
+      error: 'Could not open the company site.',
+    })
+    expect(api.post).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(PENDING_APPLY_KEY)).toBeNull()
   })
 })

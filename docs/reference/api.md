@@ -21,6 +21,7 @@ silently drift.
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
 | `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
 | `POST` | `/api/learning-paths/generate` | `trigger_standalone_learning_path` | user |
+| `GET` | `/api/learning-paths/me` | `get_my_learning_paths` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
 | `GET` | `/api/learning-paths/{path_id}/calendar.ics` | `export_learning_path_calendar` | user |
@@ -68,6 +69,7 @@ silently drift.
 | `GET` | `/api/admin/config` | `admin_list_config` | admin |
 | `POST` | `/api/admin/credits/adjust` | `admin_adjust_credits` | admin |
 | `GET` | `/api/admin/credits/transactions` | `admin_list_credit_transactions` | admin |
+| `PATCH` | `/api/admin/employers/{employer_id}/verify` | `admin_verify_employer` | admin |
 | `GET` | `/api/admin/jobs` | `admin_list_jobs` | admin |
 | `POST` | `/api/admin/jobs/sync` | `admin_sync_external_jobs` | admin |
 | `GET` | `/api/admin/jobs/{job_id}` | `admin_get_job_detail` | admin |
@@ -77,6 +79,7 @@ silently drift.
 | `GET` | `/api/admin/users` | `admin_list_users` | admin |
 | `POST` | `/api/admin/users/purge-deleted` | `admin_purge_scheduled_deleted_users` | admin |
 | `DELETE` | `/api/admin/users/{user_id}` | `admin_delete_user` | admin |
+| `GET` | `/api/admin/users/{user_id}` | `admin_get_user_detail` | admin |
 | `PATCH` | `/api/admin/users/{user_id}` | `admin_update_user` | admin |
 
 ## Applications
@@ -205,4 +208,4 @@ silently drift.
 
 ---
 
-**125 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**128 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

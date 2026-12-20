@@ -13,6 +13,32 @@ const READ_ONLY_STATUS_LABELS = {
   shortlisted: 'Shortlisted',
 }
 
+export const EMPTY_EXTERNAL_FORM = {
+  external_title: '',
+  external_company: '',
+  status: 'applied',
+  interview_date: '',
+  interview_time: '',
+  salary_range: '',
+  external_url: '',
+  student_notes: '',
+  cover_letter: '',
+}
+
+export function validateExternalUrl(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Enter a full http(s) URL (for example https://company.com/careers).'
+    }
+    return ''
+  } catch {
+    return 'Enter a full http(s) URL (for example https://company.com/careers).'
+  }
+}
+
 export default function ApplicationFormFields({
   formId,
   idPrefix,
@@ -30,7 +56,8 @@ export default function ApplicationFormFields({
 }) {
   const readOnlyLabel = readOnlyStatus ? READ_ONLY_STATUS_LABELS[readOnlyStatus] : null
   const change = (field) => (e) => onFieldChange(field, e.target.value)
-  const timeZoneAbbr = getLocalTimeZoneAbbr()
+  const timeZoneAbbr = String(getLocalTimeZoneAbbr() || '').trim()
+  const timeZoneBadgeId = timeZoneAbbr ? `${idPrefix}-interview-timezone` : undefined
 
   return (
     <form
@@ -113,17 +140,22 @@ export default function ApplicationFormFields({
             <input
               id={`${idPrefix}-interview-time`}
               type="time"
+              aria-describedby={timeZoneBadgeId}
               value={values.interview_time ?? ''}
               onChange={change('interview_time')}
               className={INPUT_CLASS}
             />
-            <span
-              data-testid={`${idPrefix}-interview-timezone`}
-              title={`Local timezone (${timeZoneAbbr})`}
-              className="shrink-0 rounded-card border border-hairline bg-surface-sunken px-2.5 py-2 text-caption font-medium text-ink-muted"
-            >
-              {timeZoneAbbr}
-            </span>
+            {timeZoneAbbr && (
+              <span
+                id={timeZoneBadgeId}
+                data-testid={`${idPrefix}-interview-timezone`}
+                title={`Local timezone (${timeZoneAbbr})`}
+                className="shrink-0 rounded-card border border-hairline bg-surface-sunken px-2.5 py-2 text-caption font-medium text-ink-muted"
+              >
+                <span className="sr-only">Local timezone: </span>
+                {timeZoneAbbr}
+              </span>
+            )}
           </div>
         </div>
       </div>

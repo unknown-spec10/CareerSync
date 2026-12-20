@@ -16,11 +16,30 @@ import Tabs, { Tab, TabList } from '../../../shared/components/Tabs'
 import { usePopover } from '../../../shared/hooks/usePopover'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
-function formatSearchCriteria(search) {
+export const TIER_OPTIONS = [
+  { value: 'intern', label: 'Intern' },
+  { value: 'fresher', label: 'Fresher' },
+  { value: 'early_career', label: 'Early Career' },
+  { value: 'experienced', label: 'Experienced' },
+]
+
+export const TIER_LABELS = Object.fromEntries([
+  ...TIER_OPTIONS.map(({ value, label }) => [value, label]),
+  ['unknown', 'Unspecified'],
+])
+
+export function formatSearchCriteria(search) {
   const parts = []
   if (search.q) parts.push(`"${search.q}"`)
   if (search.location) parts.push(search.location)
   if (search.work_type) parts.push(search.work_type)
+  const tiers = Array.isArray(search.experience_tiers)
+    ? search.experience_tiers
+        .map((tier) => TIER_LABELS[tier] || tier)
+        .filter(Boolean)
+    : []
+  if (tiers.length > 0) parts.push(tiers.join(', '))
+  if (search.company_name) parts.push(search.company_name)
   if (parts.length === 0) return 'All open roles'
   return parts.join(' · ')
 }
@@ -33,19 +52,12 @@ function formatSearchCriteria(search) {
 // Secondary rows: expandable eligibility strip (Max Experience, Max CGPA, and
 // Hide Applied pill toggle for students) plus experience-tier pills and company
 // selector for the unified board.
-const TIER_OPTIONS = [
-  { value: 'intern', label: 'Intern' },
-  { value: 'fresher', label: 'Fresher' },
-  { value: 'early_career', label: 'Early Career' },
-  { value: 'experienced', label: 'Experienced' },
-]
 export default function FilterBar({
   filters,
   updateFilter,
   resetFilters,
   activeFilterCount,
   showApplicantFeatures,
-  viewMode = 'recommended',
   savedCount = 0,
   facets = null,
   isStudent = false,
@@ -68,8 +80,8 @@ export default function FilterBar({
     maxExperience !== '' || maxCgpa !== '' || hideApplied
   )
   const showEligibility = eligibilityExpanded || hasEligibilityFilter
-  const showRelevanceSort = showApplicantFeatures && viewMode === 'recommended'
-  const showSavedTabs = showApplicantFeatures && viewMode === 'recommended'
+  const showRelevanceSort = showApplicantFeatures
+  const showSavedTabs = showApplicantFeatures
   const toolbarRef = useRef(null)
   const selectedTiers = Array.isArray(filters.tier) ? filters.tier : []
   const companies = facets?.companies || []
@@ -246,7 +258,11 @@ export default function FilterBar({
             wrapperClassName="col-span-1 min-w-0"
             value={filters.sort}
             onChange={(e) => updateFilter('sort', e.target.value)}
-            className="app-input-sm w-full"
+            className={`app-input-sm w-full ${
+              showRelevanceSort && filters.sort === 'relevance'
+                ? 'border-primary-500/40 bg-primary-50/70 font-medium text-primary-700 dark:border-primary-500/40 dark:bg-primary-500/15 dark:text-primary-300'
+                : ''
+            }`}
           >
             {showRelevanceSort && (
               <option value="relevance">Sort: Relevance</option>

@@ -80,9 +80,9 @@ function seedStudentSession() {
   sessionStorage.setItem('_secure_login_time', enc(Date.now()))
 }
 
-const renderJobs = () =>
+const renderJobs = (initialEntry = '/jobs') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <JobsPage />
     </MemoryRouter>
   )
@@ -2631,6 +2631,55 @@ describe('JobsPage — job listing & application contract', () => {
     expect(modalOutline.some((h) => h.level === 5 && h.text === 'Responsibilities')).toBe(true)
   })
 
+  it('maintains sequential heading levels and renders tables for external jobs in Quick View modal', async () => {
+    const user = userEvent.setup()
+    const externalJob = {
+      ...job,
+      source_type: 'external',
+      apply_url: 'https://boards.greenhouse.io/acme/jobs/123',
+      description: 'Role overview plain text',
+      description_html:
+        '<h1>About Acme</h1><h2>What You Will Do</h2><h3>Core Stack</h3><h4>Nice to Have</h4>'
+        + '<table><caption>Compensation</caption><thead><tr><th scope="col">Level</th><th scope="col">Range</th></tr></thead>'
+        + '<tbody><tr><th scope="row">L4</th><td>INR 35L - 45L</td></tr></tbody></table>',
+    }
+    const externalRec = { ...recommendation, job: externalJob }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [externalRec], more_matches: [] } })
+      }
+      if (url.startsWith('/api/jobs')) return Promise.resolve({ data: { jobs: [externalJob], total: 1 } })
+      return Promise.resolve({ data: {} })
+    })
+
+    const { container } = renderJobs()
+    await screen.findByRole('heading', { level: 2, name: 'React Developer' })
+
+    await user.click(screen.getByRole('button', { name: /quick view/i }))
+    await screen.findByRole('heading', { level: 3, name: 'About This Role' })
+    const dialog = container.querySelector('dialog')
+    expect(dialog).not.toBeNull()
+
+    const modalOutline = expectSequentialHeadings(dialog, { requireH1: false })
+    expect(modalOutline.some((h) => h.level === 2 && h.text === 'React Developer')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 3 && h.text === 'About This Role')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 4 && h.text === 'About Acme')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 5 && h.text === 'What You Will Do')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 6 && h.text === 'Core Stack')).toBe(true)
+    expect(modalOutline.some((h) => h.level === 6 && h.text === 'Nice to Have')).toBe(true)
+
+    const table = dialog.querySelector('table')
+    expect(table).not.toBeNull()
+    expect(table.querySelector('caption')?.textContent).toBe('Compensation')
+    expect(table.querySelector('th[scope="col"]')?.textContent).toBe('Level')
+    expect(table.querySelector('th[scope="row"]')?.textContent).toBe('L4')
+    expect(table.querySelector('td')?.textContent).toBe('INR 35L - 45L')
+  })
+
   it('defers GET /api/student/resumes until ApplyReviewModal opens and reuses the cached list', async () => {
     const resumes = [
       { id: 10, label: 'Backend CV', is_primary: false },
@@ -2676,5 +2725,411 @@ describe('JobsPage — job listing & application contract', () => {
     await userEvent.click(await screen.findByRole('button', { name: /easy apply/i }))
     await screen.findByRole('button', { name: /submit application/i })
     expect(countResumeGets()).toBe(1)
+  })
+
+  it('previews, saves, and reapplies experience tiers and company filters without undefined keys', async () => {
+    const restoreDialog = installBrowserDialog()
+    const savedList = [
+      {
+        id: 21,
+        name: 'Acme Interns',
+        q: 'React',
+        location: 'Bengaluru',
+        work_type: 'remote',
+        experience_tiers: ['intern', 'fresher'],
+        company_id: 42,
+        company_name: 'Acme Corp',
+        sort: 'relevance',
+        alerts_enabled: true,
+      },
+      {
+        id: 22,
+        name: 'Cleared Company Search',
+        q: '',
+        location: '',
+        work_type: '',
+        experience_tiers: ['early_career'],
+        company_id: null,
+        company_name: null,
+        sort: 'recent',
+        alerts_enabled: false,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Bengaluru, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: savedList, limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) return Promise.resolve({ data: { recommended: [recommendation], more_matches: [] } })
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({
+          data: {
+            jobs: [job],
+            total: 1,
+            facets: {
+              companies: [{ id: 42, name: 'Acme Corp', count: 12 }],
+              experience_tiers: { intern: 5, fresher: 7 },
+            },
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockImplementation((url, body) => {
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({
+          data: {
+            saved_search: {
+              id: 23,
+              ...body,
+              experience_tiers: body.experience_tiers || [],
+              company_name: body.company_id === 42 ? 'Acme Corp' : null,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    try {
+      const user = userEvent.setup()
+      renderJobs('/jobs?view=all')
+
+      await screen.findByText('React Developer')
+
+      // Select Intern + Fresher tiers and Acme Corp in FilterBar
+      await user.click(screen.getByLabelText('Intern'))
+      await user.click(screen.getByLabelText('Fresher'))
+      await user.selectOptions(screen.getByLabelText('Company filter'), '42')
+
+      // Open Save job search modal and verify preview & suggested name
+      await user.click(screen.getByRole('button', { name: 'Save search' }))
+      const dialog = await screen.findByRole('dialog', { name: /save job search/i })
+
+      expect(within(dialog).getByLabelText(/search name/i)).toHaveValue('Intern, Fresher · Acme Corp')
+      const tierTags = within(dialog).getByTestId('save-search-tier-tags')
+      expect(within(tierTags).getByText('Intern')).toBeInTheDocument()
+      expect(within(tierTags).getByText('Fresher')).toBeInTheDocument()
+      expect(within(dialog).getByTestId('save-search-company')).toHaveTextContent('Acme Corp')
+
+      // Submit and verify payload includes experience_tiers and numeric company_id
+      await user.click(within(dialog).getByRole('button', { name: /^save search$/i }))
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/api/student/saved-searches',
+          expect.objectContaining({
+            name: 'Intern, Fresher · Acme Corp',
+            experience_tiers: ['intern', 'fresher'],
+            company_id: 42,
+            alerts_enabled: true,
+          })
+        )
+      )
+
+      // Apply the saved search whose employer was removed (company_id: null)
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      const menu = screen.getByTestId('saved-searches-menu')
+      expect(within(menu).getByText('"React" · Bengaluru · remote · Intern, Fresher · Acme Corp')).toBeInTheDocument()
+      expect(within(menu).getByText('Early Career')).toBeInTheDocument()
+
+      await user.click(within(menu).getByRole('button', { name: /^cleared company search/i }))
+      expect(screen.getByLabelText('Intern')).not.toBeChecked()
+      expect(screen.getByLabelText('Early Career')).toBeChecked()
+      expect(screen.getByLabelText('Company filter')).toHaveValue('')
+
+      // Reapply Acme Interns and verify tiers + company restore cleanly
+      await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+      await user.click(within(menu).getByRole('button', { name: /^acme interns/i }))
+      expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toHaveValue('React')
+      expect(screen.getByPlaceholderText(/^location$/i)).toHaveValue('Bengaluru')
+      expect(screen.getByLabelText(/work type filter/i)).toHaveValue('remote')
+      expect(screen.getByLabelText('Intern')).toBeChecked()
+      expect(screen.getByLabelText('Fresher')).toBeChecked()
+      expect(screen.getByLabelText('Early Career')).not.toBeChecked()
+      expect(screen.getByLabelText('Company filter')).toHaveValue('42')
+    } finally {
+      restoreDialog()
+    }
+  })
+
+  it('sends sort=relevance for personalized students, shows inline sort-status line, and switches to sort=recent via Switch to Recent', async () => {
+    const scoredJobs = [
+      { ...job, id: 101, title: 'Backend Engineer Intern', company: 'Stripe', match_score: 0.96, is_saved: true },
+      { ...job, id: 102, title: 'Full Stack Developer', company: 'Razorpay', match_score: 0.92, is_saved: false },
+      { ...job, id: 103, title: 'Unscored New Role', company: 'FreshCo', is_saved: false },
+    ]
+    api.get.mockImplementation((url, config) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        // Deliberately omit job 102 from recommendationDetailsByJobId to verify
+        // JobCard renders job.match_score directly from GET /api/jobs.
+        return Promise.resolve({ data: { recommended: [], more_matches: [], saved_count: 1 } })
+      }
+      if (url === '/api/jobs') {
+        const list = config?.params?.sort === 'recent' ? [...scoredJobs].reverse() : scoredJobs
+        return Promise.resolve({ data: { jobs: list, total: 24, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs('/jobs?view=all')
+
+    expect(await screen.findByText('Backend Engineer Intern')).toBeInTheDocument()
+    // Server-side match_score badge renders even without recommendationDetailsByJobId.
+    expect(screen.getByText('96% Match')).toBeInTheDocument()
+    expect(screen.getByText('92% Match')).toBeInTheDocument()
+
+    // Initial GET /api/jobs requested sort=relevance.
+    const initialJobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+    expect(initialJobsCall[1]?.params?.sort).toBe('relevance')
+
+    // Inline sort-status bar displays total count and Ranked by Match Score cue.
+    const statusLine = screen.getByTestId('relevance-sort-status')
+    expect(statusLine).toHaveTextContent(/Showing 24 jobs · Ranked by Match Score \(unscored roles follow\)/)
+
+    // Clicking "Switch to Recent" updates sort to recent and requests GET /api/jobs?sort=recent.
+    await userEvent.click(within(statusLine).getByRole('button', { name: /switch to recent/i }))
+    await waitFor(() => {
+      const recentCall = api.get.mock.calls.find(
+        ([url, config]) => url === '/api/jobs' && config?.params?.sort === 'recent'
+      )
+      expect(recentCall).toBeTruthy()
+    })
+    expect(screen.queryByTestId('relevance-sort-status')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/sort jobs/i)).toHaveValue('recent')
+  })
+
+  it('forwards saved_only=true with sort=relevance to GET /api/jobs when Saved tab is selected', async () => {
+    const savedJob = { ...job, id: 201, title: 'Saved Backend Role', match_score: 0.91, is_saved: true }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_matches: [], saved_count: 1 } })
+      }
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [savedJob], total: 1, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs('/jobs?view=all')
+    await screen.findByText('Saved Backend Role')
+
+    await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
+    await waitFor(() => {
+      const savedJobsCall = api.get.mock.calls.find(
+        ([url, config]) =>
+          url === '/api/jobs' &&
+          config?.params?.saved_only === true &&
+          config?.params?.sort === 'relevance'
+      )
+      expect(savedJobsCall).toBeTruthy()
+    })
+    expect(screen.getByText('Saved Backend Role')).toBeInTheDocument()
+  })
+
+  it('uses sort=recent and hides the relevance sort-status line for anonymous visitors', async () => {
+    sessionStorage.clear()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [job], total: 1, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+    const anonJobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+    expect(anonJobsCall[1]?.params?.sort).toBe('recent')
+    expect(screen.queryByTestId('relevance-sort-status')).not.toBeInTheDocument()
+  })
+
+  it('reversibly saves and unsaves an external catalog job from Quick View via recommendations, updates Saved tab, and preserves tracker badge', async () => {
+    const externalJob = {
+      id: 99,
+      title: 'Frontend Software Engineer',
+      company: 'Stripe',
+      location_city: 'Bengaluru',
+      work_type: 'hybrid',
+      description: 'Build Core Payments UI.',
+      required_skills: [{ name: 'React' }],
+      source_type: 'external',
+      experience_tier: 'intern',
+      apply_url: 'https://stripe.com/jobs/99',
+      user_status: 'in_progress',
+    }
+    let serverSaved = false
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: [{ id: 501, job_id: 99, status: 'in_progress' }] },
+        })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Bengaluru, India' }, skills: ['React'] } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      }
+      if (url === '/api/job/99') {
+        return Promise.resolve({
+          data: {
+            job: externalJob,
+            employer: { id: 3, company_name: 'Stripe' },
+            recommendation_state: { is_saved: serverSaved, is_dismissed: false, status: serverSaved ? 'recommended' : null },
+          },
+        })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        const savedList = serverSaved
+          ? [{ job: externalJob, match_score: 0.92, is_saved: true, status: 'recommended', match_factors: [] }]
+          : []
+        if (url.includes('saved_only=true')) {
+          return Promise.resolve({ data: { recommended: savedList, more_matches: [], saved_count: savedList.length } })
+        }
+        // Initially external job is only in the catalog (/api/jobs), absent from recommendations
+        return Promise.resolve({
+          data: { recommended: [recommendation], more_matches: [], saved_count: serverSaved ? 1 : 0 },
+        })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job, externalJob], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    api.patch.mockImplementation((url, body) => {
+      if (url === '/api/recommendations/7/jobs/99/save') {
+        serverSaved = Boolean(body?.is_saved)
+        return Promise.resolve({
+          data: {
+            job_id: 99,
+            is_saved: serverSaved,
+            status: 'recommended',
+            is_dismissed: false,
+            saved_count: serverSaved ? 1 : 0,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected PATCH ${url}`))
+    })
+
+    renderJobs('/jobs?view=all')
+
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    // Tracker status badge ("In Progress") renders separately from bookmark state
+    expect(screen.getByText('In Progress')).toBeInTheDocument()
+
+    // Open Quick View for the external job
+    const externalCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(externalCard).getByRole('button', { name: /quick view/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /frontend software engineer/i })
+    const quickViewSaveBtn = within(dialog).getByRole('button', { name: /^save job$/i })
+    expect(quickViewSaveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Save from Quick View
+    await userEvent.click(quickViewSaveBtn)
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/99/save',
+        { is_saved: true }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/99/application', expect.anything())
+
+    const quickViewSavedBtn = await within(dialog).findByRole('button', { name: /^saved$/i })
+    expect(quickViewSavedBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: /saved \(1\)/i })).toBeInTheDocument()
+    // Card bookmark button stays in sync
+    expect(within(externalCard).getByRole('button', { name: /remove from saved jobs/i })).toHaveAttribute('aria-pressed', 'true')
+    // Application tracker badge remains intact
+    expect(within(externalCard).getByText('In Progress')).toBeInTheDocument()
+
+    // Close Quick View and switch to the Saved (1) tab
+    await userEvent.click(within(dialog).getByRole('button', { name: /^close$/i }))
+    await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
+
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+    expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
+
+    // Reopen Quick View from Saved tab and unsave reversibly
+    const savedCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(savedCard).getByRole('button', { name: /quick view/i }))
+    const savedDialog = await screen.findByRole('dialog', { name: /frontend software engineer/i })
+    await userEvent.click(within(savedDialog).getByRole('button', { name: /^saved$/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/99/save',
+        { is_saved: false }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/99/application', expect.anything())
+    expect(await within(savedDialog).findByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+
+    await userEvent.click(within(savedDialog).getByRole('button', { name: /^close$/i }))
+    expect(screen.queryByText('Frontend Software Engineer')).not.toBeInTheDocument()
+  })
+
+  it('rolls back optimistic save for an external catalog job absent from recommendations on failure', async () => {
+    const externalJob = {
+      id: 99,
+      title: 'Frontend Software Engineer',
+      company: 'Stripe',
+      location_city: 'Bengaluru',
+      work_type: 'hybrid',
+      description: 'Build Core Payments UI.',
+      required_skills: [{ name: 'React' }],
+      source_type: 'external',
+      apply_url: 'https://stripe.com/jobs/99',
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Bengaluru' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [], saved_count: 0 } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job, externalJob], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Bookmark service unavailable' } },
+    })
+
+    renderJobs('/jobs?view=all')
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+
+    const externalCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(externalCard).getByRole('button', { name: /^save job$/i }))
+
+    expect(await screen.findByText('Bookmark service unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    expect(within(externalCard).getByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
   })
 })

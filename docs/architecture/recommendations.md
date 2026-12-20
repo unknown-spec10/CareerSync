@@ -70,13 +70,20 @@
    build/refresh a module-level TF-IDF corpus over the active jobs
    (job text = title + description + required + optional skills),
    score every active job by the TF-IDF weight of the applicant's skill tokens, sort, then apply
-   lenient hard filters — remote always passes; experience passes unless
-   `job.min_experience_years > effective_experience_years + 2`; unknown applicant location passes.
-   `effective_experience_years` is the dated duration (overlaps are not de-duplicated — the
+   hard filters. With no saved preferences, the checks stay lenient - remote always passes;
+   experience passes unless `job.min_experience_years > effective_experience_years + 2`;
+   unknown applicant location passes and legacy hybrid roles pass without a preferred location.
+   Explicit `job_preferences` tighten these gates: a configured experience tier must match a
+   known job tier (when the tier matches, the years tolerance gate is skipped), configured work
+   types reject other work types, and `preferred_locations` rejects non-matching concrete
+   locations. Legacy `Applicant.preferred_locations` surfaces as `preferred_locations` when no
+   structured preferences exist, so it is treated as a strict location preference; `work_types`,
+   `experience_tiers`, and locations therefore drop mismatches rather than only lowering rank.
+   `effective_experience_years` is the dated duration (overlaps are not de-duplicated - the
    parser does not emit enough structure to do it honestly; open-ended roles run to today) and
    falls back to one year per entry when no entry has a parseable start date. Because
-   the filtered-out jobs top the list back up, this gate only changes the candidate set when more
-   than 100 jobs pass; today's demo has 20 approved jobs, so it is an ordering hint there.
+   the filtered-out jobs top the list back up, strict gates only change the candidate set when
+   fewer than the cap pass; on large catalogs, mismatches beyond the top-up can disappear.
 5. **Ranking** (`backend/app/recommendation/ranking.py`, `compute_ranked_for_applicant`): load the
    applicant with `joinedload(Applicant.parsed_record)`, build one `RankingContext` (embedder,
    semantic, personalization with preloaded preferences, temporal, document scorers), take the
@@ -89,14 +96,19 @@
    (0.7–1.3 from feedback-weighted tags and 4+ letter title words), temporal opportunity
    multiplier (`0.5 + 0.5 × clamp(exp(-days/30) + demand, 0, 1)`), plus location, experience and
    academic heuristics. Experience fit uses `effective_experience_years` (dated duration, with the
-   one-year-per-role fallback), not the number of entries. If either embedding call fails the pair
-   is scored TF-IDF-only and the breakdown records `embedding_fallback` and the reason.
+   one-year-per-role fallback), not the number of entries. Explicit `target_roles` add a role
+   match signal (exact/substring or canonical role match 1.0, neutral 0.5 for General/unknown,
+   mismatch 0.2); `visa_sponsorship` and `min_salary` are stored and displayed only for now and
+   do not affect retrieval or scoring. If either embedding call fails the pair is scored
+   TF-IDF-only and the breakdown records `embedding_fallback` and the reason.
 7. **Aggregation** (`backend/app/recommendation/aggregator.py`, `aggregate_scores`):
    `combined_skill_score = 0.4·tfidf + 0.6·semantic`,
    `semantic_understanding = 0.5·combined + 0.5·document`, then with an interview score
    `0.45/0.20/0.15/0.10/0.10` over semantic/location/experience/academic/interview-boost, or
-   `0.50/0.25/0.15/0.10` when no interview exists. `final_score = base × opportunity ×
-   personalization`, clamped to 0–1 and stored rounded in `score_breakdown`.
+   `0.50/0.25/0.15/0.10` when no interview exists. `final_score = base x opportunity x
+   personalization x role_multiplier` (role multiplier 1.08 at role match >=0.8, 0.90 below
+   0.4, or 1.0 when no target roles are configured), clamped to 0-1 and stored rounded in
+   `score_breakdown`.
 8. **Reranking** (`backend/app/recommendation/reranking.py`, `rerank_scored`) converts to a 0–100
    rerank score: `rank_weight × base + gap_weight × gap_signal × 100`. The purpose picks the
    weights (below); `gap_signal = 0.6·missing_skill_fraction + 0.4·(1 − combined_skill_score)`.

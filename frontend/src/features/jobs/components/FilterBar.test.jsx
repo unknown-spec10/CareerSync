@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import FilterBar from './FilterBar'
+import FilterBar, { formatSearchCriteria } from './FilterBar'
 
 function installBrowserPopover() {
   const proto = HTMLElement.prototype
@@ -187,5 +187,65 @@ describe('FilterBar — Saved Searches popover accessibility', () => {
     expect(allTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
     expect(savedTab).toHaveAttribute('aria-selected', 'false')
     expect(savedTab).toHaveAttribute('aria-controls', 'jobs-results-panel')
+  })
+
+  it('formats experience tiers and company names in Saved Searches popover instead of All open roles', async () => {
+    const user = userEvent.setup()
+    render(
+      <FilterBar
+        {...DEFAULT_PROPS}
+        savedSearches={[
+          {
+            id: 1,
+            name: 'Tier Only',
+            q: '',
+            location: '',
+            work_type: '',
+            experience_tiers: ['intern', 'fresher'],
+            company_id: null,
+            company_name: null,
+            alerts_enabled: true,
+          },
+          {
+            id: 2,
+            name: 'Company Only',
+            q: '',
+            location: '',
+            work_type: '',
+            experience_tiers: [],
+            company_id: 42,
+            company_name: 'Acme Corp',
+            alerts_enabled: true,
+          },
+          {
+            id: 3,
+            name: 'Empty Search',
+            q: '',
+            location: '',
+            work_type: '',
+            experience_tiers: [],
+            company_id: null,
+            company_name: null,
+            alerts_enabled: false,
+          },
+        ]}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Saved searches' }))
+    const panel = screen.getByTestId('saved-searches-menu')
+    expect(within(panel).getByText('Intern, Fresher')).toBeInTheDocument()
+    expect(within(panel).getByText('Acme Corp')).toBeInTheDocument()
+    expect(within(panel).getByText('All open roles')).toBeInTheDocument()
+
+    expect(
+      formatSearchCriteria({
+        q: 'React',
+        location: 'Bengaluru',
+        work_type: 'remote',
+        experience_tiers: ['intern', 'early_career'],
+        company_name: 'Acme Corp',
+      })
+    ).toBe('"React" · Bengaluru · remote · Intern, Early Career · Acme Corp')
   })
 })

@@ -41,10 +41,13 @@ def content_hash(
     description_text: str | None,
     locations: list[str] | None,
     workplace_type: str | None,
+    *,
+    description_html: str | None = None,
 ) -> str:
     payload = {
         "title": " ".join(str(title or "").split()),
         "description": " ".join(str(description_text or "").split()),
+        "description_html": " ".join(str(description_html or "").split()),
         "locations": [str(loc).strip() for loc in (locations or []) if str(loc).strip()],
         "workplace_type": str(workplace_type or "unknown"),
     }

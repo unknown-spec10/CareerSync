@@ -694,6 +694,44 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(screen.getByRole('link', { name: /see plans/i })).toHaveAttribute('href', '/dashboard/upgrade')
   })
 
+  it('omits See plans when job learning path generation is blocked by the daily cap', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 402,
+        data: {
+          detail: {
+            message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+            reason: 'daily_limit_reached',
+            is_premium: false,
+            can_upgrade_to_resolve: false,
+            daily_reset_at: '2026-12-21T00:00:00Z',
+            credits_used_today: 20,
+            max_daily_credits: 20,
+            remaining_today: 0,
+          },
+        },
+      },
+    })
+
+    renderDetails()
+
+    const buildBtn = await screen.findByRole('button', {
+      name: /build learning path for missing skills/i,
+    })
+    await userEvent.click(buildBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/daily usage limit reached/i)
+    expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
+
   it('places Apply, Save Job, and Not Interested inside the sticky left rail while keeping career-prep links in the right column', async () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {
@@ -752,6 +790,42 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(outline.some((h) => h.level === 4 && h.text === 'Responsibilities')).toBe(true)
   })
 
+  it('maintains sequential heading levels and renders tables for external jobs via SanitizedJobHtml', async () => {
+    const externalPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://jobs.lever.co/acme/role-5',
+        description_html:
+          '<h1>Role Overview</h1><h2>Team Structure</h2><h3>Interview Loop</h3><h4>Preparation Tips</h4>'
+          + '<table><caption>Interview Rounds</caption><thead><tr><th scope="col">Round</th><th scope="col">Duration</th></tr></thead>'
+          + '<tbody><tr><th scope="row">Architecture</th><td>60 mins</td></tr></tbody></table>',
+      },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalPayload })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const { container } = renderDetails()
+    await screen.findByRole('heading', { level: 1, name: 'Backend Developer' })
+
+    const outline = expectSequentialHeadings(container)
+    expect(outline.some((h) => h.level === 2 && h.text === 'Job Description')).toBe(true)
+    expect(outline.some((h) => h.level === 3 && h.text === 'Role Overview')).toBe(true)
+    expect(outline.some((h) => h.level === 4 && h.text === 'Team Structure')).toBe(true)
+    expect(outline.some((h) => h.level === 5 && h.text === 'Interview Loop')).toBe(true)
+    expect(outline.some((h) => h.level === 6 && h.text === 'Preparation Tips')).toBe(true)
+
+    const table = container.querySelector('table')
+    expect(table).not.toBeNull()
+    expect(table.querySelector('caption')?.textContent).toBe('Interview Rounds')
+    expect(table.querySelector('th[scope="col"]')?.textContent).toBe('Round')
+    expect(table.querySelector('th[scope="row"]')?.textContent).toBe('Architecture')
+    expect(table.querySelector('td')?.textContent).toBe('60 mins')
+  })
+
   it('defers GET /api/student/resumes until ApplyReviewModal opens on JobDetailsPage', async () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {
@@ -804,6 +878,208 @@ describe('JobDetailsPage — practice-interview bridge', () => {
 
     expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
+  })
+
+  it('reversibly saves and unsaves an external job via recommendation bookmarks without patching /application', async () => {
+    seedStudentSession()
+    const externalJobPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://stripe.com/jobs/5',
+        experience_tier: 'intern',
+      },
+      application: { id: 91, job_id: 5, status: 'in_progress' },
+      recommendation_state: { is_saved: false, is_dismissed: false, status: null },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [{ id: 91, job_id: 5, status: 'in_progress' }] } })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+      })
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: false, status: 'recommended', is_dismissed: false, saved_count: 0 },
+      })
+
+    renderDetails()
+
+    // Even with an in_progress tracker row, Save Job derives from recommendation_state.is_saved
+    const saveBtn = await screen.findByRole('button', { name: /^save job$/i })
+    expect(saveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(saveBtn)
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/save',
+        { is_saved: true }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/5/application', expect.anything())
+
+    const savedBtn = await screen.findByRole('button', { name: /^saved$/i })
+    expect(savedBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // Clicking Saved reversibly unsaves the external job
+    await userEvent.click(savedBtn)
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/save',
+        { is_saved: false }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/5/application', expect.anything())
+    expect(await screen.findByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('asks a student without an uploaded resume to upload one first when saving an external job', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+    sessionStorage.setItem('_secure_token', enc('tok'))
+    sessionStorage.setItem('_secure_login_time', enc(Date.now()))
+    // No db_applicant_id and /api/student/applicant returns 404 (no resume uploaded yet)
+    const externalJobPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://stripe.com/jobs/5',
+      },
+      recommendation_state: null,
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/applicant') return Promise.reject({ response: { status: 404 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    const saveBtn = await screen.findByRole('button', { name: /^save job$/i })
+    await userEvent.click(saveBtn)
+
+    expect(await screen.findByText('Please upload your resume first to save jobs.')).toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
+  })
+})
+
+describe('JobDetailsPage — external apply flow', () => {
+  const externalJobPayload = {
+    job: {
+      id: 5,
+      title: 'SDE Intern',
+      company: 'Acme',
+      location_city: 'Bengaluru, India',
+      workplace_type: 'remote',
+      source_type: 'external',
+      experience_tier: 'intern',
+      apply_url: 'https://acme.example/jobs/5',
+      required_skills: [],
+      description: 'Build backend services.',
+      is_active: true,
+    },
+    employer: { company_name: 'Acme' },
+    metadata: {},
+  }
+
+  it('shows honest info toast with Open link and refreshes applications without flipping bookmark Save state when window.open returns null', async () => {
+    seedStudentSession()
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    let applications = []
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications } })
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    const clickReq = deferred()
+    api.post.mockReturnValue(clickReq.promise)
+
+    renderDetails()
+
+    const applyBtn = await screen.findByRole('button', { name: /apply on company site/i })
+    const saveBtn = screen.getByRole('button', { name: /save job/i })
+    expect(saveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    const initialAppsCalls = api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+
+    await userEvent.click(applyBtn)
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://acme.example/jobs/5',
+      '_blank',
+      'noopener,noreferrer'
+    )
+    expect(api.post).toHaveBeenCalledWith('/api/jobs/5/click')
+    expect(screen.queryByText(/could not open the company site/i)).not.toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        /opened acme application in a new tab\. use open link if no tab appeared\./i
+      )
+    ).toBeInTheDocument()
+
+    // Cache invalidation must wait until POST /api/jobs/5/click settles.
+    expect(
+      api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+    ).toBe(initialAppsCalls)
+
+    await userEvent.click(screen.getByRole('button', { name: /open link/i, hidden: true }))
+    expect(openSpy).toHaveBeenCalledTimes(2)
+    expect(openSpy).toHaveBeenLastCalledWith(
+      'https://acme.example/jobs/5',
+      '_blank',
+      'noopener,noreferrer'
+    )
+
+    applications = [{ job_id: 5, status: 'in_progress' }]
+    await act(async () => {
+      clickReq.resolve({ data: { application: { job_id: 5, status: 'in_progress' } } })
+    })
+
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+      ).toBeGreaterThan(initialAppsCalls)
+    })
+    // #283: tracking status no longer controls the Save bookmark; Save stays off.
+    const refreshedSaveBtn = screen.getByRole('button', { name: /save job/i })
+    expect(refreshedSaveBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: /^saved$/i })).not.toBeInTheDocument()
+  })
+
+  it('shows an error toast and skips window.open and click tracking when apply_url is invalid', async () => {
+    seedStudentSession()
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const badPayload = {
+      ...externalJobPayload,
+      job: { ...externalJobPayload.job, apply_url: 'javascript:alert(1)' },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: badPayload })
+      if (url === '/api/student/applications/jobs') return applicationsEmpty()
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    await userEvent.click(await screen.findByRole('button', { name: /apply on company site/i }))
+
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(/this listing does not have a valid application url\./i)
+    ).toBeInTheDocument()
   })
 })
 

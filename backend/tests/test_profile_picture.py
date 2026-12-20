@@ -24,7 +24,7 @@ DATABASE_URL = "sqlite:///:memory:"
 engine = create_engine(
     DATABASE_URL, connect_args={"check_same_thread": False}, poolclass=StaticPool
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture(name="db_session")

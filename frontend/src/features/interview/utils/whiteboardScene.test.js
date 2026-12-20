@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   WHITEBOARD_SCENE_MAX_BYTES,
   WHITEBOARD_SUMMARY_MAX_CHARS,
-  hasWhiteboardElements,
   parseWhiteboardScene,
   serializeWhiteboardScene,
   summarizeWhiteboardElements,
@@ -47,7 +46,6 @@ describe('whiteboardScene utilities', () => {
 
     const result = serializeWhiteboardScene(elements)
     expect(result).toEqual({ sceneJson: '', summary: '', elementCount: 0, tooLarge: false })
-    expect(hasWhiteboardElements(result.sceneJson)).toBe(false)
   })
 
   it('enforces the 1,500-char summary cap and 100 KB scene payload ceiling', () => {
@@ -78,9 +76,8 @@ describe('whiteboardScene utilities', () => {
       version: 1,
       elements: [{ id: 'r1', type: 'rectangle', x: 0, y: 0 }],
     })
-    expect(hasWhiteboardElements(valid)).toBe(true)
     expect(parseWhiteboardScene(valid).elements).toHaveLength(1)
-    expect(hasWhiteboardElements('')).toBe(false)
-    expect(hasWhiteboardElements('not-json')).toBe(false)
+    expect(parseWhiteboardScene('')).toBeNull()
+    expect(parseWhiteboardScene('not-json')).toBeNull()
   })
 })

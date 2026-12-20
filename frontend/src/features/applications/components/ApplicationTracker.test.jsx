@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ApplicationTracker, { formatInterviewDateTime, mapStatusToColumn } from './ApplicationTracker'
@@ -567,5 +568,63 @@ it('announces cover letter copy success and failure via LiveRegion while keeping
     expect(liveRegion).toHaveTextContent('Could not copy cover letter to clipboard.')
     expect(copyBtn).toHaveTextContent('Copy failed')
     expect(copyBtn).toHaveFocus()
+  })
+})
+
+describe('ApplicationTracker — memoization', () => {
+  it('skips re-rendering when parent state changes with stable props, and re-renders when applications change', () => {
+    const renderSpy = vi.spyOn(ApplicationTracker, 'type')
+    const stableHandler = vi.fn()
+    const stablePending = new Set()
+    const initialApps = [
+      { id: 1, application_id: 71, job_id: 11, job_title: 'Frontend Dev', company: 'Acme', status: 'applied' },
+    ]
+    const updatedApps = [
+      ...initialApps,
+      { id: 2, application_id: 72, job_id: 12, job_title: 'Backend Dev', company: 'Globex', status: 'interviewing' },
+    ]
+
+    function Harness() {
+      const [unrelatedCount, setUnrelatedCount] = useState(0)
+      const [apps, setApps] = useState(initialApps)
+      return (
+        <MemoryRouter>
+          <button type="button" onClick={() => setUnrelatedCount((c) => c + 1)}>
+            Bump unrelated ({unrelatedCount})
+          </button>
+          <button type="button" onClick={() => setApps(updatedApps)}>
+            Add app
+          </button>
+          <ApplicationTracker
+            applications={apps}
+            pendingStatusIds={stablePending}
+            onOfferDecision={stableHandler}
+            onWithdraw={stableHandler}
+            onStageChange={stableHandler}
+            onOpenDetails={stableHandler}
+            onExternalStatusChange={stableHandler}
+            onSaveNotes={stableHandler}
+            onPrepareAI={stableHandler}
+          />
+        </MemoryRouter>
+      )
+    }
+
+    try {
+      render(<Harness />)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+
+      // Unrelated parent re-renders must not re-render memoized ApplicationTracker.
+      fireEvent.click(screen.getByRole('button', { name: /bump unrelated/i }))
+      fireEvent.click(screen.getByRole('button', { name: /bump unrelated/i }))
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+
+      // Updating applications prop does re-render the board with the new card.
+      fireEvent.click(screen.getByRole('button', { name: /add app/i }))
+      expect(renderSpy).toHaveBeenCalledTimes(2)
+      expect(within(lane('Interviewing')).getByText('Backend Dev')).toBeInTheDocument()
+    } finally {
+      renderSpy.mockRestore()
+    }
   })
 })
