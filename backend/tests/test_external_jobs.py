@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -30,6 +30,7 @@ from app.db import (  # noqa: E402
 )
 from app.external_jobs.adapters import (  # noqa: E402
     AdapterError,
+    NormalizedJob,
     build_board_url,
     fetch_board,
     parse_ashby,
@@ -515,6 +516,308 @@ def test_sync_lock_blocks_overlapping_run(db_factory):
             asyncio.run(sync_all_companies(db_factory, polite_delay=(0, 0)))
     finally:
         _sync_lock.release()
+
+
+def _record_sql(engine):
+    """Context helper returning a list of executed SQL statements via before_cursor_execute."""
+    statements: list[str] = []
+
+    def _listener(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _listener)
+    return statements, lambda: event.remove(engine, "before_cursor_execute", _listener)
+
+
+def test_sync_steady_state_is_constant_queries_and_never_updates_jobs(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+
+    def _run_steady_state_count(
+        job_count: int,
+    ) -> tuple[list[str], list[Job], list[ExternalJobSource]]:
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        _seed_tracked(db_factory)
+        payload = _greenhouse_payload(
+            [_gh_job(i, title=f"Software Engineer {i}") for i in range(1, job_count + 1)]
+        )
+
+        monkeypatch.setattr(sync_module, "utcnow", lambda: t1)
+        initial = _sync_with_payload(db_factory, payload)
+        assert initial[0].status == "ok"
+        assert initial[0].fetched == job_count and initial[0].upserted == job_count
+
+        monkeypatch.setattr(sync_module, "utcnow", lambda: t2)
+        statements, detach = _record_sql(engine)
+        try:
+            steady = _sync_with_payload(db_factory, payload)
+        finally:
+            detach()
+
+        assert steady[0].status == "ok"
+        assert steady[0].fetched == job_count
+        assert steady[0].upserted == job_count
+        assert steady[0].deactivated == 0
+
+        with db_factory() as db:
+            jobs = list(db.scalars(select(Job).order_by(Job.id.asc())).all())
+            sources = list(
+                db.scalars(select(ExternalJobSource).order_by(ExternalJobSource.job_id.asc())).all()
+            )
+        return statements, jobs, sources
+
+    stmts_small, _, _ = _run_steady_state_count(10)
+    stmts_large, jobs_60, sources_60 = _run_steady_state_count(60)
+
+    # Steady-state SQL count must be O(1) (identical for 10 vs 60 jobs) and <= 5 total statements
+    # (1 snapshot load + 4 per-company statements: load company, joinedload sources, bulk touch,
+    # update tracked_companies).
+    assert len(stmts_large) == len(stmts_small)
+    assert len(stmts_large) <= 5
+
+    # Zero UPDATE jobs statements on steady-state unchanged boards.
+    job_updates = [s for s in stmts_large if s.lstrip().upper().startswith("UPDATE JOBS")]
+    assert job_updates == []
+
+    # description_html must be deferred on the initial ExternalJobSource SELECT.
+    source_selects = [
+        s
+        for s in stmts_large
+        if "FROM external_job_sources" in s and s.lstrip().upper().startswith("SELECT")
+    ]
+    assert len(source_selects) == 1
+    assert "description_html" not in source_selects[0]
+
+    # Unchanged active rows have last_seen_at bumped to t2 while jobs.updated_at stays at t1.
+    assert len(jobs_60) == 60 and len(sources_60) == 60
+    assert all(j.updated_at == t1 for j in jobs_60)
+    assert all(s.last_seen_at == t2 for s in sources_60)
+    assert all(s.first_seen_at == t1 for s in sources_60)
+
+
+def test_sync_initial_insert_batches_jobs_into_single_flush(db_factory, monkeypatch):
+    from sqlalchemy.orm import Session as OrmSession
+
+    _seed_tracked(db_factory)
+    job_count = 55
+    payload = _greenhouse_payload(
+        [_gh_job(i, title=f"Backend Engineer {i}") for i in range(1, job_count + 1)]
+    )
+
+    flush_calls = {"count": 0}
+    orig_flush = OrmSession.flush
+
+    def counting_flush(self, objects=None):
+        flush_calls["count"] += 1
+        return orig_flush(self, objects=objects)
+
+    monkeypatch.setattr(OrmSession, "flush", counting_flush)
+    res = _sync_with_payload(db_factory, payload)
+
+    assert res[0].status == "ok"
+    assert res[0].fetched == job_count and res[0].upserted == job_count and res[0].deactivated == 0
+    # 1 explicit db.flush() for the batch of 55 new Job rows + 1 commit flush for ExternalJobSource
+    # & TrackedCompany (never N=55 per-row flushes).
+    assert flush_calls["count"] == 2
+
+    with db_factory() as db:
+        assert db.scalar(select(func.count()).select_from(Job)) == job_count
+        assert db.scalar(select(func.count()).select_from(ExternalJobSource)) == job_count
+
+
+def test_sync_metadata_updates_reactivation_and_eager_deactivation(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    company_id = _seed_tracked(db_factory)
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+    t3 = datetime.datetime(2026, 12, 3, 10, 0, 0)
+    t4 = datetime.datetime(2026, 12, 4, 10, 0, 0)
+
+    def _make_norm(
+        ext_id: str,
+        *,
+        title: str = "Software Engineer",
+        apply_url: str = "https://example.com/apply/1",
+        department: str | None = "Engineering",
+        compensation_text: str | None = "₹20L",
+        posted_at: datetime.datetime | None = datetime.datetime(2026, 11, 1, 9, 0, 0),
+    ) -> NormalizedJob:
+        return NormalizedJob(
+            external_job_id=ext_id,
+            title=title,
+            apply_url=apply_url,
+            description_html="<p>Requirements: Python, SQL</p>",
+            description_text="Requirements: Python, SQL",
+            locations=["Bengaluru, India"],
+            workplace_type="hybrid",
+            department=department,
+            compensation_text=compensation_text,
+            posted_at=posted_at,
+        )
+
+    # Initial insert of 5 jobs via _apply_sync_success directly so we can control all NormalizedJob fields.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm("j-url"),
+                _make_norm("j-dept"),
+                _make_norm("j-comp"),
+                _make_norm("j-posted"),
+                _make_norm("j-null-posted"),
+            ],
+            t1,
+        )
+        db.commit()
+
+    # Metadata-only updates (same content_hash): apply_url, department, compensation_text, posted_at.
+    # Also verify posted_at=None on j-null-posted does NOT trigger an update or wipe existing posted_at.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        fetched, upserted, deactivated = sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm("j-url", apply_url="https://example.com/apply/updated"),
+                _make_norm("j-dept", department="Platform"),
+                _make_norm("j-comp", compensation_text="₹25L"),
+                _make_norm("j-posted", posted_at=datetime.datetime(2026, 11, 15, 9, 0, 0)),
+                _make_norm("j-null-posted", posted_at=None),
+            ],
+            t2,
+        )
+        db.commit()
+    assert (fetched, upserted, deactivated) == (5, 5, 0)
+
+    with db_factory() as db:
+        by_ext = {
+            s.external_job_id: (s, db.get(Job, s.job_id))
+            for s in db.scalars(select(ExternalJobSource)).all()
+        }
+        assert by_ext["j-url"][0].apply_url == "https://example.com/apply/updated"
+        assert by_ext["j-url"][1].updated_at == t2
+        assert by_ext["j-dept"][0].department == "Platform"
+        assert by_ext["j-dept"][1].updated_at == t2
+        assert by_ext["j-comp"][0].compensation_text == "₹25L"
+        assert by_ext["j-comp"][1].updated_at == t2
+        assert by_ext["j-posted"][0].posted_at == datetime.datetime(2026, 11, 15, 9, 0, 0)
+        assert by_ext["j-posted"][1].updated_at == t2
+        # j-null-posted was treated as unchanged: posted_at preserved, job.updated_at stayed t1,
+        # last_seen_at bumped to t2.
+        assert by_ext["j-null-posted"][0].posted_at == datetime.datetime(2026, 11, 1, 9, 0, 0)
+        assert by_ext["j-null-posted"][0].last_seen_at == t2
+        assert by_ext["j-null-posted"][1].updated_at == t1
+
+        # Manually expire j-url's Job row while leaving source.is_active=True to verify reactivation.
+        by_ext["j-url"][1].status = "expired"
+        db.commit()
+
+    # Sync with j-url present (reactivated) and j-dept/j-comp/j-posted/j-null-posted missing (deactivated).
+    # Verify deactivation uses eager-loaded source.job with zero extra SELECT FROM jobs statements.
+    statements, detach = _record_sql(engine)
+    try:
+        with db_factory() as db:
+            company = db.get(TrackedCompany, company_id)
+            fetched, upserted, deactivated = sync_module._apply_sync_success(
+                db,
+                company,
+                [_make_norm("j-url", apply_url="https://example.com/apply/updated")],
+                t3,
+            )
+            db.commit()
+    finally:
+        detach()
+
+    assert (fetched, upserted, deactivated) == (1, 1, 4)
+    standalone_job_selects = [
+        s
+        for s in statements
+        if s.lstrip().upper().startswith("SELECT")
+        and "FROM jobs" in s
+        and "external_job_sources" not in s
+    ]
+    assert standalone_job_selects == []
+
+    with db_factory() as db:
+        by_ext = {
+            s.external_job_id: (s, db.get(Job, s.job_id))
+            for s in db.scalars(select(ExternalJobSource)).all()
+        }
+        assert by_ext["j-url"][0].is_active is True
+        assert by_ext["j-url"][1].status == "approved"
+        assert by_ext["j-url"][1].updated_at == t3
+        for missing_id in ("j-dept", "j-comp", "j-posted", "j-null-posted"):
+            assert by_ext[missing_id][0].is_active is False
+            assert by_ext[missing_id][1].status == "expired"
+            assert by_ext[missing_id][1].updated_at == t3
+
+    # Content change on j-url updates title, description, skills, and content_hash.
+    with db_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        sync_module._apply_sync_success(
+            db,
+            company,
+            [
+                _make_norm(
+                    "j-url",
+                    title="Senior Python Engineer",
+                    apply_url="https://example.com/apply/updated",
+                )
+            ],
+            t4,
+        )
+        db.commit()
+    with db_factory() as db:
+        src = db.scalars(
+            select(ExternalJobSource).where(ExternalJobSource.external_job_id == "j-url")
+        ).one()
+        job = db.get(Job, src.job_id)
+        assert job.title == "Senior Python Engineer"
+        assert job.updated_at == t4
+
+
+def test_sync_chunked_bulk_touch_updates_all_batches(db_factory, monkeypatch):
+    import app.external_jobs.sync as sync_module
+
+    engine = db_factory.kw["bind"]
+    _seed_tracked(db_factory)
+    t1 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+    t2 = datetime.datetime(2026, 12, 2, 10, 0, 0)
+    job_count = 55
+    payload = _greenhouse_payload(
+        [_gh_job(i, title=f"Engineer {i}") for i in range(1, job_count + 1)]
+    )
+
+    monkeypatch.setattr(sync_module, "utcnow", lambda: t1)
+    _sync_with_payload(db_factory, payload)
+
+    monkeypatch.setattr(sync_module, "utcnow", lambda: t2)
+    monkeypatch.setattr(sync_module, "BULK_TOUCH_BATCH_SIZE", 20)
+    statements, detach = _record_sql(engine)
+    try:
+        res = _sync_with_payload(db_factory, payload)
+    finally:
+        detach()
+
+    assert res[0].status == "ok" and res[0].upserted == job_count
+    bulk_updates = [
+        s for s in statements if s.lstrip().upper().startswith("UPDATE EXTERNAL_JOB_SOURCES")
+    ]
+    assert len(bulk_updates) == 3  # ceil(55 / 20)
+
+    with db_factory() as db:
+        jobs = list(db.scalars(select(Job)).all())
+        sources = list(db.scalars(select(ExternalJobSource)).all())
+        assert all(j.updated_at == t1 for j in jobs)
+        assert all(s.last_seen_at == t2 for s in sources)
 
 
 # --------------------------------------------------------------------------- API integration

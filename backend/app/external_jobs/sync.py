@@ -9,8 +9,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, defer, joinedload, sessionmaker
 
 from ..config import settings
 from ..core.time import utcnow
@@ -37,6 +37,7 @@ POLITE_DELAY_RANGE = (0.2, 0.4)
 SYNC_RETRY_BACKOFF_SECONDS = 1.0
 SYNC_MAX_RETRIES = 2
 EMPTY_BOARD_GUARD_MIN_ACTIVE = 10
+BULK_TOUCH_BATCH_SIZE = 500
 _SUBMITTED_EXCLUDED = ("saved", "in_progress")
 
 _sync_lock = threading.Lock()
@@ -120,6 +121,32 @@ def _primary_location(locations: list[str]) -> str | None:
     return cleaned[0][:100] if cleaned else None
 
 
+def _existing_listing_needs_update(
+    source: ExternalJobSource,
+    job_row: Job,
+    company: TrackedCompany,
+    item: NormalizedJob,
+    info: dict[str, Any],
+) -> bool:
+    """Return True when an existing listing requires ORM column updates."""
+    if source.content_hash != info["content_hash"]:
+        return True
+    if not source.is_active or job_row.status != "approved":
+        return True
+    if job_row.expires_at is not None or job_row.source_type != "external":
+        return True
+    return (
+        source.apply_url != item.apply_url
+        or source.department != item.department
+        or source.compensation_text != item.compensation_text
+        or (item.posted_at is not None and source.posted_at != item.posted_at)
+        or source.company_id != company.id
+        or job_row.employer_id != company.employer_id
+        or source.ats_type != company.ats_type
+        or source.board_token != company.board_token
+    )
+
+
 def _apply_sync_success(
     db: Session,
     company: TrackedCompany,
@@ -128,14 +155,17 @@ def _apply_sync_success(
 ) -> tuple[int, int, int]:
     """Apply one company's successful fetch. Returns ``(fetched, upserted, deactivated)``."""
     fetched = len(raw_jobs or [])
-    active_sources = list(
+    all_sources = list(
         db.scalars(
-            select(ExternalJobSource).where(
-                ExternalJobSource.company_id == company.id,
-                ExternalJobSource.is_active.is_(True),
+            select(ExternalJobSource)
+            .where(ExternalJobSource.company_id == company.id)
+            .options(
+                joinedload(ExternalJobSource.job),
+                defer(ExternalJobSource.description_html),
             )
         ).all()
     )
+    active_sources = [source for source in all_sources if source.is_active]
 
     # Empty-board guard: first valid empty response for a populated board is
     # recorded as a warning and skips deactivation; the second consecutive one
@@ -159,11 +189,6 @@ def _apply_sync_success(
     else:
         company.consecutive_empty_syncs = 0
 
-    all_sources = list(
-        db.scalars(
-            select(ExternalJobSource).where(ExternalJobSource.company_id == company.id)
-        ).all()
-    )
     by_external_id = {source.external_job_id: source for source in all_sources}
 
     # Enrich each qualifying posting once. This is deterministic/offline; no
@@ -192,16 +217,17 @@ def _apply_sync_success(
 
     upserted = 0
     seen_ids: set[str] = set()
+    pending_new: list[tuple[Job, NormalizedJob, dict[str, Any]]] = []
+    unchanged_job_ids: list[int] = []
+
     for item, info in qualifying:
+        if item.external_job_id in seen_ids:
+            continue
         seen_ids.add(item.external_job_id)
         source = by_external_id.get(item.external_job_id)
-        content_changed = source is None or source.content_hash != info["content_hash"]
-        if content_changed:
-            required, optional = extract_job_skills(info["description_text"])
-        else:
-            required, optional = [], []
 
         if source is None:
+            required, optional = extract_job_skills(info["description_text"])
             created_at = item.posted_at or sync_started_at
             job_row = Job(
                 employer_id=company.employer_id,
@@ -221,9 +247,63 @@ def _apply_sync_success(
                 created_at=created_at,
                 updated_at=sync_started_at,
             )
-            db.add(job_row)
-            db.flush()
-            source = ExternalJobSource(
+            pending_new.append((job_row, item, info))
+            upserted += 1
+            continue
+
+        job_row = source.job
+        if job_row is None:
+            continue
+
+        if not _existing_listing_needs_update(source, job_row, company, item, info):
+            unchanged_job_ids.append(source.job_id)
+            upserted += 1
+            continue
+
+        content_changed = source.content_hash != info["content_hash"]
+        if content_changed:
+            required, optional = extract_job_skills(info["description_text"])
+        else:
+            required, optional = [], []
+
+        job_row.employer_id = company.employer_id
+        job_row.title = item.title
+        job_row.description = info["description_text"] or ""
+        job_row.location_city = _primary_location(item.locations)
+        job_row.work_type = canonical_work_type(item.workplace_type)
+        job_row.min_experience_years = info["min_years"]
+        job_row.status = "approved"  # reactivates a previously expired posting
+        job_row.source_type = "external"
+        job_row.experience_tier = info["tier"]
+        job_row.expires_at = None
+        job_row.updated_at = sync_started_at
+        if content_changed:
+            job_row.required_skills = skills_payload(required, level="required")
+            job_row.optional_skills = skills_payload(optional, level="optional")
+        source.company_id = company.id
+        source.ats_type = company.ats_type
+        source.board_token = company.board_token
+        source.apply_url = item.apply_url
+        source.department = item.department
+        source.locations = item.locations
+        source.workplace_type = item.workplace_type
+        source.description_html = item.description_html
+        source.compensation_text = item.compensation_text
+        source.is_india_eligible = bool(info["india"])
+        source.experience_tier = info["tier"]
+        if item.posted_at is not None:
+            source.posted_at = item.posted_at
+        source.last_seen_at = sync_started_at
+        source.content_hash = info["content_hash"]
+        source.is_active = True
+        source.updated_at = sync_started_at
+        upserted += 1
+
+    if pending_new:
+        db.add_all([job_row for job_row, _, _ in pending_new])
+        db.flush()
+        new_sources = [
+            ExternalJobSource(
                 job_id=job_row.id,
                 company_id=company.id,
                 ats_type=company.ats_type,
@@ -243,44 +323,19 @@ def _apply_sync_success(
                 content_hash=info["content_hash"],
                 is_active=True,
             )
-            db.add(source)
-            by_external_id[item.external_job_id] = source
-        else:
-            job_row = source.job or db.get(Job, source.job_id)
-            if job_row is None:
-                continue
-            job_row.employer_id = company.employer_id
-            job_row.title = item.title
-            job_row.description = info["description_text"] or ""
-            job_row.location_city = _primary_location(item.locations)
-            job_row.work_type = canonical_work_type(item.workplace_type)
-            job_row.min_experience_years = info["min_years"]
-            job_row.status = "approved"  # reactivates a previously expired posting
-            job_row.source_type = "external"
-            job_row.experience_tier = info["tier"]
-            job_row.expires_at = None
-            job_row.updated_at = sync_started_at
-            if content_changed:
-                job_row.required_skills = skills_payload(required, level="required")
-                job_row.optional_skills = skills_payload(optional, level="optional")
-            source.company_id = company.id
-            source.ats_type = company.ats_type
-            source.board_token = company.board_token
-            source.apply_url = item.apply_url
-            source.department = item.department
-            source.locations = item.locations
-            source.workplace_type = item.workplace_type
-            source.description_html = item.description_html
-            source.compensation_text = item.compensation_text
-            source.is_india_eligible = bool(info["india"])
-            source.experience_tier = info["tier"]
-            if item.posted_at is not None:
-                source.posted_at = item.posted_at
-            source.last_seen_at = sync_started_at
-            source.content_hash = info["content_hash"]
-            source.is_active = True
-            source.updated_at = sync_started_at
-        upserted += 1
+            for job_row, item, info in pending_new
+        ]
+        db.add_all(new_sources)
+
+    if unchanged_job_ids:
+        for start in range(0, len(unchanged_job_ids), BULK_TOUCH_BATCH_SIZE):
+            batch = unchanged_job_ids[start : start + BULK_TOUCH_BATCH_SIZE]
+            db.execute(
+                update(ExternalJobSource)
+                .where(ExternalJobSource.job_id.in_(batch))
+                .values(last_seen_at=sync_started_at)
+                .execution_options(synchronize_session=False)
+            )
 
     deactivated = 0
     if not skip_deactivation:
@@ -289,7 +344,7 @@ def _apply_sync_success(
                 continue
             source.is_active = False
             source.updated_at = sync_started_at
-            job_row = source.job or db.get(Job, source.job_id)
+            job_row = source.job
             if job_row is not None and job_row.source_type == "external":
                 job_row.status = "expired"
                 job_row.updated_at = sync_started_at
