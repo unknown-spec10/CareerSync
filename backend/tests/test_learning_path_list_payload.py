@@ -284,3 +284,57 @@ def test_out_of_range_pagination_is_rejected(env, params):
     response = env["client"].get(_list_url(env), params=params)
 
     assert response.status_code == 422, response.text
+
+
+def test_me_route_matches_applicant_summary_projection_and_pagination(env):
+    applicant_all = env["client"].get(_list_url(env))
+    me_all = env["client"].get("/api/learning-paths/me")
+
+    assert applicant_all.status_code == 200, applicant_all.text
+    assert me_all.status_code == 200, me_all.text
+    assert me_all.json() == applicant_all.json()
+
+    paged_ids = []
+    for skip in range(0, ROW_COUNT, 10):
+        page = env["client"].get("/api/learning-paths/me", params={"skip": skip, "limit": 10})
+        assert page.status_code == 200, page.text
+        rows = page.json()
+        assert len(rows) == 10
+        for row in rows:
+            assert set(row) == SUMMARY_FIELDS
+        paged_ids.extend(row["id"] for row in rows)
+
+    assert paged_ids == [row["id"] for row in me_all.json()]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"limit": 0}, {"limit": -1}, {"limit": 101}, {"skip": -1}],
+)
+def test_me_route_rejects_out_of_range_pagination(env, params):
+    response = env["client"].get("/api/learning-paths/me", params=params)
+
+    assert response.status_code == 422, response.text
+
+
+def test_me_route_returns_404_without_applicant_profile(env):
+    db = env["db"]
+    no_profile_user = User(
+        id=STUDENT_ID + 1,
+        email="c11.noprofile@example.com",
+        password_hash="not-a-real-hash",
+        role="student",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(no_profile_user)
+    db.commit()
+
+    def override_no_profile_user():
+        return db.scalars(select(User).where(User.id == STUDENT_ID + 1)).first()
+
+    app.dependency_overrides[get_current_user] = override_no_profile_user
+    app.dependency_overrides[get_current_user_optional] = override_no_profile_user
+
+    response = env["client"].get("/api/learning-paths/me")
+    assert response.status_code == 404, response.text
