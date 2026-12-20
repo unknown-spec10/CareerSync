@@ -28,6 +28,7 @@ from ..core.credit_service import (
 )
 from ..core.time import utcnow
 from ..db import (
+    Applicant,
     Job,
     LiveDebrief,
     LiveProblem,
@@ -49,6 +50,7 @@ from .ai_guru import (
     generate_live_ai_guru_profile,
 )
 from .common import (
+    ai_guru_locks,
     elapsed_seconds,
     eval_locks,
     execute_locks,
@@ -1078,53 +1080,60 @@ def get_debrief(
             "message": (row.payload or {}).get("error"),
         }
 
-    _eval_handle, lock = eval_locks.acquire_handle(session.id)
+    sid = session.id
+    session_ctx = _session_context(session)
+    _eval_handle, lock = eval_locks.acquire_handle(sid)
     if not lock.acquire(blocking=False):
-        return {"session_id": session.id, "status": "PENDING", **_session_context(session)}
+        return {"session_id": sid, "status": "PENDING", **session_ctx}
     try:
         try:
             payload_obj = grade_debrief(db, session)
         except DebriefGradeError as exc:
-            _store_error(db, session.id, str(exc), attempts + 1)
+            _store_error(db, sid, str(exc), attempts + 1)
             return {
-                "session_id": session.id,
+                "session_id": sid,
                 "status": "ERROR",
-                **_session_context(session),
+                **session_ctx,
                 "message": str(exc)[:500],
             }
         except Exception:
-            logger.exception("live debrief grading crashed for %s", session.id)
-            _store_error(db, session.id, "evaluation crashed unexpectedly", attempts + 1)
+            logger.exception("live debrief grading crashed for %s", sid)
+            _store_error(db, sid, "evaluation crashed unexpectedly", attempts + 1)
             return {
-                "session_id": session.id,
+                "session_id": sid,
                 "status": "ERROR",
-                **_session_context(session),
+                **session_ctx,
                 "message": "evaluation crashed unexpectedly",
             }
 
         payload = payload_obj.model_dump(mode="json")
-        if row is not None:
-            db.delete(row)
-        db.add(LiveDebrief(session_id=session.id, payload=payload))
+        # Re-fetch in a short, fresh transaction after grade_debrief committed
+        # its read phase before calling the LLM.
+        fresh_session = db.get(LiveSession, sid)
+        if fresh_session is None:
+            raise HTTPException(status_code=404, detail="Interview session not found.")
+        fresh_row = db.get(LiveDebrief, sid)
+        if fresh_row is not None:
+            db.delete(fresh_row)
+            db.flush()
+        db.add(LiveDebrief(session_id=sid, payload=payload))
         db.flush()
-        session.overall_score = rubric_overall_score(payload_obj, session.mode or "coding")
-        session.status = "ready"
-        session.completed_at = utcnow()
+        fresh_session.overall_score = rubric_overall_score(
+            payload_obj, fresh_session.mode or "coding"
+        )
+        fresh_session.status = "ready"
+        fresh_session.completed_at = utcnow()
+        session_ctx = _session_context(fresh_session)
+        review_data = _debrief_review_data(db, fresh_session)
         db.commit()
     finally:
         lock.release()
 
-    # Best-effort AI Guru refresh from the new debrief; a profile failure
-    # must never turn a READY debrief into an error.
-    try:
-        generate_live_ai_guru_profile(applicant.id, db, latest_session_id=session.id)
-    except Exception:
-        logger.exception("live AI Guru refresh failed for applicant %s", applicant.id)
     return {
-        "session_id": session.id,
+        "session_id": sid,
         "status": "READY",
-        **_session_context(session),
-        **_debrief_review_data(db, session),
+        **session_ctx,
+        **review_data,
         **payload,
     }
 
@@ -1220,15 +1229,13 @@ def _enrich_ai_guru_profile(
 
 def _ai_guru_profile(db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
-    scored_sessions = fetch_scored_session_summaries(db, applicant.id)
+    applicant_id = applicant.id
+    scored_sessions = fetch_scored_session_summaries(db, applicant_id)
     latest = scored_sessions[-1] if scored_sessions else None
     profile = applicant.candidate_profile or {}
 
-    # A stored profile is only trustworthy if it was built from the newest
-    # graded session. The debrief finalize path regenerates it inline, but that
-    # call is best-effort (provider hiccup, process restart); without this
-    # backstop the page would show that older snapshot indefinitely. A seeded
-    # profile with no provenance marker regenerates once, then carries one.
+    # AI Guru regenerates on demand whenever the stored profile predates the
+    # newest graded session (or lacks a provenance marker, e.g. a seeded row).
     fresh = bool(profile) and (
         latest is None or profile.get("generated_from_session_id") == latest.id
     )
@@ -1240,22 +1247,53 @@ def _ai_guru_profile(db: DBSession, current_user):
             "message": "Complete at least one live interview session to unlock AI Guru.",
         }
 
-    regenerated = _call_generate_live_ai_guru_profile(
-        applicant.id,
-        db,
-        latest_session_id=latest.id,
-        scored_sessions=scored_sessions,
-    )
-    if regenerated:
-        return _enrich_ai_guru_profile(regenerated, scored_sessions)
-    # Generation is best-effort: never hide an existing profile behind an error.
-    if profile:
-        return _enrich_ai_guru_profile(profile, scored_sessions)
-    return {
-        "status": "generation_failed",
-        "sessions_count": len(scored_sessions),
-        "message": "We couldn't generate your AI Guru insights right now. Please try refreshing.",
-    }
+    initial_generated_from = profile.get("generated_from_session_id")
+
+    # Release the read transaction before waiting on the per-applicant lock so
+    # concurrent requests do not hold database pool connections while blocked.
+    db.commit()
+
+    _guru_handle, lock = ai_guru_locks.acquire_handle(str(applicant_id))
+    with lock:
+        # Re-read the applicant inside the lock: another concurrent request may
+        # have already regenerated and committed the fresh profile while we
+        # waited. Reuse the pre-lock scored_sessions scan unless the stored
+        # provenance changed while waiting so the uncontended stale path does
+        # not scan live_sessions twice.
+        applicant = db.get(Applicant, applicant_id)
+        if applicant is None:
+            raise HTTPException(status_code=404, detail="Applicant profile not found.")
+        profile = applicant.candidate_profile or {}
+        current_generated_from = profile.get("generated_from_session_id")
+        if bool(profile) and current_generated_from == latest.id:
+            return _enrich_ai_guru_profile(profile, scored_sessions)
+        if current_generated_from != initial_generated_from:
+            scored_sessions = fetch_scored_session_summaries(db, applicant_id)
+            latest = scored_sessions[-1] if scored_sessions else None
+            if latest is None:
+                return {
+                    "status": "no_sessions",
+                    "message": "Complete at least one live interview session to unlock AI Guru.",
+                }
+            if bool(profile) and current_generated_from == latest.id:
+                return _enrich_ai_guru_profile(profile, scored_sessions)
+
+        regenerated = _call_generate_live_ai_guru_profile(
+            applicant_id,
+            db,
+            latest_session_id=latest.id,
+            scored_sessions=scored_sessions,
+        )
+        if regenerated:
+            return _enrich_ai_guru_profile(regenerated, scored_sessions)
+        # Generation is best-effort: never hide an existing profile behind an error.
+        if profile:
+            return _enrich_ai_guru_profile(profile, scored_sessions)
+        return {
+            "status": "generation_failed",
+            "sessions_count": len(scored_sessions),
+            "message": "We couldn't generate your AI Guru insights right now. Please try refreshing.",
+        }
 
 
 def _refresh_ai_guru_profile(db: DBSession, current_user):
@@ -1321,8 +1359,8 @@ def get_ai_guru(
     db: Annotated[DBSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role("student"))],
 ):
-    """Stored cumulative profile (generated at debrief finalize), same
-    contract as the legacy route."""
+    """Stored cumulative profile, regenerated on demand when stale (serialized
+    per applicant); same contract as the legacy route."""
     return _ai_guru_profile(db, current_user)
 
 

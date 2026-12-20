@@ -1289,6 +1289,76 @@ def test_debrief_ready_returns_discussion_notes_and_enforces_ownership(env, monk
     assert client.get(f"/api/live-interview/{sid}/debrief").status_code == 403
 
 
+def test_debrief_poll_commits_ready_without_calling_ai_guru(env, monkeypatch):
+    sid = _started_session(env)
+    client = env["client"]
+    llm_calls = []
+    ai_guru_calls = []
+
+    def fake_completion(**kwargs):
+        llm_calls.append(kwargs)
+        return {"content": json.dumps(_debrief_payload())}
+
+    def forbid_ai_guru(*args, **kwargs):
+        ai_guru_calls.append((args, kwargs))
+        raise AssertionError("generate_live_ai_guru_profile must not run during GET /debrief")
+
+    monkeypatch.setattr(llm_router, "generate_chat_completion", fake_completion)
+    monkeypatch.setattr(live_sessions_module, "generate_live_ai_guru_profile", forbid_ai_guru)
+
+    assert client.post(f"/api/live-interview/{sid}/end", json={}).json()["status"] == "evaluating"
+    resp = client.get(f"/api/live-interview/{sid}/debrief")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "READY"
+    assert len(llm_calls) == 1
+    assert ai_guru_calls == []
+
+    db = env["db"]
+    db.expire_all()
+    stored = db.get(LiveSession, sid)
+    assert stored.status == "ready"
+    assert db.get(LiveDebrief, sid) is not None
+
+
+def test_grade_debrief_commits_read_transaction_before_llm_calls(env, monkeypatch):
+    from app.live_interview import debrief as live_debrief_module
+
+    sid = _started_session(env)
+    assert (
+        env["client"].post(f"/api/live-interview/{sid}/end", json={}).json()["status"]
+        == "evaluating"
+    )
+
+    db = TestingSessionLocal()
+    try:
+        session = db.get(LiveSession, sid)
+        assert session is not None
+        assert db.in_transaction() is True
+
+        observed_in_tx: list[bool] = []
+        attempt_counter = {"n": 0}
+
+        def fake_completion(**_kwargs):
+            attempt_counter["n"] += 1
+            observed_in_tx.append(db.in_transaction())
+            if attempt_counter["n"] == 1:
+                return {"content": "not valid json"}
+            return {"content": json.dumps(_debrief_payload())}
+
+        monkeypatch.setattr(llm_router, "generate_chat_completion", fake_completion)
+        monkeypatch.setattr(live_debrief_module.time, "sleep", lambda _s: None)
+
+        payload_obj = live_debrief_module.grade_debrief(db, session)
+        assert payload_obj.rubric["code_quality"].score == 5
+        assert attempt_counter["n"] == 2
+        assert observed_in_tx == [False, False], (
+            f"grade_debrief held an open DB transaction during LLM call(s): {observed_in_tx}"
+        )
+    finally:
+        db.close()
+
+
 # ---------------------------------------------------------------------------
 # Scalar column projection regression tests & benchmark
 # ---------------------------------------------------------------------------

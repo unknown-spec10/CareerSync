@@ -53,7 +53,7 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
 | `backend/app/live_interview/runner_client.py` | Sync client for cadence-runner `POST /internal/run` (Phase 2 seam) |
 | `backend/app/live_interview/limiter.py` | Start caps, turn/copilot/events/execute/retry-eval pacing and caps, and AI Guru refresh/coach limits (in-process, 429), counted from live rows where durable |
 | `backend/app/live_interview/transcribe.py` | `POST /api/interview/transcribe` (Groq STT fallback, migrated at cutover) |
-| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated from debriefs (inline at finalize and lazily by GET when stale); provenance fields are server-derived |
+| `backend/app/live_interview/ai_guru.py` | Cumulative `candidate_profile` regenerated on demand by `GET /ai-guru` when stale (serialized per applicant via `ai_guru_locks`); provenance fields are server-derived |
 | `backend/app/live_interview/adapters.py` | Downstream reads: live interview score; debrief weak skills/concepts, the objective digest and the deterministic rubric-to-level `skill_gaps` map for learning paths, with labels aligned to the frontend/export rubric (`STAR Story Structure`, `Ownership & Impact`, `Reflection & Growth`) |
 | `backend/app/live_interview/common.py` | Shared ownership resolution (`get_owned_live_session`: unknown id 404 before ownership 403) and session helpers used here and by `learning/router.py` |
 | `backend/app/live_interview/sse.py` | Named-event SSE bridge + heartbeat/hard-cut wrapper |
@@ -183,9 +183,11 @@ trigger `POST /api/interview/generate-learning-path/{id}` in `app/learning/route
    for discussion), rendered in the Debrief reference tab with language switching,
    side-by-side comparison, copy and Markdown export. Behavioral sessions never
    attach or render a reference solution, and `debriefExport` suppresses one even
-   if a stale payload carries it. Success stores the payload, sets
-   `overall_score = mean(rubric of that mode)/5`, status READY,
-   `completed_at`, and regenerates the AI Guru profile (best-effort). The
+   if a stale payload carries it. Success stores the payload in a short, fresh
+   write transaction (the read transaction is committed before the grading LLM
+   calls), sets `overall_score = mean(rubric of that mode)/5`, status READY, and
+   `completed_at`, then returns immediately — AI Guru regeneration is deferred
+   to `GET /ai-guru` so debrief polling never waits on an extra LLM call. The
    response carries `mode`, `role`, `problem` (`id`, `title`, `difficulty`,
    `mode`), `language`, `final_code` (from the session Notepad), and
    chronological `transcript` turns (`MM:SS` elapsed timestamps) so the results
@@ -259,10 +261,17 @@ the debrief via the adapters) is unchanged in shape.
   for* rather than the resume's older target. Charge and idempotency
   semantics are unchanged.
 - **AI Guru:** `GET /api/interview/ai-guru` (and `/api/live-interview/ai-guru`)
-  serve the stored profile. Generation happens at debrief finalize and is
-  repeated lazily by that GET when the stored profile predates the newest
-  READY + scored session (the finalize call is best-effort, so a provider
-  hiccup must not freeze the page). `sessions_count`, `last_updated` and
+  serve the stored profile and regenerate it **on demand** when missing or
+  when `generated_from_session_id` predates the newest READY + scored session.
+  Debrief finalization does not call AI Guru synchronously, keeping
+  `GET /debrief` fast and within its polling timeout. Stale regeneration is
+  serialized per applicant with `ai_guru_locks` in
+  `backend/app/live_interview/common.py`; the read transaction is committed
+  before waiting on the lock or calling the LLM, and the applicant profile is
+  re-checked inside the lock (refreshing scored sessions only if the stored
+  provenance changed while waiting) so concurrent requests never trigger
+  duplicate LLM calls and stale regeneration scans `live_sessions` once.
+  Failure is best-effort and falls back to any existing stored profile. `sessions_count`, `last_updated` and
   `generated_from_session_id` are **server-derived** — the provider used to be
   asked for the first two, copied the previous date and incremented the seeded
   counter, which is how a profile stayed "last analyzed June" across graded
@@ -303,7 +312,7 @@ refresh/coach limiter pairs live in the same in-process limiter. See
 - Session ids are dashed UUIDs; `applicant_id` on the row is the integer FK.
   The Notepad is one JSON column mutated only through `edit_notepad`
   (reassign, never in-place).
-- In-process locks (start/turn/eval/notepad) assume the demo's single
+- In-process locks (start/turn/eval/ai_guru/notepad) assume the demo's single
   instance; the production port swaps them for Postgres row locks.
 
 ## Known gaps
