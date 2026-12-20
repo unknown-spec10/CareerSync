@@ -42,6 +42,7 @@ export default function PendingApplyPrompt() {
     pendingJobIdRef.current = next.jobId
     setPending(next)
     setError('')
+    setStatusMessage('')
   }, [])
 
   useEffect(() => {
@@ -93,6 +94,7 @@ export default function PendingApplyPrompt() {
     pendingJobIdRef.current = null
     setPending(null)
     setError('')
+    setStatusMessage('')
   }
 
   return (

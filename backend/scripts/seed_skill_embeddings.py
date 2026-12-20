@@ -71,7 +71,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="RETIRED: canonical skill embedding seeder (offline cutover)"
     )
-    parser.add_argument("--batch-size", type=int, default=50, help="Skills per API batch call")
     parser.add_argument("--force", action="store_true", help="Re-embed all, even if already set")
     parser.add_argument("--dry-run", action="store_true", help="Print skills without API calls")
     args = parser.parse_args()

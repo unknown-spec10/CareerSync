@@ -293,13 +293,17 @@ export default function AdminUsersPage() {
 
   const handleToggleEmployerVerify = async () => {
     if (!drawerEmployer || verifyingEmployer) return
+    const requestId = drawerRequestRef.current
+    const employerId = drawerEmployer.id
+    const companyName = drawerEmployer.company_name
     const nextVerified = !drawerEmployer.is_verified
     setVerifyingEmployer(true)
     setVerifyError('')
     try {
-      const updated = await verifyAdminEmployer(drawerEmployer.id, nextVerified)
+      const updated = await verifyAdminEmployer(employerId, nextVerified)
+      if (requestId !== drawerRequestRef.current) return
       setDrawerEmployer((prev) =>
-        prev
+        prev && prev.id === employerId
           ? {
               ...prev,
               ...updated,
@@ -307,15 +311,14 @@ export default function AdminUsersPage() {
             }
           : prev
       )
-      showSuccess(
-        `${drawerEmployer.company_name} ${nextVerified ? 'verified' : 'verification revoked'}.`
-      )
+      showSuccess(`${companyName} ${nextVerified ? 'verified' : 'verification revoked'}.`)
     } catch (err) {
+      if (requestId !== drawerRequestRef.current) return
       // A toast is deferred while the native drawer <dialog> is open, so show
       // employer verification errors inline inside the drawer.
       setVerifyError(getApiError(err, 'Unable to update employer verification'))
     } finally {
-      setVerifyingEmployer(false)
+      if (requestId === drawerRequestRef.current) setVerifyingEmployer(false)
     }
   }
 

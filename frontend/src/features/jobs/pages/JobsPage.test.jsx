@@ -1871,6 +1871,15 @@ describe('JobsPage — job listing & application contract', () => {
       ])
     })
 
+    // Wait for the debounced sort request to fire so the batching reset effect has settled
+    // before clicking See more.
+    await waitFor(() => {
+      const recentRequests = api.get.mock.calls.filter(
+        ([url, config]) => url === '/api/jobs' && config?.params?.sort === 'recent'
+      )
+      expect(recentRequests.length).toBeGreaterThan(0)
+    })
+
     // Click "See more" to reveal all 24 items and verify null/invalid dates fall to the end
     // ordered by match_score descending (0.89 > 0.85 > 0.72).
     await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
@@ -2660,6 +2669,8 @@ describe('JobsPage — job listing & application contract', () => {
     } finally {
       restoreDialog()
     }
+  })
+
   it('sends sort=relevance for personalized students, shows inline sort-status line, and switches to sort=recent via Switch to Recent', async () => {
     const scoredJobs = [
       { ...job, id: 101, title: 'Backend Engineer Intern', company: 'Stripe', match_score: 0.96, is_saved: true },

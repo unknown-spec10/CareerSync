@@ -35,7 +35,6 @@ const MyLearningPathsPage = () => {
     const [applicantId, setApplicantId] = useState(() => secureStorage.getItem('db_applicant_id') || null)
     const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
     const [loading, setLoading] = useState(true)
-    const [hasSettled, setHasSettled] = useState(false)
     const [loadError, setLoadError] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
     const [statusFilter, setStatusFilter] = useState('all')
@@ -57,11 +56,19 @@ const MyLearningPathsPage = () => {
     const searchInputRef = useRef(null)
     const toast = useToast()
 
-    const { data: studentApplicant } = useCachedQuery(
+    const {
+        data: studentApplicant,
+        refetch: refetchStudentApplicant,
+    } = useCachedQuery(
         CACHE_KEYS.studentApplicant,
         loadStudentApplicant,
         { enabled: !applicantId }
     )
+
+    const openCreateDrawer = () => {
+        if (!applicantId) refetchStudentApplicant()
+        setCreateDrawerOpen(true)
+    }
 
     useEffect(() => {
         const resolvedId = studentApplicant?.id != null ? String(studentApplicant.id) : null
@@ -91,8 +98,7 @@ const MyLearningPathsPage = () => {
                 setLoadError(getApiError(error, 'Unable to load your learning paths'))
             }
         } finally {
-            setLoading(false)
-            setHasSettled(true)
+            if (!silent) setLoading(false)
         }
     }
 
@@ -186,7 +192,7 @@ const MyLearningPathsPage = () => {
         }
     }
 
-    if (loading && !hasSettled) {
+    if (loading) {
         return (
             <div role="status" className="flex items-center justify-center min-h-screen">
                 <span className="sr-only">Loading learning paths...</span>
@@ -255,7 +261,7 @@ const MyLearningPathsPage = () => {
                     <div className="shrink-0">
                         <button
                             type="button"
-                            onClick={() => setCreateDrawerOpen(true)}
+                            onClick={openCreateDrawer}
                             className="app-btn-primary"
                         >
                             Create Learning Path
@@ -268,7 +274,10 @@ const MyLearningPathsPage = () => {
                 <ErrorNotice
                     title="Could not load your learning paths"
                     message={loadError}
-                    onRetry={() => fetchPaths()}
+                    onRetry={() => {
+                        fetchPaths()
+                        if (!applicantId) refetchStudentApplicant()
+                    }}
                 />
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
@@ -280,7 +289,7 @@ const MyLearningPathsPage = () => {
                     <div className="flex flex-wrap items-center justify-center gap-3">
                         <button
                             type="button"
-                            onClick={() => setCreateDrawerOpen(true)}
+                            onClick={openCreateDrawer}
                             className="app-btn-primary"
                         >
                             Create Learning Path

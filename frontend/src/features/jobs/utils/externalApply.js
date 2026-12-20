@@ -17,7 +17,7 @@ function safeExternalApplyUrl(url) {
  * Popup-safe external apply: open the tab synchronously inside the click
  * handler, persist the return prompt, then fire click tracking in parallel.
  */
-export function startExternalApply(job, { onTracked } = {}) {
+export function startExternalApply(job, { onTracked, onTrackedError } = {}) {
   const url = safeExternalApplyUrl(job?.apply_url)
   if (!url) return { started: false, url: null, error: 'This listing does not have a valid application URL.' }
 
@@ -42,9 +42,10 @@ export function startExternalApply(job, { onTracked } = {}) {
   api
     .post(`/api/jobs/${job.id}/click`)
     .then((res) => onTracked?.(res?.data?.application))
-    .catch(() => {
+    .catch((err) => {
       // The redirect already happened; the return prompt still lets the student
       // record their own outcome even if click tracking failed transiently.
+      onTrackedError?.(err)
     })
 
   return { started: true, url, error: null }

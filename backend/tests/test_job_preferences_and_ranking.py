@@ -29,7 +29,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture(autouse=True)
@@ -156,13 +156,40 @@ def test_patch_and_get_student_profile_persists_job_preferences_and_syncs_locati
     assert get_resp.json()["job_preferences"] == body["job_preferences"]
 
     # Clearing preferred_locations also clears Applicant.preferred_locations
+    # without resetting the other preferences omitted from this partial PATCH.
     clear_resp = client.patch(
         "/api/student/profile",
         json={"job_preferences": {"preferred_locations": []}},
     )
     assert clear_resp.status_code == 200
-    assert clear_resp.json()["job_preferences"]["preferred_locations"] == []
+    assert clear_resp.json()["job_preferences"] == {
+        "target_roles": ["Software Engineer", "Backend Developer"],
+        "preferred_locations": [],
+        "work_types": ["remote", "hybrid"],
+        "experience_tiers": ["intern", "fresher"],
+        "visa_sponsorship": True,
+        "min_salary": "12 LPA",
+    }
     db_session.refresh(applicant)
+    assert applicant.preferred_locations == []
+    assert applicant.job_preferences["target_roles"] == ["Software Engineer", "Backend Developer"]
+
+    # A later partial PATCH only changes the supplied field.
+    partial_resp = client.patch(
+        "/api/student/profile",
+        json={"job_preferences": {"visa_sponsorship": False}},
+    )
+    assert partial_resp.status_code == 200
+    assert partial_resp.json()["job_preferences"] == {
+        "target_roles": ["Software Engineer", "Backend Developer"],
+        "preferred_locations": [],
+        "work_types": ["remote", "hybrid"],
+        "experience_tiers": ["intern", "fresher"],
+        "visa_sponsorship": False,
+        "min_salary": "12 LPA",
+    }
+    db_session.refresh(applicant)
+    assert applicant.job_preferences["work_types"] == ["remote", "hybrid"]
     assert applicant.preferred_locations == []
 
 

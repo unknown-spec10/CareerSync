@@ -455,36 +455,41 @@ def update_student_profile(
 
     if payload.job_preferences is not None:
         edited_fields.append("job_preferences")
-        cleaned_roles: list[str] = []
-        seen_roles: set[str] = set()
-        for raw_role in payload.job_preferences.target_roles:
-            role_text = clean_profile_text(str(raw_role), max_length=120)
-            if role_text and role_text.lower() not in seen_roles:
-                seen_roles.add(role_text.lower())
-                cleaned_roles.append(role_text)
-
-        cleaned_locations: list[str] = []
-        seen_locations: set[str] = set()
-        for raw_loc in payload.job_preferences.preferred_locations:
-            loc_text = clean_profile_text(str(raw_loc), max_length=120)
-            if loc_text and loc_text.lower() not in seen_locations:
-                seen_locations.add(loc_text.lower())
-                cleaned_locations.append(loc_text)
-
-        raw_salary = payload.job_preferences.min_salary
-        cleaned_salary = (
-            clean_profile_text(raw_salary, max_length=100) if raw_salary is not None else ""
-        )
-
-        applicant.job_preferences = {
-            "target_roles": cleaned_roles,
-            "preferred_locations": cleaned_locations,
-            "work_types": list(payload.job_preferences.work_types),
-            "experience_tiers": list(payload.job_preferences.experience_tiers),
-            "visa_sponsorship": bool(payload.job_preferences.visa_sponsorship),
-            "min_salary": cleaned_salary or None,
-        }
-        applicant.preferred_locations = list(cleaned_locations)
+        prefs_input = payload.job_preferences
+        supplied = prefs_input.model_fields_set
+        merged_prefs = profile_view.job_preferences(applicant)
+        if "target_roles" in supplied:
+            cleaned_roles: list[str] = []
+            seen_roles: set[str] = set()
+            for raw_role in prefs_input.target_roles:
+                role_text = clean_profile_text(str(raw_role), max_length=120)
+                if role_text and role_text.lower() not in seen_roles:
+                    seen_roles.add(role_text.lower())
+                    cleaned_roles.append(role_text)
+            merged_prefs["target_roles"] = cleaned_roles
+        if "preferred_locations" in supplied:
+            cleaned_locations: list[str] = []
+            seen_locations: set[str] = set()
+            for raw_loc in prefs_input.preferred_locations:
+                loc_text = clean_profile_text(str(raw_loc), max_length=120)
+                if loc_text and loc_text.lower() not in seen_locations:
+                    seen_locations.add(loc_text.lower())
+                    cleaned_locations.append(loc_text)
+            merged_prefs["preferred_locations"] = cleaned_locations
+            applicant.preferred_locations = list(cleaned_locations)
+        if "work_types" in supplied:
+            merged_prefs["work_types"] = list(prefs_input.work_types)
+        if "experience_tiers" in supplied:
+            merged_prefs["experience_tiers"] = list(prefs_input.experience_tiers)
+        if "visa_sponsorship" in supplied:
+            merged_prefs["visa_sponsorship"] = bool(prefs_input.visa_sponsorship)
+        if "min_salary" in supplied:
+            raw_salary = prefs_input.min_salary
+            cleaned_salary = (
+                clean_profile_text(raw_salary, max_length=100) if raw_salary is not None else ""
+            )
+            merged_prefs["min_salary"] = cleaned_salary or None
+        applicant.job_preferences = merged_prefs
 
     now = utcnow()
     existing_provenance = (

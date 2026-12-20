@@ -84,4 +84,37 @@ describe('CreditLimitNotice', () => {
     await user.click(link)
     expect(onActionClick).toHaveBeenCalledTimes(1)
   })
+
+  it('renders the learning-path daily generation cap message without credit daily-cap copy or See plans', () => {
+    renderNotice({
+      error: {
+        status: 402,
+        reason: 'daily_generation_limit_reached',
+        message: 'Daily limit reached. You can only generate up to 2 learning paths per day.',
+        isPremium: false,
+        canUpgradeToResolve: false,
+      },
+    })
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/daily learning path limit reached/i)
+    expect(alert).toHaveTextContent(/up to 2 learning paths per day/i)
+    expect(alert).not.toHaveTextContent(/0 of 20/i)
+    expect(within(alert).queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
+
+  it('renders generic charge-failure recovery without See plans', () => {
+    renderNotice({
+      error: {
+        status: 402,
+        reason: 'credit_charge_failed',
+        message: 'Could not charge credits for this session. Please try again.',
+        isPremium: false,
+        canUpgradeToResolve: false,
+      },
+    })
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/could not complete credit charge/i)
+    expect(alert).toHaveTextContent(/could not charge credits for this session/i)
+    expect(within(alert).queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
 })

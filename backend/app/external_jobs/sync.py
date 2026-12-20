@@ -210,7 +210,13 @@ def _apply_sync_success(
         if not settings.STORE_NON_INDIA_JOBS and not india:
             continue
         min_years = extract_min_experience_years(description_text, tier)
-        digest = content_hash(item.title, description_text, item.locations, item.workplace_type)
+        digest = content_hash(
+            item.title,
+            description_text,
+            item.locations,
+            item.workplace_type,
+            description_html=item.description_html,
+        )
         qualifying.append(
             (
                 item,
@@ -405,6 +411,25 @@ async def _fetch_all(
     return list(await asyncio.gather(*(one(s) for s in snapshots)))
 
 
+async def _await_in_thread(func: Any, *args: Any) -> Any:
+    """Await a worker-thread call, waiting out the worker if the task is cancelled.
+
+    The sync lock is released in ``finally``; if cancellation returned while the
+    worker still held a DB transaction, another sync could overlap it. Shielding
+    the future and awaiting it on cancellation keeps the lock honest.
+    """
+    loop = asyncio.get_running_loop()
+    future = loop.run_in_executor(None, func, *args)
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        try:
+            await future
+        except Exception:  # noqa: BLE001 - cancellation wins; surface it to caller
+            pass
+        raise
+
+
 async def sync_all_companies(
     session_factory: Any = None,
     *,
@@ -427,7 +452,7 @@ async def sync_all_companies(
     if not _sync_lock.acquire(blocking=False):
         raise SyncInProgressError("An external job sync is already in progress")
     try:
-        snapshots = await asyncio.to_thread(_load_snapshots_in_session, session_factory, company_id)
+        snapshots = await _await_in_thread(_load_snapshots_in_session, session_factory, company_id)
         if not snapshots:
             return []
 
@@ -452,7 +477,7 @@ async def sync_all_companies(
                 result.status = "error"
                 result.errors.append(error or "fetch failed")
                 try:
-                    await asyncio.to_thread(
+                    await _await_in_thread(
                         _record_sync_failure,
                         session_factory,
                         snapshot.id,
@@ -465,7 +490,7 @@ async def sync_all_companies(
 
             sync_started_at = utcnow()
             try:
-                fetched, upserted, deactivated = await asyncio.to_thread(
+                fetched, upserted, deactivated = await _await_in_thread(
                     _commit_company_sync,
                     session_factory,
                     snapshot.id,
@@ -481,7 +506,7 @@ async def sync_all_companies(
                 result.status = "error"
                 result.errors.append(f"database error: {type(exc).__name__}")
                 try:
-                    await asyncio.to_thread(
+                    await _await_in_thread(
                         _record_sync_failure,
                         session_factory,
                         snapshot.id,

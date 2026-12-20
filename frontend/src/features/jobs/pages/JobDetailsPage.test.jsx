@@ -990,7 +990,7 @@ describe('JobDetailsPage — external apply flow', () => {
     metadata: {},
   }
 
-  it('shows info toast with Open link and updates Save Job to Saved after click tracking resolves when window.open returns null', async () => {
+  it('shows honest info toast with Open link and refreshes applications without flipping bookmark Save state when window.open returns null', async () => {
     seedStudentSession()
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
     let applications = []
@@ -1023,7 +1023,9 @@ describe('JobDetailsPage — external apply flow', () => {
     expect(api.post).toHaveBeenCalledWith('/api/jobs/5/click')
     expect(screen.queryByText(/could not open the company site/i)).not.toBeInTheDocument()
     expect(
-      await screen.findByText(/opened acme application in a new tab\. tracked as in progress\./i)
+      await screen.findByText(
+        /opened acme application in a new tab\. use open link if no tab appeared\./i
+      )
     ).toBeInTheDocument()
 
     // Cache invalidation must wait until POST /api/jobs/5/click settles.
@@ -1044,8 +1046,15 @@ describe('JobDetailsPage — external apply flow', () => {
       clickReq.resolve({ data: { application: { job_id: 5, status: 'in_progress' } } })
     })
 
-    const savedBtn = await screen.findByRole('button', { name: /^saved$/i })
-    expect(savedBtn).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => {
+      expect(
+        api.get.mock.calls.filter(([url]) => url === '/api/student/applications/jobs').length
+      ).toBeGreaterThan(initialAppsCalls)
+    })
+    // #283: tracking status no longer controls the Save bookmark; Save stays off.
+    const refreshedSaveBtn = screen.getByRole('button', { name: /save job/i })
+    expect(refreshedSaveBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('button', { name: /^saved$/i })).not.toBeInTheDocument()
   })
 
   it('shows an error toast and skips window.open and click tracking when apply_url is invalid', async () => {

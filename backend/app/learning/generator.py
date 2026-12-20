@@ -561,7 +561,7 @@ def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
         account = credit_service.get_or_create_account(applicant_id)
         payload = build_credit_error_payload(
             message=limit_msg,
-            reason="daily_limit_reached",
+            reason="daily_generation_limit_reached",
             account=account,
             cost=_learning_path_cost(db),
         )
@@ -614,7 +614,14 @@ def _charge_and_compensate_path(
         except Exception:
             db.rollback()
             logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
-        payload = e.payload if isinstance(e, InsufficientCreditsError) and e.payload else None
+        if isinstance(e, InsufficientCreditsError) and e.payload:
+            payload = e.payload
+        else:
+            payload = {
+                "message": "Could not charge credits for this learning path. Please try again.",
+                "reason": "credit_charge_failed",
+                "can_upgrade_to_resolve": False,
+            }
         raise CreditChargeFailed(
             "Could not charge credits for this learning path. Please try again.",
             payload=payload,

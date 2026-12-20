@@ -624,13 +624,18 @@ export default function JobsPage() {
           invalidate(CACHE_KEYS.applications)
           refetchApplications()
         },
+        onTrackedError: () => {
+          invalidate(CACHE_KEYS.applications)
+          refetchApplications()
+          toastError('Opened the company site, but could not record it in your tracker.')
+        },
       })
       if (!result.started) {
         toastError(result.error || 'Could not open the company site.')
       } else {
         const companyLabel = jobObj.company || 'company'
         toastInfo(
-          `Opened ${companyLabel} application in a new tab. Tracked as In Progress.`,
+          `Opened ${companyLabel} application in a new tab. Use Open link if no tab appeared.`,
           5000,
           {
             label: 'Open link',

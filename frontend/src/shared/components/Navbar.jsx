@@ -21,6 +21,8 @@ export default function Navbar() {
   const previousScrollY = useRef(0)
   const navRef = useRef(null)
   const mobileMenuOpenRef = useRef(false)
+  const keyboardFocusInNavRef = useRef(false)
+  const pointerDownRef = useRef(false)
 
   useEffect(() => {
     mobileMenuOpenRef.current = mobileMenuOpen
@@ -32,7 +34,7 @@ export default function Navbar() {
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY
-      const focusInNav = navRef.current?.contains(document.activeElement) ?? false
+      const focusInNav = keyboardFocusInNavRef.current
 
       if (currentScrollY < previousScrollY.current || currentScrollY < 20) {
         setNavbarVisible(true)
@@ -132,8 +134,28 @@ export default function Navbar() {
     <nav
       ref={navRef}
       aria-label="Main navigation"
-      onFocus={() => setNavbarVisible(true)}
-      className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out focus-within:translate-y-0 ${
+      onPointerDown={() => {
+        pointerDownRef.current = true
+      }}
+      onFocus={() => {
+        const pointerInitiated = pointerDownRef.current
+        pointerDownRef.current = false
+        if (pointerInitiated) {
+          keyboardFocusInNavRef.current = false
+          return
+        }
+        keyboardFocusInNavRef.current = true
+        setNavbarVisible(true)
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return
+        keyboardFocusInNavRef.current = false
+        pointerDownRef.current = false
+        if (window.scrollY > 100 && !mobileMenuOpenRef.current) {
+          setNavbarVisible(false)
+        }
+      }}
+      className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out has-[:focus-visible]:translate-y-0 ${
         navbarVisible ? 'translate-y-0' : '-translate-y-full'
       }`}
     >

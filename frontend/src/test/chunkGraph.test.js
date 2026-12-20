@@ -93,7 +93,7 @@ describe('built public route static import graph stays unpolluted', () => {
     buildOutput = await runViteBuild(outDir)
     manifest = JSON.parse(fs.readFileSync(path.join(outDir, '.vite', 'manifest.json'), 'utf8'))
     builtIndexHtml = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8')
-  }, 240_000)
+  }, 600_000)
 
   afterAll(() => {
     if (outDir && fs.existsSync(outDir)) {

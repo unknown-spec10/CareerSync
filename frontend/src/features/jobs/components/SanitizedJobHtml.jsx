@@ -67,9 +67,9 @@ function sanitizeHref(rawHref) {
 function parsePositiveSpan(rawValue) {
   if (rawValue == null) return undefined
   const trimmed = String(rawValue).trim()
-  if (!/^\d+$/.test(trimmed)) return undefined
+  if (!/^\d+$/.test(trimmed) || trimmed.length > 4) return undefined
   const parsed = Number.parseInt(trimmed, 10)
-  return parsed >= 1 ? parsed : undefined
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 1000 ? parsed : undefined
 }
 
 function parseThScope(rawValue) {

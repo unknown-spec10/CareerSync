@@ -147,6 +147,7 @@ export default function DashboardLayout({ children }) {
   // `notifications` cache entry owned by `shared/api/queries.js`) with the
   // client-derived application/credit notices below.
   const [notifications, setNotifications] = useState([])
+  const [localReadAlertIds, setLocalReadAlertIds] = useState(() => new Set())
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
   const [notificationStatusMessage, setNotificationStatusMessage] = useState('')
@@ -157,6 +158,10 @@ export default function DashboardLayout({ children }) {
   const userId = user?.id
   const userRole = user?.role
   const isStudent = userRole === 'student'
+
+  useEffect(() => {
+    setLocalReadAlertIds(new Set())
+  }, [userId])
 
   // Shared server state: the layout owns the wallet and the bell feed, and
   // every other consumer of a key renders the same entry instead of issuing its
@@ -406,7 +411,7 @@ export default function DashboardLayout({ children }) {
       body: alert.body,
       type: 'job_alert',
       action: 'job_alert',
-      isRead: Boolean(alert.is_read),
+      isRead: Boolean(alert.is_read) || localReadAlertIds.has(alert.id),
     }))
 
     const fingerprint = notificationFingerprint(derivedList)
@@ -419,7 +424,14 @@ export default function DashboardLayout({ children }) {
     }))
     const list = [...alertList, ...derivedWithRead]
     const unreadDerivedCount = derivedWithRead.filter((item) => !item.isRead).length
-    const unreadTotal = unreadDerivedCount + serverUnreadAlertsCount
+    const locallyReadUnreadServerCount = serverJobAlerts.filter(
+      (alert) => !alert.is_read && localReadAlertIds.has(alert.id)
+    ).length
+    const effectiveServerUnreadCount = Math.max(
+      0,
+      serverUnreadAlertsCount - locallyReadUnreadServerCount
+    )
+    const unreadTotal = unreadDerivedCount + effectiveServerUnreadCount
 
     setNotifications(list)
     setHasNewNotifications(unreadTotal > 0)
@@ -436,12 +448,20 @@ export default function DashboardLayout({ children }) {
     applicationsList,
     serverJobAlerts,
     serverUnreadAlertsCount,
+    localReadAlertIds,
     reminderNow,
   ])
 
   const markNotificationsSeen = () => {
     if (notificationFingerprintRef.current) {
       writeSeenFingerprint(userId, notificationFingerprintRef.current)
+    }
+    if (serverJobAlerts.length > 0) {
+      setLocalReadAlertIds((prev) => {
+        const next = new Set(prev)
+        serverJobAlerts.forEach((alert) => next.add(alert.id))
+        return next
+      })
     }
     setHasNewNotifications(false)
     setUnreadNotificationCount(0)
@@ -501,6 +521,14 @@ export default function DashboardLayout({ children }) {
       }
     }
     if (notif.action === 'job_alert') {
+      if (notif.alertId != null) {
+        setLocalReadAlertIds((prev) => {
+          if (prev.has(notif.alertId)) return prev
+          const next = new Set(prev)
+          next.add(notif.alertId)
+          return next
+        })
+      }
       if (!notif.isRead && notif.alertId) {
         api
           .post(`/api/student/notifications/${notif.alertId}/read`)
@@ -893,6 +921,9 @@ export default function DashboardLayout({ children }) {
                                 onClick={() => handleNotificationClick(notif)}
                                 className={`w-full text-left p-2 rounded-card flex items-start gap-sm transition-colors cursor-pointer group ${rowSurface}`}
                               >
+                                <span className="sr-only">
+                                  {isRead ? 'Read notification: ' : 'Unread notification: '}
+                                </span>
                                 <span
                                   aria-hidden="true"
                                   className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}

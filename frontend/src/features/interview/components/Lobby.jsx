@@ -272,6 +272,12 @@ export default function Lobby({
   const [abandoning, setAbandoning] = useState(false)
   const [abandonError, setAbandonError] = useState('')
   const [starting, setStarting] = useState(false)
+
+  // A daily-cap block is tied to the current problem/mode/role/language choice.
+  // Changing any of them clears the error so Start can be retried without a remount.
+  useEffect(() => {
+    setCreditError(null)
+  }, [mode, selectedSlug, roleChoice, language])
   const startingRef = useRef(false)
   const abandoningRef = useRef(false)
   const preferredSlugRef = useRef(initialProblemSlug)

@@ -33,10 +33,14 @@ export default function CreditLimitNotice({
 
   const reason = error.reason || 'insufficient_credits'
   const isDailyCap = reason === 'daily_limit_reached'
+  const isDailyGenerationCap = reason === 'daily_generation_limit_reached'
   const isWeeklyInterviewLimit = reason === 'weekly_interview_limit_reached'
+  const isChargeFailed = reason === 'credit_charge_failed'
   const isPremium = Boolean(error.isPremium)
   const canUpgrade =
     !isDailyCap &&
+    !isDailyGenerationCap &&
+    !isChargeFailed &&
     !isPremium &&
     (typeof error.canUpgradeToResolve === 'boolean' ? error.canUpgradeToResolve : true)
 
@@ -55,13 +59,33 @@ export default function CreditLimitNotice({
     title ||
     (isDailyCap
       ? 'Daily usage limit reached'
-      : isWeeklyInterviewLimit
-        ? 'Weekly interview limit reached'
-        : isPremium
-          ? 'Weekly credits used'
-          : 'Insufficient credits')
+      : isDailyGenerationCap
+        ? 'Daily learning path limit reached'
+        : isChargeFailed
+          ? 'Could not complete credit charge'
+          : isWeeklyInterviewLimit
+            ? 'Weekly interview limit reached'
+            : isPremium
+              ? 'Weekly credits used'
+              : 'Insufficient credits')
 
   const renderBody = () => {
+    if (isDailyGenerationCap) {
+      return (
+        <span className="block space-y-1">
+          {error.message && <span className="block">{error.message}</span>}
+        </span>
+      )
+    }
+
+    if (isChargeFailed) {
+      return (
+        <span className="block space-y-1">
+          {error.message && <span className="block">{error.message}</span>}
+        </span>
+      )
+    }
+
     if (isDailyCap) {
       return (
         <span className="block space-y-3">

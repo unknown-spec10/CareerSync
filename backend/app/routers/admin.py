@@ -6,7 +6,6 @@ Read endpoints aggregate existing models; write endpoints record an
 :class:`db.AuditLog` row describing actor, action, and target.
 """
 
-import asyncio
 import logging
 from typing import Annotated
 
@@ -811,8 +810,8 @@ async def admin_sync_external_jobs(
     no request-scoped transaction stays open across network I/O.
     """
     bind = db.get_bind()
-    if callable(getattr(db, "in_transaction", None)) and db.in_transaction():
-        await asyncio.to_thread(db.rollback)
+    if db.in_transaction():
+        db.rollback()
     factory = make_session_factory(bind)
     try:
         results = await sync_all_companies(factory, company_id=company_id)

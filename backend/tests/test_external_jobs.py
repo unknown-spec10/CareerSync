@@ -1243,3 +1243,41 @@ def test_admin_company_endpoints_and_sync_summary(api_env, monkeypatch):
     assert synced.status_code == 200
     assert synced.json()["companies_synced"] == 1
     assert synced.json()["results"][0]["upserted"] == 1
+
+
+def test_sanitization_handles_invalid_unicode_and_huge_span_values():
+    raw = (
+        "<table><tr>"
+        "<td colspan='\u00b2' rowspan='999999999999999999999'>Kept cell</td>"
+        "<td colspan='0' rowspan='-1'>Second cell</td>"
+        "<td colspan='1001' rowspan='2'>Third cell</td>"
+        "</tr></table>"
+    )
+    safe = sanitize_description_html(raw)
+    assert "Kept cell" in safe
+    assert "Second cell" in safe
+    assert "Third cell" in safe
+    assert 'colspan="\u00b2"' not in safe
+    assert "999999999999999999999" not in safe
+    assert 'colspan="0"' not in safe
+    assert 'rowspan="-1"' not in safe
+    assert 'colspan="1001"' not in safe
+    assert 'rowspan="2"' in safe
+
+
+def test_sync_updates_description_html_when_only_markup_changes(db_factory):
+    _seed_tracked(db_factory)
+    first_payload = _greenhouse_payload([_gh_job(1)])
+    first = _sync_with_payload(db_factory, first_payload)
+    assert first[0].status == "ok"
+
+    second_payload = _greenhouse_payload([_gh_job(1)])
+    second_payload["jobs"][0]["content"] = (
+        "<p>Requirements: <strong>Python</strong>, FastAPI, SQL</p>"
+    )
+    second = _sync_with_payload(db_factory, second_payload)
+    assert second[0].status == "ok"
+
+    with db_factory() as db:
+        source = db.scalars(select(ExternalJobSource)).one()
+        assert "<strong>Python</strong>" in (source.description_html or "")

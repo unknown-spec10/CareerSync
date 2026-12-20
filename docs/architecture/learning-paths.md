@@ -176,11 +176,13 @@ projects now carry none), `practice_problems`
 `why_recommended`, `what_it_achieves`) — `title` is the short heading the timeline renders and
 falls back to `skill_focus` for rows generated before the field existed — `skill_gaps` as a
 skill → level map and `status`; it
-renders the whole paid roadmap, not a capped slice. `MyLearningPathsPage` reads the
-applicant-scoped list, splits on the top-level `is_deleted`, shows `status`,
-`progress_percentage`, `created_at` and `priority_skills`, and computes the remaining trash days
-from the top-level `deleted_at` client-side; it does not read the generated documents, which is
-why the list is summarised.
+renders the whole paid roadmap, not a capped slice. `MyLearningPathsPage` reads
+`GET /api/learning-paths/me` (resolved from the authenticated token, no applicant-id round
+trip), splits on the top-level `is_deleted`, shows `status`, `progress_percentage`,
+`created_at` and `priority_skills`, computes the remaining trash days from the top-level
+`deleted_at` client-side, and patches complete/delete/restore responses in place (falling back
+to a silent list refetch if an unexpected payload arrives); it does not read the generated
+documents, which is why the list is summarised.
 
 **Standalone generation.** `POST /api/learning-paths/generate` (`LearningPathGenerateRequest`) accepts either a manual goal (`target_role`, `experience_level`, 1-5 `focus_skills`) or an active/approved `job_id` whose required skills are diffed against the parsed profile; mixing `job_id` with manual fields is rejected **422**, focus skills reject contact/markup text, and job visibility uses `active_job_criteria`. Both modes share the same pipeline, credit cap and per-applicant lock; job mode is idempotent per `(applicant, job)` and manual mode uses the caller `idempotency_key` plus a canonical request digest fallback, returning or restoring the existing path instead of charging twice. The frontend exposes a Create Learning Path drawer on `/dashboard/learning-paths` and a one-click Skill Gap Building Path bridge on the job detail page.
 
@@ -191,9 +193,11 @@ matching `applicant_id`, and answers 404 once `learning_paths.is_deleted` is set
 cannot be opened until it is restored. The generate trigger is the one route that lifts that
 state: when the session's existing path is trashed, it restores the row and answers
 `{path_id, already_exists: true}` for it, so the client's follow-up GET succeeds.
+`GET /api/learning-paths/me` (declared before `/{path_id}` so `me` is never parsed as an id)
+returns the authenticated student's own `LearningPathSummary` page; the legacy
 `GET /api/learning-paths/applicant/{applicant_id}`
 returns 403 for a different applicant and returns a page of `LearningPathSummary` newest
-first — `id`, `skill_gaps` (soft-deleted rows included), `priority_skills`, `status`,
+first - `id`, `skill_gaps` (soft-deleted rows included), `priority_skills`, `status`,
 `progress_percentage`, `is_deleted`, `deleted_at`, `created_at`. It takes
 `skip: int = 0 (ge=0)` and `limit: int = 100 (ge=1, le=100)`; out-of-range values are
 rejected with 422, and the page is ordered by `created_at DESC, id DESC` so a tie cannot

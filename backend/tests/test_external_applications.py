@@ -515,7 +515,7 @@ def test_student_application_queries_project_only_serialized_columns():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Session = sessionmaker(autoflush=False, bind=engine)
 
     now = utcnow()
     with Session() as seed_db:

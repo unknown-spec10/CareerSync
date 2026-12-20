@@ -537,7 +537,7 @@ describe('MyLearningPathsPage', () => {
   it('omits See plans in CreateLearningPathDrawer when blocked by daily cap or Practice Pro shortfall', async () => {
     seedApplicant()
     api.get.mockImplementation((url) => {
-      if (url === '/api/learning-paths/applicant/7') return Promise.resolve({ data: [] })
+      if (url === '/api/learning-paths/me') return Promise.resolve({ data: [] })
       if (url === '/api/credits/balance') {
         return Promise.resolve({
           data: {

@@ -21,6 +21,7 @@ silently drift.
 | `GET` | `/api/learning-paths/applicant/{applicant_id}` | `get_learning_paths_by_applicant` | user |
 | `GET` | `/api/learning-paths/by-session/{session_id}` | `get_learning_path_by_session` | user |
 | `POST` | `/api/learning-paths/generate` | `trigger_standalone_learning_path` | user |
+| `GET` | `/api/learning-paths/me` | `get_my_learning_paths` | user |
 | `GET` | `/api/learning-paths/{path_id}` | `get_learning_path_by_id` | user |
 | `PATCH` | `/api/learning-paths/{path_id}` | `rename_learning_path` | user |
 | `GET` | `/api/learning-paths/{path_id}/calendar.ics` | `export_learning_path_calendar` | user |
@@ -207,4 +208,4 @@ silently drift.
 
 ---
 
-**127 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.
+**128 routes.** Regenerate after changing a decorated path: `python scripts/docs_guard.py --write`.

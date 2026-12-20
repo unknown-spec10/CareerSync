@@ -204,13 +204,18 @@ export default function JobDetailsPage() {
             invalidate(CACHE_KEYS.applications)
             refetchApplications()
           },
+          onTrackedError: () => {
+            invalidate(CACHE_KEYS.applications)
+            refetchApplications()
+            toast.error('Opened the company site, but could not record it in your tracker.')
+          },
         }
       )
       if (!result.started) {
         toast.error(result.error || 'Could not open the company site.')
       } else {
         toast.info(
-          `Opened ${companyLabel} application in a new tab. Tracked as In Progress.`,
+          `Opened ${companyLabel} application in a new tab. Use Open link if no tab appeared.`,
           5000,
           {
             label: 'Open link',

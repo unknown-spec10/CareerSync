@@ -35,7 +35,7 @@ def credit_env(tmp_path):
         connect_args={"check_same_thread": False, "timeout": 30},
     )
     Base.metadata.create_all(engine)
-    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Session = sessionmaker(autoflush=False, bind=engine)
     rate_limiting_storage.clear()
 
     db = Session()
@@ -350,3 +350,73 @@ def test_recommendations_router_forwards_structured_402(credit_env):
     assert detail["reason"] == "daily_limit_reached"
     assert detail["can_upgrade_to_resolve"] is False
     assert detail["daily_reset_at"].endswith("Z")
+
+
+def test_learning_path_daily_generation_cap_returns_generation_reason(credit_env):
+    Session = credit_env["Session"]
+    client = credit_env["client"]
+    applicant_id = credit_env["applicant_id"]
+
+    from app.db import LearningPath
+
+    _set_account_state(
+        Session, applicant_id, current_credits=60, is_premium=False, credits_used_today=0
+    )
+    db = Session()
+    try:
+        db.add_all(
+            [
+                LearningPath(applicant_id=applicant_id, skill_gaps={}),
+                LearningPath(applicant_id=applicant_id, skill_gaps={}),
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    res = client.post(
+        "/api/learning-paths/generate",
+        json={
+            "target_role": "Backend Engineer",
+            "experience_level": "mid-level",
+            "focus_skills": ["SQL"],
+        },
+    )
+    assert res.status_code == 402
+    detail = res.json()["detail"]
+    assert isinstance(detail, dict)
+    assert detail["reason"] == "daily_generation_limit_reached"
+    assert "learning paths per day" in detail["message"]
+    assert detail["can_upgrade_to_resolve"] is False
+
+
+def test_cover_letter_router_forwards_structured_402(credit_env):
+    Session = credit_env["Session"]
+    client = credit_env["client"]
+    applicant_id = credit_env["applicant_id"]
+
+    _set_account_state(
+        Session, applicant_id, current_credits=50, is_premium=False, credits_used_today=20
+    )
+    db = Session()
+    try:
+        db.add(LLMParsedRecord(applicant_id=applicant_id, raw_llm_output={}, normalized={}))
+        db.commit()
+    finally:
+        db.close()
+
+    res = client.post(
+        "/api/student/cover-letter/generate",
+        json={
+            "job_title": "Backend Engineer",
+            "company_name": "Acme",
+            "tone": "professional",
+            "length": "short",
+        },
+    )
+    assert res.status_code == 402
+    detail = res.json()["detail"]
+    assert isinstance(detail, dict)
+    assert detail["reason"] == "daily_limit_reached"
+    assert detail["can_upgrade_to_resolve"] is False
+    assert detail["credits_used_today"] == 20

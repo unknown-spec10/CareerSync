@@ -179,4 +179,24 @@ describe('SanitizedJobHtml', () => {
     )
     expect(source).not.toContain('dangerouslySetInnerHTML')
   })
+
+  it('ignores out-of-range or non-ASCII table span values', () => {
+    const html = `
+      <table>
+        <tbody>
+          <tr>
+            <td colspan="²" rowspan="999999999999999999999">Kept unicode span cell</td>
+            <td colspan="1001" rowspan="2">Kept bounded span cell</td>
+          </tr>
+        </tbody>
+      </table>
+    `
+    const { container } = render(<SanitizedJobHtml html={html} />)
+    const cells = Array.from(container.querySelectorAll('td'))
+    expect(cells[0].textContent).toContain('Kept unicode span cell')
+    expect(cells[0].hasAttribute('colspan')).toBe(false)
+    expect(cells[0].hasAttribute('rowspan')).toBe(false)
+    expect(cells[1].hasAttribute('colspan')).toBe(false)
+    expect(cells[1].getAttribute('rowspan')).toBe('2')
+  })
 })

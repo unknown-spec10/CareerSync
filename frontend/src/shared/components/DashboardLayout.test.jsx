@@ -1699,6 +1699,7 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     const interviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
     expect(warningRow).toHaveClass('bg-primary-50/70')
     expect(within(warningRow).getByText('Low Credits Warning')).toHaveClass('font-semibold', 'text-ink')
+    expect(within(warningRow).getByText(/unread notification:/i)).toHaveClass('sr-only')
     expect(warningRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-warning')
 
     // Clicking an individual unread derived notice marks only that item read in state & storage.
@@ -1712,6 +1713,7 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     const readInterviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
     expect(readInterviewRow).toHaveClass('bg-transparent', 'hov-surface')
     expect(within(readInterviewRow).getByText('Interview Scheduled')).toHaveClass('font-normal', 'text-ink-muted')
+    expect(within(readInterviewRow).getByText(/read notification:/i)).toHaveClass('sr-only')
     expect(readInterviewRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
 
     const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })

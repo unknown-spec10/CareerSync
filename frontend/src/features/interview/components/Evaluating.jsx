@@ -176,7 +176,7 @@ export default function Evaluating({ sid, mode, onReady }) {
         })
         if (!alive) return
         setPollError('')
-        const responseMode = normalizeMode(data?.mode ?? data?.problem?.mode)
+        const responseMode = normalizeMode(data?.problem?.mode) || normalizeMode(data?.mode)
         if (responseMode) setPolledMode(responseMode)
         if (data.status === 'READY') {
           onReady(data)

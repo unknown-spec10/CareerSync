@@ -529,7 +529,11 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
         detail = (
             exc.payload
             if isinstance(exc, InsufficientCreditsError) and exc.payload
-            else "Could not charge credits for this session. Please try again."
+            else {
+                "message": "Could not charge credits for this session. Please try again.",
+                "reason": "credit_charge_failed",
+                "can_upgrade_to_resolve": False,
+            }
         )
         raise HTTPException(status_code=402, detail=detail) from exc
 

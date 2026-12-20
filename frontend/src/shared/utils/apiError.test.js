@@ -152,4 +152,23 @@ describe('parseCreditError — structured HTTP 402 extraction', () => {
     expect(parsed.reason).toBe('daily_limit_reached')
     expect(parsed.canUpgradeToResolve).toBe(false)
   })
+
+  it('treats unknown legacy 402 strings as credit_charge_failed without an upgrade link', () => {
+    const parsed = parseCreditError(
+      axiosError({ detail: 'Could not charge credits for this session. Please try again.' }, 402)
+    )
+    expect(parsed.reason).toBe('credit_charge_failed')
+    expect(parsed.canUpgradeToResolve).toBe(false)
+  })
+
+  it('infers daily_generation_limit_reached from the legacy learning-path cap message', () => {
+    const parsed = parseCreditError(
+      axiosError(
+        { detail: 'Daily limit reached. You can only generate up to 2 learning paths per day.' },
+        402
+      )
+    )
+    expect(parsed.reason).toBe('daily_generation_limit_reached')
+    expect(parsed.canUpgradeToResolve).toBe(false)
+  })
 })

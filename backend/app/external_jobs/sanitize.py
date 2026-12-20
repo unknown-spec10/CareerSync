@@ -74,8 +74,10 @@ def _filter_attribute(tag: str, attr: str, value: str) -> str | None:
         return normalized if normalized in VALID_TH_SCOPES else None
     if tag in ("th", "td") and attr in ("colspan", "rowspan"):
         stripped = value.strip()
-        if stripped.isdigit() and int(stripped) >= 1:
-            return str(int(stripped))
+        if stripped.isascii() and stripped.isdigit() and len(stripped) <= 4:
+            span = int(stripped)
+            if 1 <= span <= 1000:
+                return str(span)
         return None
     return value
 

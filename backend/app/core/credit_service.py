@@ -115,9 +115,10 @@ def build_credit_error_payload(
         else int(CREDIT_CONFIG.get("MAX_DAILY_CREDITS_USAGE", 0) or 0)
     )
     remaining_today = max(0, max_daily - used_today) if max_daily > 0 else 0
-    daily_blocked = reason == "daily_limit_reached" or (
-        max_daily > 0 and cost is not None and used_today + cost > max_daily
-    )
+    daily_blocked = reason in (
+        "daily_limit_reached",
+        "daily_generation_limit_reached",
+    ) or (max_daily > 0 and cost is not None and used_today + cost > max_daily)
     can_upgrade_to_resolve = (not is_premium) and (not daily_blocked)
     next_refill = getattr(account, "next_refill_at", None)
 

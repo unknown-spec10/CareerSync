@@ -95,9 +95,15 @@ export const getApiErrorAsync = async (err, fallback = 'Something went wrong') =
 }
 
 const inferCreditReason = (message) => {
+  if (/learning paths? per day|daily generation limit/i.test(message)) {
+    return 'daily_generation_limit_reached'
+  }
   if (/daily (?:usage )?limit reached/i.test(message)) return 'daily_limit_reached'
   if (/weekly (?:interview )?limit reached/i.test(message)) return 'weekly_interview_limit_reached'
-  return 'insufficient_credits'
+  if (/insufficient credits|not enough credits|no credits left|out of credits|need(?:s)? (?:at least )?\d+ credits?/i.test(message)) {
+    return 'insufficient_credits'
+  }
+  return 'credit_charge_failed'
 }
 
 /**
@@ -134,7 +140,10 @@ export const parseCreditError = (err, fallback = 'Credit limit reached.') => {
     const canUpgradeToResolve =
       typeof structured.can_upgrade_to_resolve === 'boolean'
         ? structured.can_upgrade_to_resolve
-        : reason !== 'daily_limit_reached' && !isPremium
+        : reason !== 'daily_limit_reached' &&
+          reason !== 'daily_generation_limit_reached' &&
+          reason !== 'credit_charge_failed' &&
+          !isPremium
 
     return {
       status: 402,
@@ -156,12 +165,14 @@ export const parseCreditError = (err, fallback = 'Credit limit reached.') => {
   }
 
   const reason = inferCreditReason(message)
+  const legacyUpgradeResolvable =
+    reason === 'insufficient_credits' || reason === 'weekly_interview_limit_reached'
   return {
     status: 402,
     message,
     reason,
     isPremium: false,
-    canUpgradeToResolve: reason !== 'daily_limit_reached',
+    canUpgradeToResolve: legacyUpgradeResolvable,
     dailyResetAt: null,
     nextRefillAt: null,
     creditsUsedToday: null,

@@ -120,7 +120,9 @@ describe('unified external jobs board', () => {
     expect(api.post).toHaveBeenCalledWith('/api/jobs/55/click')
     expect(screen.queryByText(/could not open the company site/i)).not.toBeInTheDocument()
     expect(
-      await screen.findByText(/opened acme application in a new tab\. tracked as in progress\./i)
+      await screen.findByText(
+        /opened acme application in a new tab\. use open link if no tab appeared\./i
+      )
     ).toBeInTheDocument()
 
     // Cache invalidation must wait until POST /api/jobs/55/click settles.

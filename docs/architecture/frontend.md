@@ -484,8 +484,11 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   caused Rollup to fold icons and helpers into unrelated Monaco grammar, Excalidraw, and lazy route
   chunks. `frontend/src/test/assets.test.js` pins the `vendorChunkFor` rules and nginx gzip
   threshold, and `frontend/src/test/chunkGraph.test.js` builds with `--manifest` to fail if any
-  public route's static import closure pulls Monaco, Excalidraw, `credits`, or unrelated lazy
-  routes.
+  of the checked public route entries' static import closures pulls Monaco, Excalidraw,
+  `credits`, or forbidden lazy chunks. The accepted trade-off is that all tree-shaken Lucide
+  icons used anywhere in the app share one eager `vendor-icons` chunk (an icon used only on a
+  lazy route is still fetched when a public route needs any icon), and `shared-ui` groups
+  non-denylisted shared components; keep heavy new shared components in the denylist or lazy.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline

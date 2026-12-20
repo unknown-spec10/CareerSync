@@ -107,7 +107,7 @@ describe('Navbar scroll and focus accessibility', () => {
     renderNavbar('/jobs')
 
     const nav = screen.getByRole('navigation', { name: /main navigation/i })
-    expect(nav.className).toContain('focus-within:translate-y-0')
+    expect(nav.className).toContain('has-[:focus-visible]:translate-y-0')
     expect(nav.className).toContain('translate-y-0')
     expect(nav.className).not.toContain('-translate-y-full')
 
@@ -201,3 +201,21 @@ describe('Navbar aria-current and decorative icons', () => {
   })
 })
 
+describe('Navbar pointer focus does not pin the bar open', () => {
+  it('still hides on downward scroll after pointer-initiated focus', () => {
+    setScrollY(0)
+    renderNavbar('/jobs')
+    const nav = screen.getByRole('navigation', { name: /main navigation/i })
+    const logoLink = screen.getByRole('link', { name: /careersync/i })
+
+    fireEvent.pointerDown(logoLink)
+    fireEvent.focus(logoLink)
+    setScrollY(180)
+    expect(nav.className).toContain('-translate-y-full')
+
+    fireEvent.focus(logoLink)
+    expect(nav.className).not.toContain('-translate-y-full')
+    fireEvent.blur(logoLink, { relatedTarget: document.body })
+    expect(nav.className).toContain('-translate-y-full')
+  })
+})

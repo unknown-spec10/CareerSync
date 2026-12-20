@@ -619,6 +619,7 @@ def get_jobs(
     }
     return response
 
+
 def _get_job_detail_payload(job_id: int, db: Session, current_user) -> dict:
     now = utcnow()
     job_row = db.execute(

@@ -14,7 +14,12 @@ from ..auth import (
     require_role,
 )
 from ..config import API_MESSAGES, CREDIT_CONFIG
-from ..core.credit_service import CreditService, InsufficientCreditsError, commit_credits
+from ..core.credit_service import (
+    CreditService,
+    InsufficientCreditsError,
+    commit_credits,
+    credit_error_detail,
+)
 from ..core.llm_router import llm_router
 from ..core.time import utcnow
 from ..db import (
@@ -502,14 +507,14 @@ def generate_cover_letter(
                 detail="This cover letter request has already been processed. Please try again.",
             )
 
-    can_proceed, reason, _context = credit_service.check_eligibility(
+    can_proceed, reason, context = credit_service.check_eligibility(
         applicant.id,
         "cover_letter_generation",
         custom_cost=cost,
     )
     commit_credits(db, context=f"cover letter eligibility for applicant {applicant.id}")
     if not can_proceed:
-        raise HTTPException(status_code=402, detail=reason)
+        raise HTTPException(status_code=402, detail=credit_error_detail(reason, context))
 
     messages = _build_cover_letter_messages(
         applicant_name=applicant.display_name or getattr(current_user, "name", "") or "",
@@ -551,7 +556,8 @@ def generate_cover_letter(
             }
             credits_remaining = int(getattr(spend_tx, "balance_after", 0) or 0)
     except InsufficientCreditsError as exc:
-        raise HTTPException(status_code=402, detail=exc.reason or str(exc)) from exc
+        detail = exc.payload if exc.payload else (exc.reason or str(exc))
+        raise HTTPException(status_code=402, detail=detail) from exc
     except Exception as exc:
         logger.warning(
             "AI cover letter generation failed for applicant %s: %s",
