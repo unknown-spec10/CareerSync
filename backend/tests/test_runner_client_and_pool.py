@@ -38,7 +38,7 @@ def pooled_env(tmp_path, monkeypatch):
         pool_timeout=0.15,
     )
     Base.metadata.create_all(bind=pool_engine)
-    SessionMaker = sessionmaker(autocommit=False, autoflush=False, bind=pool_engine)
+    SessionMaker = sessionmaker(autoflush=False, bind=pool_engine)
 
     seed_db = SessionMaker()
     user = User(

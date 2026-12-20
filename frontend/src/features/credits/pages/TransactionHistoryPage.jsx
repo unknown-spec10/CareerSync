@@ -1,16 +1,16 @@
 import { useState, useEffect } from 'react'
-import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw } from 'lucide-react'
-import api from '../../../shared/api/api'
+import { Link } from 'react-router-dom'
+import { ArrowDown, Gift, Clock, Filter, RefreshCw, RotateCcw, FileText } from 'lucide-react'
+import { loadCreditTransactions } from '../../../shared/api/queries'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
-import { logApiFailure } from '../../../shared/utils/apiRetry'
 import { creditActivityLabel, creditAmount, isCreditDebit } from '../../../shared/utils/credits'
 
 const TransactionHistoryPage = () => {
-  const [transactions, setTransactions] = useState([])
+  const [transactions, setTransactions] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [filter, setFilter] = useState('all') // 'all', 'spend', 'refill', 'bonus', 'refund'
@@ -23,10 +23,9 @@ const TransactionHistoryPage = () => {
     try {
       setLoading(true)
       setLoadError('')
-      const response = await api.get('/api/credits/transactions')
-      setTransactions(Array.isArray(response.data) ? response.data : [])
+      const rows = await loadCreditTransactions()
+      setTransactions(rows)
     } catch (error) {
-      logApiFailure('Error fetching transactions:', error)
       // A failed read must never be presented as "you have no transactions".
       setLoadError(getApiError(error, 'Unable to load your credit history'))
     } finally {
@@ -34,7 +33,9 @@ const TransactionHistoryPage = () => {
     }
   }
 
-  const filteredTransactions = transactions.filter(tx => {
+  const needsProfile = !loadError && transactions === null
+  const transactionRows = Array.isArray(transactions) ? transactions : []
+  const filteredTransactions = transactionRows.filter(tx => {
     if (filter === 'all') return true
     return tx.transaction_type === filter
   })
@@ -93,7 +94,7 @@ const TransactionHistoryPage = () => {
     )
   }
 
-  const transactionsStatusMessage = loadError
+  const transactionsStatusMessage = loadError || needsProfile
     ? ''
     : filteredTransactions.length === 0
       ? filter === 'all'
@@ -112,35 +113,39 @@ const TransactionHistoryPage = () => {
           <h1 className="app-page-title mb-2">Credit Transaction History</h1>
           <p className="app-page-subtitle">Track your credit usage, refills, bonuses, and refunds</p>
         </div>
-        <button
-          type="button"
-          onClick={fetchTransactions}
-          className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
-        >
-          <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
-          Refresh
-        </button>
+        {!needsProfile && (
+          <button
+            type="button"
+            onClick={fetchTransactions}
+            className="app-btn-secondary app-btn-sm inline-flex shrink-0 items-center gap-2"
+          >
+            <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Refresh
+          </button>
+        )}
       </div>
 
       {/* Filter Buttons */}
-      <div className="surface-card p-4 mb-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <Filter className="w-5 h-5 text-ink-subtle" />
-          <span className="text-caption font-medium text-ink-muted">Filter:</span>
-          <div className="flex flex-wrap gap-2">
-            {['all', 'spend', 'refill', 'bonus', 'refund'].map(type => (
-              <button type="button"
-                key={type}
-                aria-pressed={filter === type}
-                onClick={() => setFilter(type)}
-                className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
-              >
-                {type.charAt(0).toUpperCase() + type.slice(1)}
-              </button>
-            ))}
+      {!needsProfile && (
+        <div className="surface-card p-4 mb-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Filter className="w-5 h-5 text-ink-subtle" />
+            <span className="text-caption font-medium text-ink-muted">Filter:</span>
+            <div className="flex flex-wrap gap-2">
+              {['all', 'spend', 'refill', 'bonus', 'refund'].map(type => (
+                <button type="button"
+                  key={type}
+                  aria-pressed={filter === type}
+                  onClick={() => setFilter(type)}
+                  className={`rounded-pill font-medium transition-all ${ filter === type ? 'app-btn-primary app-btn-sm rounded-pill' : 'app-btn-secondary app-btn-sm rounded-pill' }`}
+                >
+                  {type.charAt(0).toUpperCase() + type.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {loadError && (
         <ErrorNotice
@@ -151,8 +156,27 @@ const TransactionHistoryPage = () => {
         />
       )}
 
+      {/* Missing Profile Onboarding State */}
+      {needsProfile && (
+        <div className="surface-card">
+          <EmptyState
+            icon={FileText}
+            title="No credit history yet"
+            description="Upload a resume to set up your student profile and activate your weekly practice credits."
+            action={
+              <Link
+                to="/student/profile"
+                className="app-btn-primary app-btn-sm mt-4 inline-flex items-center gap-2"
+              >
+                Go to profile
+              </Link>
+            }
+          />
+        </div>
+      )}
+
       {/* Transactions List */}
-      {!loadError && (
+      {!loadError && !needsProfile && (
       <div className="surface-card overflow-hidden">
         {filteredTransactions.length > 0 ? (
           <div className="divide-y divide-hairline">
@@ -227,14 +251,14 @@ const TransactionHistoryPage = () => {
       )}
 
       {/* Summary Card */}
-      {!loadError && transactions.length > 0 && (
+      {!loadError && !needsProfile && transactionRows.length > 0 && (
         <div className="surface-card mt-6 p-6">
           <Heading level={2} variant="section" className="mb-4">Summary</Heading>
           <div className="grid grid-cols-3 gap-4">
             <div>
               <div className="text-caption text-ink-muted">Total Spent</div>
               <div className="text-title-lg font-bold text-ink">
-                {transactions
+                {transactionRows
                   .filter(tx => tx.transaction_type === 'spend')
                   .reduce((sum, tx) => sum + Math.abs(amountOf(tx)), 0)}
               </div>
@@ -242,7 +266,7 @@ const TransactionHistoryPage = () => {
             <div>
               <div className="text-caption text-ink-muted">Total Refilled</div>
               <div className="text-title-lg font-bold text-ink">
-                {transactions
+                {transactionRows
                   .filter(tx => tx.transaction_type === 'refill')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>
@@ -252,7 +276,7 @@ const TransactionHistoryPage = () => {
               {/* Bonuses keep their ledger sign: a negative bonus row is a debit,
                   not a positive contribution to this total. */}
               <div className="text-title-lg font-bold text-ink">
-                {transactions
+                {transactionRows
                   .filter(tx => tx.transaction_type === 'bonus')
                   .reduce((sum, tx) => sum + amountOf(tx), 0)}
               </div>

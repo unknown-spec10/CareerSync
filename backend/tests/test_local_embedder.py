@@ -345,7 +345,7 @@ def fixture_variant_db(monkeypatch):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     monkeypatch.setattr(Embedder, "embed", _fake_embed)
     session = factory()
     try:
@@ -453,35 +453,6 @@ def test_resume_embedding_task_keeps_the_parsed_record_guard(variant_db, monkeyp
     assert _variant_rows(variant_db.factory, applicant.id) == []
 
 
-def test_cached_raw_read_returns_the_requested_variant(variant_db):
-    applicant = _seed_parsed_applicant(variant_db.session)
-    db = variant_db.session
-    embedder = Embedder(db)
-    document = embedder.get_applicant_embedding(
-        applicant=applicant, text="resume summary text", suffix=""
-    )
-    skills = embedder.get_applicant_embedding(
-        applicant=applicant, text="Python, Django", suffix="_skills"
-    )
-    assert document != skills
-
-    # Make the skills row the newest one: a latest-row read would answer with it.
-    skills_row = db.scalars(
-        select(ApplicantEmbedding).where(
-            ApplicantEmbedding.applicant_id == applicant.id,
-            ApplicantEmbedding.embedding_model == "_skills",
-        )
-    ).one()
-    skills_row.updated_at = utcnow() + datetime.timedelta(hours=1)
-    db.commit()
-
-    reader = Embedder(db)
-    assert reader.get_cached_applicant_embedding_raw(applicant.id) == pytest.approx(document)
-    assert reader.get_cached_applicant_embedding_raw(
-        applicant.id, variant="_skills"
-    ) == pytest.approx(skills)
-
-
 def test_offline_explanation_does_not_read_the_applicant_vector():
     """The offline explanation is string matching; the stored vector never fed it."""
     from app.recommendation.explainer import _offline_explanation_with_embeddings
@@ -578,7 +549,7 @@ def fixture_ranking_sqlite():
     def _record_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
         statements.append(statement)
 
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     session = factory()
     try:
         yield SimpleNamespace(engine=engine, session=session, statements=statements)

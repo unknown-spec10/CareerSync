@@ -25,6 +25,7 @@ from .aggregator import (
     compute_academic_fit,
     compute_experience_fit,
     compute_location_match,
+    compute_role_match,
 )
 from .embedder import Embedder, GeminiEmbeddingUnavailable
 from .explainer import generate_combined_match_explanations
@@ -132,9 +133,19 @@ def score_pair(
     else:
         opportunity_multiplier = ctx.temporal_scorer.opportunity_multiplier(job)
 
-    location_score = compute_location_match(profile["location"], job)
-    experience_fit = compute_experience_fit(profile["effective_experience_years"], job)
+    location_score = compute_location_match(
+        profile["location"],
+        job,
+        preferred_locations=profile.get("preferred_locations"),
+        work_types=profile.get("work_types"),
+    )
+    experience_fit = compute_experience_fit(
+        profile["effective_experience_years"],
+        job,
+        experience_tiers=profile.get("experience_tiers"),
+    )
     academic_score = compute_academic_fit(education_items, job)
+    role_match_score = compute_role_match(profile.get("target_roles"), job)
 
     _, score_breakdown = aggregate_scores(
         tfidf_score=tfidf_score,
@@ -148,6 +159,7 @@ def score_pair(
         personalization_multiplier=personalization_multiplier,
         embedding_fallback=embedding_fallback,
         embedding_fallback_reason=embedding_fallback_reason,
+        role_match_score=role_match_score,
     )
     return score_breakdown
 
@@ -326,9 +338,7 @@ def ensure_applicant_job_recommendation(
         if db.in_transaction():
             db.rollback()
 
-        combined = generate_combined_match_explanations(
-            applicant_snapshot, job_snapshot, breakdown, db=None
-        )
+        combined = generate_combined_match_explanations(applicant_snapshot, job_snapshot, breakdown)
         explanation = combined["explanation"]
         explanation_source = combined["explanation_source"]
         breakdown["explanation_source"] = explanation_source

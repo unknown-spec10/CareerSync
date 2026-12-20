@@ -10,31 +10,41 @@ vi.mock('../../../shared/api/api', () => ({
 
 // The Evaluating stub hands the page whatever payload the test wants: a coding
 // debrief by default, a discussion debrief with a role when one is set.
-const stub = vi.hoisted(() => ({ payload: null }))
+const stub = vi.hoisted(() => ({ payload: null, lastMode: undefined }))
 
 vi.mock('../components/Evaluating', () => ({
-  default: ({ onReady }) => (
-    <button
-      type="button"
-      onClick={() =>
-        onReady(stub.payload || {
-          session_id: 'sess-9',
-          status: 'READY',
-          executive_summary: 'Done.',
-          rubric: {
-            problem_solving: { score: 4, max: 5, summary: 'Sound.' },
-            code_quality: { score: 4, max: 5, summary: 'Clean.' },
-            communication: { score: 4, max: 5, summary: 'Clear.' },
-            ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
-          },
-          key_moments: [],
-          study_plan: [],
-        })
-      }
-    >
-      EVALUATING_STUB
-    </button>
-  ),
+  default: ({ mode, onReady }) => {
+    stub.lastMode = mode
+    return (
+      <button
+        type="button"
+        data-mode={mode ?? ''}
+        onClick={() =>
+          onReady(stub.payload || {
+            session_id: 'sess-9',
+            status: 'READY',
+            problem: {
+              id: 'lru-cache',
+              title: 'Design an LRU Cache',
+              difficulty: 'medium',
+              mode: 'coding',
+            },
+            executive_summary: 'Done.',
+            rubric: {
+              problem_solving: { score: 4, max: 5, summary: 'Sound.' },
+              code_quality: { score: 4, max: 5, summary: 'Clean.' },
+              communication: { score: 4, max: 5, summary: 'Clear.' },
+              ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
+            },
+            key_moments: [],
+            study_plan: [],
+          })
+        }
+      >
+        EVALUATING_STUB
+      </button>
+    )
+  },
 }))
 
 import api from '../../../shared/api/api'
@@ -43,8 +53,12 @@ import InterviewResultsPage from './InterviewResultsPage'
 beforeEach(() => {
   vi.clearAllMocks()
   stub.payload = null
-  api.get.mockResolvedValue({
-    data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
+  stub.lastMode = undefined
+  api.get.mockImplementation((url) => {
+    if (String(url).startsWith('/api/learning-paths/by-session/')) {
+      return Promise.resolve({ data: { path_id: null } })
+    }
+    return Promise.reject(new Error(`Unexpected GET ${url}`))
   })
 })
 
@@ -70,14 +84,13 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(await screen.findByRole('link', { name: 'Open Learning Path' })).toBeInTheDocument()
   })
 
-  it('shows Open Learning Path up front when a path already exists for the session', async () => {    const user = userEvent.setup()
+  it('shows Open Learning Path up front when a path already exists for the session', async () => {
+    const user = userEvent.setup()
     api.get.mockImplementation((url) => {
-      if (String(url).includes('/api/learning-paths/by-session/')) {
+      if (String(url).startsWith('/api/learning-paths/by-session/')) {
         return Promise.resolve({ data: { path_id: 42 } })
       }
-      return Promise.resolve({
-        data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
-      })
+      return Promise.reject(new Error(`Unexpected GET ${url}`))
     })
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
@@ -175,6 +188,41 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(link).toHaveAttribute('href', '/dashboard/upgrade')
   })
 
+  it('omits See plans on daily-cap and Practice Pro HTTP 402 responses', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 402,
+        data: {
+          detail: {
+            message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+            reason: 'daily_limit_reached',
+            is_premium: false,
+            can_upgrade_to_resolve: false,
+            daily_reset_at: '2026-12-21T00:00:00Z',
+            credits_used_today: 20,
+            max_daily_credits: 20,
+            remaining_today: 0,
+          },
+        },
+      },
+    })
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
+    await user.click(await screen.findByRole('button', { name: 'Create Learning Path' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/daily usage limit reached/i)
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+  })
+
   it('navigates to the lobby with pre-filled retry query params when Retry this problem is clicked', async () => {
     const user = userEvent.setup()
     stub.payload = {
@@ -217,5 +265,56 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(params.get('mode')).toBe('coding')
     expect(params.get('lang')).toBe('javascript')
     expect(params.get('job')).toBe('77')
+  })
+
+  it('never fetches /api/live-interview/history on mount or debrief load and falls back cleanly when problem is absent', async () => {
+    const user = userEvent.setup()
+    stub.payload = {
+      session_id: 'sess-9',
+      status: 'READY',
+      executive_summary: 'Legacy debrief without problem metadata.',
+      rubric: {
+        problem_solving: { score: 4, max: 5, summary: 'Sound.' },
+      },
+      key_moments: [],
+      study_plan: [],
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const evalButton = await screen.findByRole('button', { name: 'EVALUATING_STUB' })
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+
+    await user.click(evalButton)
+    expect(await screen.findByText('Live interview')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry this problem' })).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+    expect(api.get).toHaveBeenCalledWith('/api/learning-paths/by-session/sess-9')
+  })
+
+  it('forwards location.state.mode to Evaluating immediately while debrief loads', async () => {
+    const { unmount } = render(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/dashboard/interview/results/sess-12', state: { mode: 'behavioral' } },
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const evalButton = await screen.findByRole('button', { name: 'EVALUATING_STUB' })
+    expect(evalButton).toHaveAttribute('data-mode', 'behavioral')
+    expect(stub.lastMode).toBe('behavioral')
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+    unmount()
   })
 })

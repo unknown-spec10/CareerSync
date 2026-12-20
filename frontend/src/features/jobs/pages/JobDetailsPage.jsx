@@ -9,7 +9,8 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
-import { getApiError } from '../../../shared/utils/apiError'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import {
   useCachedQuery,
@@ -27,7 +28,7 @@ import JobDescription from '../components/JobDescription'
 import SanitizedJobHtml from '../components/SanitizedJobHtml'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 import { startExternalApply } from '../utils/externalApply'
-import { isInProgressStatus, isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
+import { isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -44,7 +45,7 @@ export default function JobDetailsPage() {
   const [triageBusy, setTriageBusy] = useState(false)
   const [buildingPath, setBuildingPath] = useState(false)
   const [learningPathError, setLearningPathError] = useState('')
-  const [learningPathCreditError, setLearningPathCreditError] = useState(false)
+  const [learningPathCreditError, setLearningPathCreditError] = useState(null)
   // The job the server has confirmed as applied (a 2xx apply, or a 409) while
   // the shared list read is failing. It lives in state so the button flips even
   // when the re-read fails; a successful read clears it. Keying it by job id
@@ -65,10 +66,6 @@ export default function JobDetailsPage() {
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
     enabled: isStudentSession,
   })
-  const trackedApplication =
-    (applicationsData ?? []).find((app) => app.job_id === Number(jobId)) ||
-    data?.application ||
-    null
   const hasApplied =
     optimisticAppliedJobId === Number(jobId) ||
     (applicationsData ?? []).some(
@@ -136,7 +133,7 @@ export default function JobDetailsPage() {
     setIsSaved(Boolean(data?.recommendation_state?.is_saved))
     setIsDismissed(Boolean(data?.recommendation_state?.is_dismissed))
     setLearningPathError('')
-    setLearningPathCreditError(false)
+    setLearningPathCreditError(null)
   }, [data, jobId])
 
   // One loader per job: the mount read and the failure card's Retry.
@@ -199,12 +196,32 @@ export default function JobDetailsPage() {
       return
     }
     if (data?.job?.source_type === 'external') {
-      const result = startExternalApply(data.job)
-      if (!result.opened) {
+      const companyLabel = data.job.company || data?.employer?.company_name || 'company'
+      const result = startExternalApply(
+        { ...data.job, company: data.job.company || data?.employer?.company_name },
+        {
+          onTracked: () => {
+            invalidate(CACHE_KEYS.applications)
+            refetchApplications()
+          },
+          onTrackedError: () => {
+            invalidate(CACHE_KEYS.applications)
+            refetchApplications()
+            toast.error('Opened the company site, but could not record it in your tracker.')
+          },
+        }
+      )
+      if (!result.started) {
         toast.error(result.error || 'Could not open the company site.')
       } else {
-        invalidate(CACHE_KEYS.applications)
-        refetchApplications()
+        toast.info(
+          `Opened ${companyLabel} application in a new tab. Use Open link if no tab appeared.`,
+          5000,
+          {
+            label: 'Open link',
+            onClick: () => window.open(result.url, '_blank', 'noopener,noreferrer'),
+          }
+        )
       }
       return
     }
@@ -302,25 +319,6 @@ export default function JobDetailsPage() {
     }
     if (triageInFlightRef.current) return
 
-    if (data?.job?.source_type === 'external') {
-      triageInFlightRef.current = true
-      setTriageBusy(true)
-      const currentlySaved = isInProgressStatus(trackedApplication?.status)
-      const nextStatus = currentlySaved ? 'in_progress' : 'saved'
-      try {
-        await api.patch(`/api/jobs/${jobId}/application`, { status: nextStatus })
-        toast.success(nextStatus === 'saved' ? 'Job saved to your tracker.' : 'Job moved to In Progress.')
-        invalidate(CACHE_KEYS.applications)
-        await refetchApplications()
-      } catch (error) {
-        toast.error(getApiError(error, 'Failed to save job to your tracker.'))
-      } finally {
-        triageInFlightRef.current = false
-        setTriageBusy(false)
-      }
-      return
-    }
-
     const appDbId = await resolveApplicantDbId()
     if (!appDbId) {
       toast.error('Please upload your resume first to save jobs.')
@@ -370,7 +368,7 @@ export default function JobDetailsPage() {
     buildingPathRef.current = true
     setBuildingPath(true)
     setLearningPathError('')
-    setLearningPathCreditError(false)
+    setLearningPathCreditError(null)
     try {
       const { data: resData } = await api.post('/api/learning-paths/generate', {
         job_id: Number(jobId),
@@ -383,10 +381,16 @@ export default function JobDetailsPage() {
         navigate(`/dashboard/learning-path/${resData.path_id}`)
       }
     } catch (error) {
-      const status = error?.response?.status ?? null
-      const msg = getApiError(error, 'Could not build a learning path for this job right now.')
-      setLearningPathCreditError(status === 402)
-      setLearningPathError(msg)
+      const parsedCreditError = parseCreditError(
+        error,
+        'Could not build a learning path for this job right now.'
+      )
+      setLearningPathCreditError(parsedCreditError)
+      setLearningPathError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(error, 'Could not build a learning path for this job right now.')
+      )
     } finally {
       buildingPathRef.current = false
       setBuildingPath(false)
@@ -621,31 +625,24 @@ export default function JobDetailsPage() {
 
                 {isStudent && (
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
-                    {(() => {
-                      const savedState = job?.source_type === 'external'
-                        ? isInProgressStatus(trackedApplication?.status)
-                        : isSaved
-                      return (
-                        <button
-                          type="button"
-                          onClick={handleToggleSave}
-                          disabled={triageBusy}
-                          aria-pressed={savedState}
-                          className={`app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50 ${
-                            savedState
-                              ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                              : ''
-                          }`}
-                        >
-                          <Bookmark
-                            className="h-4 w-4 shrink-0"
-                            fill={savedState ? 'currentColor' : 'none'}
-                            aria-hidden="true"
-                          />
-                          <span>{savedState ? 'Saved' : 'Save Job'}</span>
-                        </button>
-                      )
-                    })()}
+                    <button
+                      type="button"
+                      onClick={handleToggleSave}
+                      disabled={triageBusy}
+                      aria-pressed={isSaved}
+                      className={`app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isSaved
+                          ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                          : ''
+                      }`}
+                    >
+                      <Bookmark
+                        className="h-4 w-4 shrink-0"
+                        fill={isSaved ? 'currentColor' : 'none'}
+                        aria-hidden="true"
+                      />
+                      <span>{isSaved ? 'Saved' : 'Save Job'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleToggleDismiss(!isDismissed)}
@@ -729,7 +726,7 @@ export default function JobDetailsPage() {
               )}
               <div className="text-body text-ink-muted leading-relaxed">
                 {job?.source_type === 'external' && job?.description_html ? (
-                  <SanitizedJobHtml html={job.description_html} />
+                  <SanitizedJobHtml html={job.description_html} baseHeadingLevel={3} />
                 ) : (
                   <JobDescription baseHeadingLevel={3}>{job?.description || 'No description available.'}</JobDescription>
                 )}
@@ -907,16 +904,11 @@ export default function JobDetailsPage() {
                         <span className="text-caption font-normal text-ink-muted">(10 credits)</span>
                       )}
                     </button>
-                    {learningPathError && (
-                      <ErrorNotice
-                        message={learningPathError}
-                        action={
-                          learningPathCreditError
-                            ? { to: '/dashboard/upgrade', label: 'See plans' }
-                            : undefined
-                        }
-                      />
-                    )}
+                    {learningPathCreditError ? (
+                      <CreditLimitNotice error={learningPathCreditError} />
+                    ) : learningPathError ? (
+                      <ErrorNotice message={learningPathError} />
+                    ) : null}
                   </div>
                 )}
               </div>

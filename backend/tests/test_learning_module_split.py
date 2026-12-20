@@ -184,7 +184,7 @@ def learning_env():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    testing_session = sessionmaker(autoflush=False, bind=engine)
     db = testing_session()
     try:
         yield db, _seed_session(db)

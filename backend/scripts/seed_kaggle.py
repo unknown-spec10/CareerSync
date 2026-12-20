@@ -175,7 +175,7 @@ def stream_tech_sample(jobs_path: Path, sample_jobs: int, seed: int) -> list:
     return sampled
 
 
-def build_job(i: int, role: str, row: dict, rng: random.Random, today) -> tuple:
+def build_job(role: str, row: dict, rng: random.Random, today) -> tuple:
     skills = [s for s in split_list(row.get("skills", "")) if len(s) >= 2][:15]
     if not skills:  # keep NOT-NULL skill shape non-empty (validated later)
         skills = [role]
@@ -565,8 +565,8 @@ def main() -> None:
 
     sampled = stream_tech_sample(Path(args.jobs), args.sample_jobs, args.seed)
     jobs, employers_by_name = [], {}
-    for i, (role, row) in enumerate(sampled, 1):
-        job, emp = build_job(i, role, row, rng, today)
+    for role, row in sampled:
+        job, emp = build_job(role, row, rng, today)
         jobs.append(
             {k: v for k, v in job.items() if k != "company_name"}
             | {"employer_ref": job["company_name"]}

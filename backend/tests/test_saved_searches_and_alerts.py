@@ -41,7 +41,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 def _auth_header(user: User) -> dict[str, str]:
@@ -632,7 +632,7 @@ def test_approval_uses_single_database_session_and_connection(tmp_path, monkeypa
         max_overflow=0,
         pool_timeout=1,
     )
-    PoolSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=pool_engine)
+    PoolSessionLocal = sessionmaker(autoflush=False, bind=pool_engine)
     Base.metadata.create_all(bind=pool_engine)
 
     try:
@@ -1177,3 +1177,285 @@ def test_comma_query_union_semantics_single_keyword_and_skill_cap(env):
     capped_res = client.get("/api/jobs", params={"q": over_cap_query})
     assert capped_res.status_code == 200
     assert [j["id"] for j in capped_res.json()["jobs"]] == [capped_job.id]
+
+
+def test_saved_search_tier_and_company_validation_and_crud(env):
+    client = env["client"]
+    h1 = _auth_header(env["student1"])
+    employer = env["employer"]
+
+    # Schema normalization & validation
+    created_model = SavedSearchCreate(
+        name="Internships",
+        experience_tiers=["Intern", " fresher ", "intern"],
+        company_id=employer.id,
+    )
+    assert created_model.experience_tiers == ["intern", "fresher"]
+    assert created_model.company_id == employer.id
+
+    empty_model = SavedSearchCreate(name="Any", experience_tiers=[], company_id="")
+    assert empty_model.experience_tiers is None
+    assert empty_model.company_id is None
+
+    with pytest.raises(ValidationError):
+        SavedSearchCreate(name="Bad tier", experience_tiers=["principal"])
+    with pytest.raises(ValidationError):
+        SavedSearchCreate(name="Bad company", company_id=0)
+    with pytest.raises(ValidationError):
+        SavedSearchUpdate(experience_tiers=["invalid_tier"])
+
+    # API rejects non-existent company_id with 400
+    bad_company = client.post(
+        "/api/student/saved-searches",
+        json={"name": "Ghost Co", "company_id": 999999},
+        headers=h1,
+    )
+    assert bad_company.status_code == 400
+
+    # Create with experience_tiers + company_id
+    res = client.post(
+        "/api/student/saved-searches",
+        json={
+            "name": "Acme Internships",
+            "q": "React",
+            "location": "Bengaluru",
+            "work_type": "remote",
+            "experience_tiers": ["Intern", "fresher"],
+            "company_id": employer.id,
+            "sort": "relevance",
+            "alerts_enabled": True,
+        },
+        headers=h1,
+    )
+    assert res.status_code == 201, res.text
+    saved = res.json()["saved_search"]
+    assert saved["experience_tiers"] == ["intern", "fresher"]
+    assert saved["company_id"] == employer.id
+    assert saved["company_name"] == "Acme Robotics"
+
+    # List resolves company_name and preserves experience_tiers
+    listed = client.get("/api/student/saved-searches", headers=h1)
+    assert listed.status_code == 200
+    assert listed.json()["saved_searches"][0]["experience_tiers"] == ["intern", "fresher"]
+    assert listed.json()["saved_searches"][0]["company_id"] == employer.id
+    assert listed.json()["saved_searches"][0]["company_name"] == "Acme Robotics"
+
+    # Patch clears tiers and company cleanly
+    patched = client.patch(
+        f"/api/student/saved-searches/{saved['id']}",
+        json={"experience_tiers": [], "company_id": None},
+        headers=h1,
+    )
+    assert patched.status_code == 200, patched.text
+    updated = patched.json()["saved_search"]
+    assert updated["experience_tiers"] == []
+    assert updated["company_id"] is None
+    assert updated["company_name"] is None
+
+
+def test_saved_search_company_on_delete_set_null(env):
+    from sqlalchemy import text
+
+    client = env["client"]
+    db = env["db"]
+    h1 = _auth_header(env["student1"])
+
+    other_user = User(
+        id=205,
+        email="temp_employer@example.com",
+        password_hash="x",
+        role="employer",
+        name="Temp Employer",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(other_user)
+    db.flush()
+    temp_employer = Employer(
+        user_id=other_user.id,
+        company_name="Temp Corp",
+        location_city="Pune",
+        location_state="Maharashtra",
+        is_verified=True,
+    )
+    db.add(temp_employer)
+    db.commit()
+    db.refresh(temp_employer)
+
+    res = client.post(
+        "/api/student/saved-searches",
+        json={
+            "name": "Temp Interns",
+            "experience_tiers": ["intern"],
+            "company_id": temp_employer.id,
+        },
+        headers=h1,
+    )
+    assert res.status_code == 201, res.text
+    search_id = res.json()["saved_search"]["id"]
+
+    # Enforce SQLite FK constraints and delete the employer record
+    db.execute(text("PRAGMA foreign_keys = ON"))
+    db.execute(text("DELETE FROM employers WHERE id = :eid"), {"eid": temp_employer.id})
+    db.commit()
+
+    listed = client.get("/api/student/saved-searches", headers=h1)
+    assert listed.status_code == 200
+    row = next(item for item in listed.json()["saved_searches"] if item["id"] == search_id)
+    assert row["company_id"] is None
+    assert row["company_name"] is None
+    assert row["experience_tiers"] == ["intern"]
+
+
+def test_approval_alerts_and_sql_parity_for_experience_tiers_and_company(env):
+    from app.services.job_alerts import job_matches_search_criteria
+
+    client = env["client"]
+    db = env["db"]
+    h1 = _auth_header(env["student1"])
+    h2 = _auth_header(env["student2"])
+    admin_headers = _auth_header(env["admin"])
+
+    other_emp_user = User(
+        id=206,
+        email="beta_employer@example.com",
+        password_hash="x",
+        role="employer",
+        name="Beta Employer",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(other_emp_user)
+    db.flush()
+    beta_employer = Employer(
+        user_id=other_emp_user.id,
+        company_name="Beta Labs",
+        location_city="Bengaluru",
+        location_state="Karnataka",
+        is_verified=True,
+    )
+    db.add(beta_employer)
+    db.commit()
+    db.refresh(beta_employer)
+
+    acme_intern = Job(
+        employer_id=env["employer"].id,
+        title="Frontend Intern",
+        description="React internship at Acme.",
+        location_city="Bengaluru",
+        work_type="remote",
+        experience_tier="intern",
+        status="approved",
+    )
+    acme_exp = Job(
+        employer_id=env["employer"].id,
+        title="Staff Frontend Engineer",
+        description="Senior React role at Acme.",
+        location_city="Bengaluru",
+        work_type="remote",
+        experience_tier="experienced",
+        status="approved",
+    )
+    beta_intern = Job(
+        employer_id=beta_employer.id,
+        title="Frontend Intern",
+        description="React internship at Beta.",
+        location_city="Bengaluru",
+        work_type="remote",
+        experience_tier="intern",
+        status="approved",
+    )
+    db.add_all([acme_intern, acme_exp, beta_intern])
+    db.commit()
+    for j in (acme_intern, acme_exp, beta_intern):
+        db.refresh(j)
+
+    # SQL / in-memory parity across tier and company combinations
+    jobs = [acme_intern, acme_exp, beta_intern]
+    parity_cases = [
+        {"tier": ["intern"]},
+        {"tier": ["intern", "fresher"], "company_id": env["employer"].id},
+        {"company_id": beta_employer.id},
+        {"tier": ["experienced"], "company_id": beta_employer.id},
+    ]
+    for params in parity_cases:
+        resp = client.get("/api/jobs", params=params)
+        assert resp.status_code == 200, resp.text
+        sql_ids = sorted(j["id"] for j in resp.json()["jobs"])
+        memory_ids = sorted(
+            j.id
+            for j in jobs
+            if job_matches_search_criteria(
+                j,
+                experience_tiers=params.get("tier"),
+                company_id=params.get("company_id"),
+            )
+        )
+        assert sql_ids == memory_ids, params
+
+    # Student 1 subscribes to Intern at Acme Robotics; Student 2 subscribes to Intern at Beta Labs
+    # and Experienced at Acme Robotics.
+    assert (
+        client.post(
+            "/api/student/saved-searches",
+            json={
+                "name": "Acme Interns",
+                "experience_tiers": ["intern"],
+                "company_id": env["employer"].id,
+                "alerts_enabled": True,
+            },
+            headers=h1,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/student/saved-searches",
+            json={
+                "name": "Beta Interns",
+                "experience_tiers": ["intern"],
+                "company_id": beta_employer.id,
+                "alerts_enabled": True,
+            },
+            headers=h2,
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/api/student/saved-searches",
+            json={
+                "name": "Acme Experienced",
+                "experience_tiers": ["experienced"],
+                "company_id": env["employer"].id,
+                "alerts_enabled": True,
+            },
+            headers=h2,
+        ).status_code
+        == 201
+    )
+
+    pending_acme_intern = Job(
+        employer_id=env["employer"].id,
+        title="Summer React Intern",
+        description="Build UI components.",
+        location_city="Bengaluru",
+        work_type="remote",
+        experience_tier="intern",
+        status="pending",
+    )
+    db.add(pending_acme_intern)
+    db.commit()
+    db.refresh(pending_acme_intern)
+
+    approve = client.post(
+        f"/api/admin/jobs/{pending_acme_intern.id}/approve",
+        headers=admin_headers,
+    )
+    assert approve.status_code == 200, approve.text
+
+    n1 = client.get("/api/student/notifications", headers=h1).json()
+    n2 = client.get("/api/student/notifications", headers=h2).json()
+    assert len(n1["notifications"]) == 1
+    assert n1["notifications"][0]["job_id"] == pending_acme_intern.id
+    assert n2["notifications"] == []

@@ -773,6 +773,12 @@ def _apply_contact_fields(applicant: Applicant, contact: dict[str, Any]) -> None
         applicant.location_state = state or None
     if contact["preferred_locations"]:
         applicant.preferred_locations = contact["preferred_locations"]
+        if isinstance(applicant.job_preferences, dict) and isinstance(
+            contact["preferred_locations"], list
+        ):
+            updated_prefs = dict(applicant.job_preferences)
+            updated_prefs["preferred_locations"] = list(contact["preferred_locations"])
+            applicant.job_preferences = updated_prefs
 
 
 def _write_applicant(

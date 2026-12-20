@@ -6,8 +6,8 @@ navigation, indexed on ``(applicant_id, id)`` for fast chronological hydration.
 Idempotent: guarded with table/index checks so a database created via
 ``create_all`` from the current models can still be stamped and upgraded.
 
-Revision ID: 0018
-Revises: 0017
+Revision ID: 0020
+Revises: 0019
 Create Date: 2026-12-18 00:00:00.000000
 
 """
@@ -17,8 +17,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0018"
-down_revision: str | Sequence[str] | None = "0017"
+revision: str = "0020"
+down_revision: str | Sequence[str] | None = "0019"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

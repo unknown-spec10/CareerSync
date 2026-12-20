@@ -158,7 +158,9 @@ describe('Evaluating sequential polling', () => {
 
     expect(screen.getByRole('heading', { level: 1, name: /Evaluation failed/i })).toBeInTheDocument()
     expect(
-      screen.getByText('Grading provider failed. You can retry - your transcript and code are preserved.')
+      screen.getByText(
+        'Grading provider failed. You can retry - your interview session data is preserved.'
+      )
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Retry Evaluation/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Back to Interview Prep/i })).toHaveAttribute(
@@ -552,5 +554,145 @@ describe('Evaluating heading hierarchy (WCAG 2.2 SC 1.3.1)', () => {
     expect(outline[0].text).toBe('Evaluation is taking longer than expected')
     expect(outline[0].element).toHaveClass('font-display', 'text-title', 'text-ink')
   })
+})
+
+describe('Evaluating mode-aware copy', () => {
+  it.each([
+    [
+      'discussion',
+      'Evaluating your system design discussion, architecture notes, and whiteboard...',
+    ],
+    [
+      'behavioral',
+      'Evaluating your behavioral interview responses and STAR story notes...',
+    ],
+    [
+      'coding',
+      'Evaluating session, code diffs, and AI collaboration...',
+    ],
+    [
+      undefined,
+      'Evaluating your interview session...',
+    ],
+    [
+      'unrecognized',
+      'Evaluating your interview session...',
+    ],
+  ])('renders mode-specific pending copy for mode=%s', (mode, expectedCopy) => {
+    const pending = deferred()
+    api.get.mockImplementationOnce(() => pending.promise)
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-mode" mode={mode} onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText(expectedCopy)).toBeInTheDocument()
+  })
+
+  it('starts with neutral pending copy on direct reload and switches to mode copy when GET /debrief returns mode', async () => {
+    const first = deferred()
+    api.get.mockImplementationOnce(() => first.promise)
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-reload" onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Evaluating your interview session...')).toBeInTheDocument()
+
+    await act(async () => {
+      first.resolve({ data: { status: 'PENDING', mode: 'discussion' } })
+      await Promise.resolve()
+    })
+
+    expect(
+      screen.getByText(
+        'Evaluating your system design discussion, architecture notes, and whiteboard...'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'discussion',
+      'We paused automatic checking after 3 minutes. Your transcript, notes, and whiteboard are safe - check again now or come back from Interview Prep in a moment.',
+    ],
+    [
+      'behavioral',
+      'We paused automatic checking after 3 minutes. Your transcript and story notes are safe - check again now or come back from Interview Prep in a moment.',
+    ],
+    [
+      'coding',
+      'We paused automatic checking after 3 minutes. Your transcript and code are safe - check again now or come back from Interview Prep in a moment.',
+    ],
+    [
+      undefined,
+      'We paused automatic checking after 3 minutes. Your interview session data is safe - check again now or come back from Interview Prep in a moment.',
+    ],
+  ])('renders mode-specific timeout copy for mode=%s', async (mode, expectedTimeoutText) => {
+    api.get.mockResolvedValue({
+      data: { status: 'PENDING', session_id: 'sess-timeout', ...(mode ? { mode } : {}) },
+    })
+
+    render(
+      <MemoryRouter>
+        <Evaluating sid="sess-timeout" mode={mode} onReady={vi.fn()} />
+      </MemoryRouter>
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000)
+    })
+
+    expect(screen.getByText(expectedTimeoutText)).toBeInTheDocument()
+  })
+
+  it.each([
+    [
+      'discussion',
+      'Provider failed. You can retry - your transcript, notes, and whiteboard are preserved.',
+    ],
+    [
+      'behavioral',
+      'Provider failed. You can retry - your transcript and story notes are preserved.',
+    ],
+    [
+      'coding',
+      'Provider failed. You can retry - your transcript and code are preserved.',
+    ],
+    [
+      undefined,
+      'Provider failed. You can retry - your interview session data is preserved.',
+    ],
+  ])(
+    'renders mode-specific error copy and live-region announcement for mode=%s',
+    async (mode, expectedErrorText) => {
+      api.get.mockResolvedValueOnce({
+        data: {
+          status: 'ERROR',
+          session_id: 'sess-err-mode',
+          message: 'Provider failed.',
+          ...(mode ? { mode } : {}),
+        },
+      })
+
+      render(
+        <MemoryRouter>
+          <Evaluating sid="sess-err-mode" onReady={vi.fn()} />
+        </MemoryRouter>
+      )
+
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(screen.getByText(expectedErrorText)).toBeInTheDocument()
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent(`Evaluation failed. ${expectedErrorText}`)
+    }
+  )
 })
 

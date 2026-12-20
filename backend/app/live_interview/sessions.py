@@ -20,7 +20,12 @@ from sqlalchemy.orm import Session as DBSession
 from ..api_deps import _get_applicant, get_db
 from ..auth import require_role
 from ..config import CREDIT_CONFIG, LIVE_INTERVIEW_CONFIG
-from ..core.credit_service import CreditService, commit_credits
+from ..core.credit_service import (
+    CreditService,
+    InsufficientCreditsError,
+    commit_credits,
+    credit_error_detail,
+)
 from ..core.time import utcnow
 from ..db import (
     AiGuruCoachMessage,
@@ -474,7 +479,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
 
     cost = int(CREDIT_CONFIG["LIVE_INTERVIEW_COST"])
     credit_service = CreditService(db)
-    eligible, msg, _ctx = credit_service.check_eligibility(
+    eligible, msg, ctx = credit_service.check_eligibility(
         applicant_id=applicant.id,
         activity_type="full_interview",
         custom_cost=cost,
@@ -483,7 +488,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
     # the service only flushes, so the route commits — before the 402 too.
     commit_credits(db, context=f"live-interview eligibility for applicant {applicant.id}")
     if not eligible:
-        raise HTTPException(status_code=402, detail=msg)
+        raise HTTPException(status_code=402, detail=credit_error_detail(msg, ctx))
 
     session = LiveSession(
         applicant_id=applicant.id,
@@ -508,7 +513,7 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             reference_type="live_interview_session",
             description=f"Started live interview ({problem.id}, {mode}, {language})",
         )
-    except Exception:
+    except Exception as exc:
         logger.error(
             "Live-interview credit deduction failed; deleting session %s", session_id, exc_info=True
         )
@@ -523,9 +528,16 @@ def _create_or_reuse(data: CreateSession, db: DBSession, applicant) -> SessionCr
             logger.exception(
                 "Could not delete unpaid live session %s after a failed charge", session_id
             )
-        raise HTTPException(
-            status_code=402, detail="Could not charge credits for this session. Please try again."
+        detail = (
+            exc.payload
+            if isinstance(exc, InsufficientCreditsError) and exc.payload
+            else {
+                "message": "Could not charge credits for this session. Please try again.",
+                "reason": "credit_charge_failed",
+                "can_upgrade_to_resolve": False,
+            }
         )
+        raise HTTPException(status_code=402, detail=detail) from exc
 
     db.refresh(session)
     return _created_response(session, problem, language)

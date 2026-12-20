@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 vi.mock('../hooks/useLiveInterview', () => ({ default: vi.fn() }))
 vi.mock('../components/EditorPane', () => ({ default: () => <div>EDITOR_PANE</div> }))
@@ -868,5 +868,197 @@ describe('InterviewSessionPage (live workspace)', () => {
     await user.click(screen.getByRole('button', { name: 'Resume interview' }))
     expect(resumeSession).toHaveBeenCalledTimes(1)
     expect(sendGreeting).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes session mode in route state when redirecting terminal sessions or ending an interview', async () => {
+    const user = userEvent.setup()
+    let capturedState = null
+
+    function ResultsSpy() {
+      const location = useLocation()
+      capturedState = location.state
+      return <div>RESULTS_WITH_STATE</div>
+    }
+
+    // Terminal redirect from /dashboard/interview/:sessionId
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        fetchSession: vi.fn().mockResolvedValue({
+          ...activeState('evaluating'),
+          mode: 'discussion',
+        }),
+      })
+    )
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<ResultsSpy />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('RESULTS_WITH_STATE')).toBeInTheDocument()
+    expect(capturedState).toEqual({ mode: 'discussion' })
+    unmount()
+
+    // Ending an active behavioral session
+    capturedState = null
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'behavioral',
+        session: {
+          session_id: 'sess-10',
+          mode: 'behavioral',
+          problem: {
+            id: 'conflict',
+            title: 'Resolve Roadmap Conflict',
+            statement: 'Tell me about a conflict.',
+            difficulty: 'medium',
+            mode: 'behavioral',
+          },
+          duration_sec: 1800,
+        },
+        endInterview: vi.fn().mockResolvedValue('sess-10'),
+        fetchSession: vi.fn().mockResolvedValue({
+          ...activeState('active'),
+          session_id: 'sess-10',
+          mode: 'behavioral',
+        }),
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-10']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+          <Route path="/dashboard/interview/results/:sessionId" element={<ResultsSpy />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'End Interview' }))
+    const dialog = screen.getByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'End & Evaluate' }))
+
+    expect(await screen.findByText('RESULTS_WITH_STATE')).toBeInTheDocument()
+    expect(capturedState).toEqual({ mode: 'behavioral' })
+  })
+
+  it('omits coding-only skeleton tabs when mode is unknown or non-coding and adapts when mode is known', () => {
+    const pendingFetch = vi.fn(() => new Promise(() => {}))
+
+    // Unknown mode while session is null (even when hook defaults iv.mode to 'coding')
+    useLiveInterview.mockReturnValue(
+      liveState({
+        session: null,
+        mode: 'coding',
+        fetchSession: pendingFetch,
+      })
+    )
+
+    const { unmount: unmountUnknown } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-unknown']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Problem Statement')).toBeInTheDocument()
+    expect(screen.getByText('Interviewer')).toBeInTheDocument()
+    expect(screen.queryByText('Code Editor')).not.toBeInTheDocument()
+    expect(screen.queryByText('AI Assistant')).not.toBeInTheDocument()
+    expect(screen.queryByText('Scratchpad')).not.toBeInTheDocument()
+    unmountUnknown()
+
+    // Known discussion session during loading overlay
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'discussion',
+        session: {
+          session_id: 'sess-disc',
+          mode: 'discussion',
+          problem: { id: 'p1', title: 'Design Cache', statement: 'Design it.', mode: 'discussion' },
+          duration_sec: 2700,
+        },
+        fetchSession: pendingFetch,
+      })
+    )
+
+    const { unmount: unmountDiscussion } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-disc']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Problem Statement')).toBeInTheDocument()
+    expect(screen.getByText('Scratchpad')).toBeInTheDocument()
+    expect(screen.getByText('Whiteboard')).toBeInTheDocument()
+    expect(screen.getByText('Interviewer')).toBeInTheDocument()
+    expect(screen.queryByText('Code Editor')).not.toBeInTheDocument()
+    expect(screen.queryByText('AI Assistant')).not.toBeInTheDocument()
+    unmountDiscussion()
+
+    // Known behavioral session during loading overlay
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'behavioral',
+        session: {
+          session_id: 'sess-beh',
+          mode: 'behavioral',
+          problem: { id: 'p2', title: 'Conflict Story', statement: 'Tell me.', mode: 'behavioral' },
+          duration_sec: 1800,
+        },
+        fetchSession: pendingFetch,
+      })
+    )
+
+    const { unmount: unmountBehavioral } = render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-beh']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Problem Statement')).toBeInTheDocument()
+    expect(screen.getByText('Scratchpad')).toBeInTheDocument()
+    expect(screen.getByText('Interviewer')).toBeInTheDocument()
+    expect(screen.queryByText('Whiteboard')).not.toBeInTheDocument()
+    expect(screen.queryByText('Code Editor')).not.toBeInTheDocument()
+    expect(screen.queryByText('AI Assistant')).not.toBeInTheDocument()
+    unmountBehavioral()
+
+    // Known coding session preserves Code Editor and AI Assistant tabs
+    useLiveInterview.mockReturnValue(
+      liveState({
+        mode: 'coding',
+        session: {
+          session_id: 'sess-code',
+          mode: 'coding',
+          problem: { id: 'p3', title: 'Two Sum', statement: 'Solve it.', mode: 'coding' },
+          duration_sec: 2700,
+        },
+        fetchSession: pendingFetch,
+      })
+    )
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/sess-code']}>
+        <Routes>
+          <Route path="/dashboard/interview/:sessionId" element={<InterviewSessionPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    expect(screen.getByText('Problem Statement')).toBeInTheDocument()
+    expect(screen.getByText('Code Editor')).toBeInTheDocument()
+    expect(screen.getByText('Interviewer')).toBeInTheDocument()
+    expect(screen.getByText('AI Assistant')).toBeInTheDocument()
   })
 })

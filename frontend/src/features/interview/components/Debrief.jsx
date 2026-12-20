@@ -73,6 +73,7 @@ export default function Debrief({
   const [searchQuery, setSearchQuery] = useState('')
   const [highlightedTurn, setHighlightedTurn] = useState(null)
   const turnRefs = useRef({})
+  const transcriptHeadingRef = useRef(null)
   const pendingScrollRef = useRef(null)
   const whiteboardSummaryId = useId()
   const comparisonWhiteboardSummaryId = useId()
@@ -187,8 +188,20 @@ export default function Debrief({
     if (activeTab !== 'transcript' || pendingScrollRef.current === null) return
     const targetIdx = pendingScrollRef.current
     pendingScrollRef.current = null
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const el = turnRefs.current[targetIdx]
-    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    if (el) {
+      el.scrollIntoView?.({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+      el.focus?.({ preventScroll: true })
+      return
+    }
+    transcriptHeadingRef.current?.focus?.({ preventScroll: true })
   }, [activeTab, highlightedTurn])
 
   const jumpToTimestamp = (timestamp) => {
@@ -481,7 +494,13 @@ export default function Debrief({
             className="surface-card p-6 md:p-8 mb-8"
           >
             <div className="mb-6 flex flex-col gap-4 border-b border-hairline pb-5 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="app-section-title">Session transcript</h2>
+              <h2
+                ref={transcriptHeadingRef}
+                tabIndex={-1}
+                className="app-section-title rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+              >
+                Session transcript
+              </h2>
               <div className="flex flex-wrap items-center gap-3">
                 <div className="relative">
                   <Search
@@ -518,14 +537,19 @@ export default function Debrief({
                   return (
                     <div
                       key={`${turn.ts || '00:00'}-${index}`}
-                      ref={(node) => {
-                        turnRefs.current[index] = node
-                      }}
                       data-highlighted={isHighlighted ? 'true' : undefined}
                       className={`flex ${isInterviewer ? 'justify-start' : 'justify-end'}`}
                     >
                       <div
-                        className={`w-full max-w-2xl rounded-card border border-hairline bg-surface-sunken p-4 ${
+                        ref={(node) => {
+                          if (node) {
+                            turnRefs.current[index] = node
+                          } else {
+                            delete turnRefs.current[index]
+                          }
+                        }}
+                        tabIndex={-1}
+                        className={`w-full max-w-2xl rounded-card border border-hairline bg-surface-sunken p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas ${
                           isKeyMoment
                             ? 'border-l-4 border-l-primary-600 dark:border-l-primary-400'
                             : ''

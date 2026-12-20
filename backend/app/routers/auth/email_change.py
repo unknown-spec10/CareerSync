@@ -187,7 +187,7 @@ def request_email_change(
     request: Request,
     payload: Annotated[EmailChangeRequest, Body()],
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Start a verified primary email change by sending a 6-digit code to the new address.
 
@@ -248,7 +248,7 @@ def request_email_change(
 def resend_email_change_code(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Resend a fresh 6-digit verification code to the user's pending email."""
     rate_limit(
@@ -281,7 +281,7 @@ def confirm_email_change(
     request: Request,
     payload: Annotated[EmailChangeConfirmRequest, Body()],
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Confirm a pending primary email change with the 6-digit verification code.
 
@@ -379,7 +379,7 @@ def confirm_email_change(
 def cancel_email_change(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Cancel an in-progress email change request and keep the current email active."""
     rate_limit(

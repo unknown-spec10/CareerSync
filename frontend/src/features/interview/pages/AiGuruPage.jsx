@@ -11,6 +11,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import ProgressBar from '../../../shared/components/ProgressBar'
+import Tooltip from '../../../shared/components/Tooltip'
 import { SkeletonStats, SkeletonCard } from '../../../shared/components/SkeletonLoader'
 import { getApiError } from '../../../shared/utils/apiError'
 import Markdown from '../components/Markdown'
@@ -652,15 +653,13 @@ export default function AiGuruPage() {
                             {entries.map((entry, index) => {
                               const pct = `${Math.round(entry.score * 100)}%`
                               const metaParts = buildPillMeta(entry)
-                              const titleText = metaParts.length > 0
+                              const tooltipText = metaParts.length > 0
                                 ? `${metaParts.join(' · ')} · Open debrief`
                                 : 'Open session debrief'
-                              const popoverAlign = index === 0
-                                ? 'left-0'
-                                : 'left-1/2 -translate-x-1/2'
-                              const caretAlign = index === 0
-                                ? 'left-5'
-                                : 'left-1/2 -translate-x-1/2'
+                              const problemTitle = entry?.problem_title?.trim()
+                              const accessibleSuffix = problemTitle
+                                ? `, ${skill}, ${problemTitle}, open debrief`
+                                : `, ${skill}, open session debrief`
 
                               return (
                                 <span
@@ -671,28 +670,20 @@ export default function AiGuruPage() {
                                     <span className="text-caption text-ink-subtle" aria-hidden="true">→</span>
                                   )}
                                   {entry.url ? (
-                                    <span className="group/pill relative inline-flex">
+                                    <Tooltip
+                                      content={tooltipText}
+                                      placement="top"
+                                      describeTrigger
+                                      className="max-w-xs !whitespace-normal"
+                                    >
                                       <Link
                                         to={entry.url}
-                                        title={titleText}
                                         className="rounded-pill border border-hairline bg-surface-raised px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink hover:border-primary-600 hover:text-primary-600 focus-visible:border-primary-600 focus-visible:text-primary-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/40 dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors"
                                       >
                                         {pct}
+                                        <span className="sr-only">{accessibleSuffix}</span>
                                       </Link>
-                                      <span
-                                        role="tooltip"
-                                        className={`pointer-events-none invisible absolute bottom-full ${popoverAlign} z-20 mb-2 w-max max-w-xs rounded-card border border-hairline bg-surface-raised px-3 py-1.5 text-caption text-ink opacity-0 shadow-md transition-opacity duration-150 group-hover/pill:visible group-hover/pill:opacity-100 group-focus-within/pill:visible group-focus-within/pill:opacity-100`}
-                                      >
-                                        <span className="whitespace-nowrap">
-                                          {metaParts.length > 0 ? `${metaParts.join(' · ')} · ` : ''}
-                                          <span className="font-medium text-primary-600 dark:text-primary-400">Open debrief</span>
-                                        </span>
-                                        <span
-                                          aria-hidden="true"
-                                          className={`absolute top-full ${caretAlign} -mt-1 h-2 w-2 rotate-45 border-b border-r border-hairline bg-surface-raised`}
-                                        />
-                                      </span>
-                                    </span>
+                                    </Tooltip>
                                   ) : (
                                     <span className="rounded-pill border border-hairline bg-surface-raised/70 px-2.5 py-0.5 font-mono text-caption font-semibold tabular-nums text-ink-muted">
                                       {pct}

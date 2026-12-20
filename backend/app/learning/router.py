@@ -32,6 +32,7 @@ from ..schemas import (
 )
 from .generator import (
     CreditChargeFailed,
+    CreditEligibilityError,
     InvalidGeneratedPath,
     PathPurgedError,
     generate_learning_path,
@@ -101,10 +102,12 @@ def _run_learning_path_generation(
         return response
     except HTTPException:
         raise
+    except CreditEligibilityError as e:
+        raise HTTPException(status_code=402, detail=e.payload) from e
     except CreditChargeFailed as e:
         # The path was already removed by the generator; the request failed for money
         # reasons, so answer 402 rather than a generic 400/500.
-        raise HTTPException(status_code=402, detail=str(e)) from e
+        raise HTTPException(status_code=402, detail=e.payload or str(e)) from e
     except InvalidGeneratedPath as e:
         # Aborted before any write or charge. 422 says the provider's structure was
         # unusable without echoing its raw text to the client.
@@ -145,6 +148,41 @@ def _get_owned_learning_path(
     if not path or (not allow_deleted and is_deleted(path)):
         raise HTTPException(status_code=404, detail="Learning path not found.")
     return path
+
+
+def _list_learning_path_summaries(
+    db: DBSession,
+    applicant_id: int,
+    *,
+    skip: int = 0,
+    limit: int = 100,
+) -> list[LearningPath]:
+    """Return a page of summary-projected learning paths for an applicant, newest first."""
+    return list(
+        db.scalars(
+            select(LearningPath)
+            # Deferred columns are never serialised by LearningPathSummary, so stop
+            # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
+            # tiebreaker, hence the second sort key.
+            .options(
+                load_only(
+                    LearningPath.id,
+                    LearningPath.title,
+                    LearningPath.skill_gaps,
+                    LearningPath.priority_skills,
+                    LearningPath.status,
+                    LearningPath.progress_percentage,
+                    LearningPath.created_at,
+                    LearningPath.is_deleted,
+                    LearningPath.deleted_at,
+                )
+            )
+            .where(LearningPath.applicant_id == applicant_id)
+            .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
+            .offset(skip)
+            .limit(limit)
+        ).all()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +240,18 @@ def trigger_standalone_learning_path(
         ),
         log_context="generating standalone learning path",
     )
+
+
+@router.get("/me", response_model=list[LearningPathSummary])
+def get_my_learning_paths(
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+):
+    """Retrieve a page of learning paths for the signed-in student, newest first."""
+    applicant = _get_applicant(current_user, db)
+    return _list_learning_path_summaries(db, applicant.id, skip=skip, limit=limit)
 
 
 @router.get("/{path_id}", response_model=LearningPathResponse)
@@ -297,29 +347,7 @@ def get_learning_paths_by_applicant(
             status_code=403, detail="Unauthorized access to applicant learning paths."
         )
 
-    return db.scalars(
-        select(LearningPath)
-        # Deferred columns are never serialised by LearningPathSummary, so stop
-        # SQLite/Postgres from shipping the blobs at all. ``id`` is the paging
-        # tiebreaker, hence the second sort key.
-        .options(
-            load_only(
-                LearningPath.id,
-                LearningPath.title,
-                LearningPath.skill_gaps,
-                LearningPath.priority_skills,
-                LearningPath.status,
-                LearningPath.progress_percentage,
-                LearningPath.created_at,
-                LearningPath.is_deleted,
-                LearningPath.deleted_at,
-            )
-        )
-        .where(LearningPath.applicant_id == applicant_id)
-        .order_by(LearningPath.created_at.desc(), LearningPath.id.desc())
-        .offset(skip)
-        .limit(limit)
-    ).all()
+    return _list_learning_path_summaries(db, applicant_id, skip=skip, limit=limit)
 
 
 @router.patch("/{path_id}/progress", response_model=LearningPathResponse)

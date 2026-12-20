@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import AiGuruPage from './AiGuruPage'
@@ -76,6 +76,7 @@ describe('AiGuruPage — layout and naming contract', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -139,8 +140,11 @@ describe('AiGuruPage — layout and naming contract', () => {
       '/dashboard/interview?problem=notification-webhook-system&mode=discussion'
     )
 
-    const scoreLink = screen.getByRole('link', { name: '80%' })
+    const scoreLink = screen.getByRole('link', {
+      name: '80%, Code Quality, Rate Limiter, open debrief',
+    })
     expect(scoreLink).toHaveAttribute('href', '/dashboard/interview/results/sess-101')
+    expect(scoreLink).not.toHaveAttribute('title')
   })
 
   it('refreshes insights via POST /api/interview/ai-guru/refresh', async () => {
@@ -347,24 +351,42 @@ describe('AiGuruPage — layout and naming contract', () => {
 
     const cqCard = (await screen.findByText('Code Quality')).closest('article')
     expect(within(cqCard).getByText('Coding')).toBeInTheDocument()
-    const cqLink = within(cqCard).getByRole('link', { name: '85%' })
+    const cqLink = within(cqCard).getByRole('link', {
+      name: '85%, Code Quality, Rate Limiter, open debrief',
+    })
     expect(cqLink).toHaveAttribute('href', '/dashboard/interview/results/sess-coding')
-    expect(cqLink).toHaveAttribute('title', expect.stringContaining('Rate Limiter'))
-    expect(cqLink).toHaveAttribute('title', expect.stringContaining('Coding'))
+    expect(cqLink).not.toHaveAttribute('title')
+    fireEvent.focus(cqLink)
+    const cqTooltip = screen.getByRole('tooltip')
+    expect(cqTooltip).toHaveTextContent(/Rate Limiter.*Coding.*Open debrief/)
+    expect(cqLink).toHaveAttribute('aria-describedby', cqTooltip.id)
+    fireEvent.blur(cqLink)
 
     const archCard = screen.getByText('Architecture & Domain Depth').closest('article')
     expect(within(archCard).getByText('System Design')).toBeInTheDocument()
-    const archLink = within(archCard).getByRole('link', { name: '75%' })
+    const archLink = within(archCard).getByRole('link', {
+      name: '75%, Architecture & Domain Depth, URL Shortener, open debrief',
+    })
     expect(archLink).toHaveAttribute('href', '/dashboard/interview/results/sess-design')
-    expect(archLink).toHaveAttribute('title', expect.stringContaining('URL Shortener'))
-    expect(archLink).toHaveAttribute('title', expect.stringContaining('System Design'))
+    expect(archLink).not.toHaveAttribute('title')
+    fireEvent.focus(archLink)
+    const archTooltip = screen.getByRole('tooltip')
+    expect(archTooltip).toHaveTextContent(/URL Shortener.*System Design.*Open debrief/)
+    expect(archLink).toHaveAttribute('aria-describedby', archTooltip.id)
+    fireEvent.blur(archLink)
 
     const starCard = screen.getByText('STAR Story Structure').closest('article')
     expect(within(starCard).getByText('Behavioral')).toBeInTheDocument()
-    const starLink = within(starCard).getByRole('link', { name: '68%' })
+    const starLink = within(starCard).getByRole('link', {
+      name: '68%, STAR Story Structure, Conflict Resolution, open debrief',
+    })
     expect(starLink).toHaveAttribute('href', '/dashboard/interview/results/sess-behav')
-    expect(starLink).toHaveAttribute('title', expect.stringContaining('Conflict Resolution'))
-    expect(starLink).toHaveAttribute('title', expect.stringContaining('Behavioral'))
+    expect(starLink).not.toHaveAttribute('title')
+    fireEvent.focus(starLink)
+    const starTooltip = screen.getByRole('tooltip')
+    expect(starTooltip).toHaveTextContent(/Conflict Resolution.*Behavioral.*Open debrief/)
+    expect(starLink).toHaveAttribute('aria-describedby', starTooltip.id)
+    fireEvent.blur(starLink)
 
     const commCard = screen.getByText('Communication').closest('article')
     expect(within(commCard).getByText('All modes')).toBeInTheDocument()
@@ -429,5 +451,90 @@ describe('AiGuruPage — layout and naming contract', () => {
     const reactCard = (await screen.findByText('React')).closest('article')
     expect(within(reactCard).getByText('82%')).toBeInTheDocument()
     expect(within(reactCard).queryByRole('link', { name: '82%' })).not.toBeInTheDocument()
+  })
+
+  it('opens a linked portal tooltip on keyboard focus, keeps it open on tooltip hover, and dismisses on Escape without moving focus', async () => {
+    renderAiGuru()
+
+    const scoreLink = await screen.findByRole('link', {
+      name: '80%, Code Quality, Rate Limiter, open debrief',
+    })
+    expect(scoreLink).not.toHaveAttribute('title')
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    // Keyboard focus opens the portal tooltip and links aria-describedby
+    act(() => {
+      scoreLink.focus()
+    })
+    expect(document.activeElement).toBe(scoreLink)
+
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip.parentElement).toBe(document.body)
+    expect(scoreLink).toHaveAttribute('aria-describedby', tooltip.id)
+    expect(scoreLink).toHaveAccessibleDescription(/Rate Limiter · Coding · .* · Open debrief/)
+
+    // Escape dismisses the tooltip without moving focus away from the link
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(scoreLink)
+    expect(scoreLink).not.toHaveAttribute('aria-describedby')
+
+    // Hovering the link and moving pointer onto the tooltip surface keeps it open
+    vi.useFakeTimers()
+    fireEvent.mouseEnter(scoreLink)
+    const hoveredTooltip = screen.getByRole('tooltip')
+    fireEvent.mouseLeave(scoreLink)
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+
+    fireEvent.mouseEnter(hoveredTooltip)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+
+    fireEvent.mouseLeave(hoveredTooltip)
+    act(() => {
+      vi.advanceTimersByTime(150)
+    })
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+  })
+
+  it('falls back cleanly when a clickable score entry omits problem title, mode, and date', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        ...profilePayload,
+        technical_skills: {
+          'Code Quality': {
+            level: 'Strong',
+            score_history: [0.8],
+            entries: [
+              {
+                score: 0.8,
+                session_id: 'sess-minimal',
+                url: '/dashboard/interview/results/sess-minimal',
+              },
+            ],
+            trend_summary: 'Consistent.',
+          },
+        },
+      },
+    })
+
+    renderAiGuru()
+
+    const scoreLink = await screen.findByRole('link', {
+      name: '80%, Code Quality, open session debrief',
+    })
+    expect(scoreLink).toHaveAttribute('href', '/dashboard/interview/results/sess-minimal')
+    expect(scoreLink).not.toHaveAttribute('title')
+
+    fireEvent.focus(scoreLink)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Open session debrief')
+    expect(scoreLink).toHaveAttribute('aria-describedby', tooltip.id)
+    expect(scoreLink).toHaveAccessibleDescription('Open session debrief')
   })
 })

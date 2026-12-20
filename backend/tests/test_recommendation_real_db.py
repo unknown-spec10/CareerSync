@@ -140,7 +140,7 @@ def _offline_explanation(*args, **kwargs):
     return OFFLINE_EXPLANATION, "offline_fallback"
 
 
-def _offline_explanations_batch(applicant, items, db=None):
+def _offline_explanations_batch(applicant, items):
     return {job.id: (OFFLINE_EXPLANATION, "offline_fallback") for job, _ in items}
 
 
@@ -465,10 +465,9 @@ def test_ensure_applicant_job_recommendation_releases_transaction_during_llm_cal
 
     in_tx_observations: list[bool] = []
 
-    def _checking_combined_match(applicant_arg, job_arg, breakdown, db=None):
+    def _checking_combined_match(applicant_arg, job_arg, breakdown):
         in_tx_observations.append(db_session.in_transaction())
-        assert db is None, "LLM explanation helper must not receive an active session"
-        return _offline_combined_match(applicant_arg, job_arg, breakdown, db=None)
+        return _offline_combined_match(applicant_arg, job_arg, breakdown)
 
     db_session = db
     monkeypatch.setattr(

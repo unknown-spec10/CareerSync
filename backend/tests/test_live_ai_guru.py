@@ -52,7 +52,7 @@ def db():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    session = sessionmaker(autoflush=False, bind=engine)()
     session.add(
         User(
             id=1,

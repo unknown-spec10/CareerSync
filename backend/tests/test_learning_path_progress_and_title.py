@@ -17,7 +17,11 @@ import app.api_deps as api_deps  # noqa: E402
 from app.auth import get_current_user, get_current_user_optional  # noqa: E402
 from app.core.time import utcnow  # noqa: E402
 from app.db import Applicant, Base, LearningPath, User  # noqa: E402
-from app.learning.paths import build_default_title, collect_item_keys  # noqa: E402
+from app.learning.paths import (  # noqa: E402
+    _collect_item_summaries,
+    build_default_title,
+    collect_item_keys,
+)
 from app.main import app, get_db  # noqa: E402
 
 STUDENT_ID = 701
@@ -28,7 +32,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture()
@@ -307,3 +311,112 @@ def test_rename_learning_path_and_guards(env):
         env["client"].patch(f"/api/learning-paths/{path.id}", json={"title": "New"}).status_code
         == 409
     )
+
+
+def test_collect_item_keys_matches_summaries_across_sections_and_malformed_entries():
+    lp = LearningPath(
+        applicant_id=1,
+        topics_outline=[
+            None,
+            "not-a-dict",
+            {"week": "Week 1", "skill_focus": "Caching", "action": "Review cache-aside."},
+            {
+                "topic": "SQL Indexing",
+                "why_it_matters": "Query performance",
+                "subtopics": [
+                    {"title": "B-Tree Internals", "details": "Page splits"},
+                    "ignored-subtopic",
+                    {"details": "missing title"},
+                ],
+            },
+            {"skill_focus": "Sharding", "why_recommended": "Scale writes"},
+        ],
+        recommended_courses=[
+            {"title": "Distributed Systems"},
+            None,
+            "raw-course-string",
+        ],
+        recommended_projects=[
+            {"title": "Rate Limiter", "description": "Token bucket"},
+            42,
+            None,
+        ],
+        practice_problems=[
+            {"title": "LRU Cache", "practice_focus": "Hash map + DLL"},
+            ["unexpected-list"],
+            None,
+        ],
+        skill_gaps={"sql": "weak"},
+    )
+
+    summaries = _collect_item_summaries(lp)
+    keys = collect_item_keys(lp)
+
+    expected_keys = [
+        "milestone:0",
+        "topic:0",
+        "topic:1",
+        "milestone:1",
+        "course:0",
+        "course:1",
+        "course:2",
+        "project:0",
+        "project:1",
+        "project:2",
+        "practice:0",
+        "practice:1",
+        "practice:2",
+    ]
+    assert keys == expected_keys
+    assert [key for key, _, _ in summaries] == keys
+    assert summaries[4:7] == [
+        ("course:0", "Distributed Systems", "Recommended course"),
+        ("course:1", "Course 2", "Recommended course"),
+        ("course:2", "Course 3", "Recommended course"),
+    ]
+    assert summaries[7:10] == [
+        ("project:0", "Rate Limiter", "Token bucket"),
+        ("project:1", "Project 2", ""),
+        ("project:2", "Project 3", ""),
+    ]
+    assert summaries[10:13] == [
+        ("practice:0", "LRU Cache", "Hash map + DLL"),
+        ("practice:1", "Practice 2", "Practice problem"),
+        ("practice:2", "Practice 3", "Practice problem"),
+    ]
+
+
+def test_collect_item_keys_matches_summaries_for_skill_gaps_fallback():
+    lp = LearningPath(
+        applicant_id=1,
+        topics_outline=[],
+        recommended_courses=None,
+        recommended_projects=None,
+        practice_problems=None,
+        skill_gaps={
+            "is_deleted": False,
+            "deleted_at": None,
+            "session_id": "abc",
+            "sql": "weak",
+            "caching": "weak",
+            "indexing": "moderate",
+            "sharding": "weak",
+            "replication": "weak",
+            "transactions": "weak",
+            "extra_seventh_skill": "weak",
+        },
+    )
+
+    summaries = _collect_item_summaries(lp)
+    keys = collect_item_keys(lp)
+
+    assert keys == [f"topic:{idx}" for idx in range(6)]
+    assert [key for key, _, _ in summaries] == keys
+    assert [title for _, title, _ in summaries] == [
+        "sql",
+        "caching",
+        "indexing",
+        "sharding",
+        "replication",
+        "transactions",
+    ]

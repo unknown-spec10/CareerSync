@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getApiError, getApiErrorAsync } from './apiError'
+import { getApiError, getApiErrorAsync, parseCreditError } from './apiError'
 
 const axiosError = (data, status = 400) => ({ response: { status, data } })
 
@@ -102,5 +102,73 @@ describe('getApiErrorAsync — decodes Blob error responses', () => {
       'Too many requests'
     )
     expect(await getApiErrorAsync(new Error('Network Error'), 'Fallback')).toBe('Fallback')
+  })
+})
+
+describe('parseCreditError — structured HTTP 402 extraction', () => {
+  it('returns null for non-402 errors', () => {
+    expect(parseCreditError(axiosError({ detail: 'Server error' }, 500))).toBeNull()
+    expect(parseCreditError(null)).toBeNull()
+  })
+
+  it('extracts all structured 402 fields for daily_limit_reached', () => {
+    const parsed = parseCreditError(
+      axiosError(
+        {
+          detail: {
+            message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+            reason: 'daily_limit_reached',
+            is_premium: false,
+            can_upgrade_to_resolve: false,
+            daily_reset_at: '2026-12-21T00:00:00Z',
+            next_refill_at: '2026-12-27T00:00:00Z',
+            credits_used_today: 20,
+            max_daily_credits: 20,
+            remaining_today: 0,
+          },
+        },
+        402
+      )
+    )
+
+    expect(parsed).toMatchObject({
+      status: 402,
+      reason: 'daily_limit_reached',
+      isPremium: false,
+      canUpgradeToResolve: false,
+      dailyResetAt: '2026-12-21T00:00:00Z',
+      nextRefillAt: '2026-12-27T00:00:00Z',
+      creditsUsedToday: 20,
+      maxDailyCredits: 20,
+      remainingToday: 0,
+    })
+  })
+
+  it('infers daily_limit_reached and suppresses upgrade for legacy plain-string daily-cap 402', () => {
+    const parsed = parseCreditError(
+      axiosError({ detail: 'Daily usage limit reached (20/20 credits used today).' }, 402)
+    )
+
+    expect(parsed.reason).toBe('daily_limit_reached')
+    expect(parsed.canUpgradeToResolve).toBe(false)
+  })
+
+  it('treats unknown legacy 402 strings as credit_charge_failed without an upgrade link', () => {
+    const parsed = parseCreditError(
+      axiosError({ detail: 'Could not charge credits for this session. Please try again.' }, 402)
+    )
+    expect(parsed.reason).toBe('credit_charge_failed')
+    expect(parsed.canUpgradeToResolve).toBe(false)
+  })
+
+  it('infers daily_generation_limit_reached from the legacy learning-path cap message', () => {
+    const parsed = parseCreditError(
+      axiosError(
+        { detail: 'Daily limit reached. You can only generate up to 2 learning paths per day.' },
+        402
+      )
+    )
+    expect(parsed.reason).toBe('daily_generation_limit_reached')
+    expect(parsed.canUpgradeToResolve).toBe(false)
   })
 })
