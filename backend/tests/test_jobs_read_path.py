@@ -1077,3 +1077,292 @@ def test_job_detail_legacy_and_unified_routes_delegate_identically_and_compile_f
         assert "WITH latest_applicant AS" in sqlite_sql
     finally:
         engine.dispose()
+
+
+def _seed_mixed_visibility_jobs(session) -> dict[str, int]:
+    """Seed internal and external jobs across all visibility states."""
+    from app.db import ExternalJobSource, TrackedCompany
+
+    now = utcnow()
+    internal_emp = Employer(company_name="InternalCo")
+    external_emp = Employer(company_name="ExternalCo")
+    session.add_all([internal_emp, external_emp])
+    session.flush()
+
+    tracked = TrackedCompany(
+        name="ExternalCo",
+        ats_type="greenhouse",
+        board_token="externalco",
+        employer_id=external_emp.id,
+        is_active=True,
+    )
+    session.add(tracked)
+    session.flush()
+
+    def _add_job(
+        employer_id: int,
+        title: str,
+        *,
+        source_type: str = "internal",
+        status: str = "approved",
+        expires_at=None,
+        experience_tier: str = "fresher",
+        work_type: str = "remote",
+        created_offset_min: int = 0,
+    ) -> Job:
+        job = Job(
+            employer_id=employer_id,
+            title=title,
+            description="Role description",
+            location_city="Bengaluru",
+            work_type=work_type,
+            status=status,
+            source_type=source_type,
+            experience_tier=experience_tier,
+            expires_at=expires_at,
+            required_skills=["python"],
+            created_at=now - datetime.timedelta(minutes=created_offset_min),
+        )
+        session.add(job)
+        session.flush()
+        return job
+
+    # Visible jobs (3 total: 1 internal + 2 external)
+    vis_internal = _add_job(
+        internal_emp.id,
+        "Visible Internal",
+        source_type="internal",
+        experience_tier="fresher",
+        created_offset_min=1,
+    )
+    vis_ext_1 = _add_job(
+        external_emp.id,
+        "Visible External 1",
+        source_type="external",
+        experience_tier="intern",
+        created_offset_min=2,
+    )
+    vis_ext_2 = _add_job(
+        external_emp.id,
+        "Visible External 2",
+        source_type="external",
+        experience_tier="early_career",
+        created_offset_min=3,
+    )
+
+    # Hidden jobs (should never appear in results or facets)
+    _add_job(
+        internal_emp.id,
+        "Expired Internal",
+        source_type="internal",
+        expires_at=now - datetime.timedelta(hours=1),
+    )
+    _add_job(
+        internal_emp.id,
+        "Pending Internal",
+        source_type="internal",
+        status="pending",
+    )
+    inactive_ext = _add_job(external_emp.id, "Inactive External", source_type="external")
+    non_india_ext = _add_job(external_emp.id, "Non-India External", source_type="external")
+    _add_job(external_emp.id, "Orphan External", source_type="external")
+    expired_ext = _add_job(
+        external_emp.id,
+        "Expired External",
+        source_type="external",
+        expires_at=now - datetime.timedelta(hours=1),
+    )
+
+    for idx, (job, is_active, is_india) in enumerate(
+        [
+            (vis_ext_1, True, True),
+            (vis_ext_2, True, True),
+            (inactive_ext, False, True),
+            (non_india_ext, True, False),
+            (expired_ext, True, True),
+        ]
+    ):
+        session.add(
+            ExternalJobSource(
+                job_id=job.id,
+                company_id=tracked.id,
+                ats_type="greenhouse",
+                board_token="externalco",
+                external_job_id=f"ext-{idx}",
+                apply_url=f"https://externalco.example/jobs/{idx}",
+                locations=["Bengaluru, India"],
+                workplace_type="remote",
+                is_active=is_active,
+                is_india_eligible=is_india,
+                first_seen_at=now,
+                last_seen_at=now,
+                content_hash=f"{idx:064x}",
+            )
+        )
+    session.commit()
+    return {
+        "internal_emp_id": internal_emp.id,
+        "external_emp_id": external_emp.id,
+        "visible_ids": {vis_internal.id, vis_ext_1.id, vis_ext_2.id},
+    }
+
+
+def test_active_job_criteria_external_joined_matches_exists_semantics():
+    """Direct ExternalJobSource predicate must match correlated EXISTS visibility."""
+    from sqlalchemy import select
+
+    from app.db import ExternalJobSource
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    try:
+        seeded = _seed_mixed_visibility_jobs(session)
+        now = utcnow()
+
+        via_exists = set(session.scalars(select(Job.id).where(*active_job_criteria(now))).all())
+        via_join = set(
+            session.scalars(
+                select(Job.id)
+                .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+                .where(*active_job_criteria(now, external_joined=True))
+            ).all()
+        )
+
+        assert via_exists == seeded["visible_ids"]
+        assert via_join == via_exists
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def test_include_facets_gates_group_by_queries_and_tier_facets_default_on(tmp_path):
+    """Regression guard on GET /api/jobs query counts and facet payload contract."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'facets.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    seeded = _seed_mixed_visibility_jobs(session)
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def _override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = _override_db
+    test_client = TestClient(app)
+
+    statements: list[str] = []
+
+    def _capture(_conn, _cursor, statement, _params, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        # 1. include_facets=false: 2 queries (count + rows), zero GROUP BY, no facets key.
+        statements.clear()
+        resp_no_facets = test_client.get("/api/jobs?page=2&page_size=12&include_facets=false")
+        assert resp_no_facets.status_code == 200
+        body_no_facets = resp_no_facets.json()
+        assert "facets" not in body_no_facets
+        assert body_no_facets["total"] == 3
+        assert len(statements) == 2, statements
+        assert not any("GROUP BY" in stmt.upper() for stmt in statements), statements
+
+        # 2. Default include_facets=true and include_tier_facets=true: 4 queries
+        #    (count + rows + company_rows + tier_rows), 2 GROUP BYs, both facets
+        #    populated (preserves the pre-gating API contract).
+        statements.clear()
+        resp_default = test_client.get("/api/jobs?page=1&page_size=12")
+        assert resp_default.status_code == 200
+        body_default = resp_default.json()
+        assert body_default["total"] == 3
+        assert len(statements) == 4, statements
+        group_by_stmts = [stmt for stmt in statements if "GROUP BY" in stmt.upper()]
+        assert len(group_by_stmts) == 2, group_by_stmts
+        assert body_default["facets"] == {
+            "companies": [
+                {"id": seeded["external_emp_id"], "name": "ExternalCo", "count": 2},
+                {"id": seeded["internal_emp_id"], "name": "InternalCo", "count": 1},
+            ],
+            "experience_tiers": {
+                "fresher": 1,
+                "intern": 1,
+                "early_career": 1,
+            },
+        }
+
+        # 3. SPA opt-out include_tier_facets=false: skips tier_rows, empty tier facets.
+        statements.clear()
+        resp_tiers = test_client.get("/api/jobs?page=1&page_size=12&include_tier_facets=false")
+        assert resp_tiers.status_code == 200
+        body_tiers = resp_tiers.json()
+        assert len(statements) == 3, statements
+        assert len([stmt for stmt in statements if "GROUP BY" in stmt.upper()]) == 1
+        assert body_tiers["facets"]["experience_tiers"] == {}
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+        session.close()
+        engine.dispose()
+
+
+def test_rows_company_rows_and_search_count_avoid_correlated_external_subquery(tmp_path):
+    """EXPLAIN QUERY PLAN on rows, company_rows, and search count_stmt must not run
+    a correlated scalar subquery against external_job_sources.
+    """
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'plans.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    _seed_mixed_visibility_jobs(session)
+
+    captured: list[tuple[str, object]] = []
+
+    def _capture(_conn, _cursor, statement, params, _context, _executemany):
+        captured.append((statement, params))
+
+    event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        # Unfiltered page request: inspect rows and company_rows (opt out of tier facets).
+        captured.clear()
+        get_jobs(
+            db=session,
+            page=1,
+            page_size=12,
+            include_facets=True,
+            include_tier_facets=False,
+        )
+        assert len(captured) == 3
+        _count_stmt, rows_stmt, company_stmt = captured
+
+        # Search request (needs_search_joins=True): inspect count_stmt as well.
+        captured.clear()
+        get_jobs(db=session, page=1, page_size=12, location="Bengaluru", include_facets=False)
+        assert len(captured) == 2
+        search_count_stmt, _search_rows_stmt = captured
+    finally:
+        event.remove(engine, "before_cursor_execute", _capture)
+
+    raw = engine.raw_connection()
+    try:
+        for label, (stmt, params) in [
+            ("rows", rows_stmt),
+            ("company_rows", company_stmt),
+            ("search_count_stmt", search_count_stmt),
+        ]:
+            cur = raw.cursor()
+            cur.execute("EXPLAIN QUERY PLAN " + stmt, params)
+            plan = [row[3] for row in cur.fetchall()]
+            cur.close()
+            assert not any("CORRELATED SCALAR SUBQUERY" in line.upper() for line in plan), (
+                f"{label} unexpectedly used a correlated scalar subquery: {plan}"
+            )
+    finally:
+        raw.close()
+        session.close()
+        engine.dispose()
