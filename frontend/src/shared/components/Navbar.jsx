@@ -19,6 +19,12 @@ export default function Navbar() {
   const location = useLocation()
   const navigate = useNavigate()
   const previousScrollY = useRef(0)
+  const navRef = useRef(null)
+  const mobileMenuOpenRef = useRef(false)
+
+  useEffect(() => {
+    mobileMenuOpenRef.current = mobileMenuOpen
+  }, [mobileMenuOpen])
 
   // One scroll listener for the whole component. The previous version kept
   // `prevScrollY` in state, so every scroll tick re-registered the listener
@@ -26,10 +32,16 @@ export default function Navbar() {
   useEffect(() => {
     const handleScroll = () => {
       const currentScrollY = window.scrollY
+      const focusInNav = navRef.current?.contains(document.activeElement) ?? false
 
       if (currentScrollY < previousScrollY.current || currentScrollY < 20) {
         setNavbarVisible(true)
-      } else if (currentScrollY > previousScrollY.current && currentScrollY > 100) {
+      } else if (
+        currentScrollY > previousScrollY.current &&
+        currentScrollY > 100 &&
+        !focusInNav &&
+        !mobileMenuOpenRef.current
+      ) {
         setNavbarVisible(false)
       }
 
@@ -117,9 +129,14 @@ export default function Navbar() {
   }
 
   return (
-    <nav aria-label="Main navigation" className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out ${
-      navbarVisible ? 'translate-y-0' : '-translate-y-full'
-    }`}>
+    <nav
+      ref={navRef}
+      aria-label="Main navigation"
+      onFocus={() => setNavbarVisible(true)}
+      className={`fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out focus-within:translate-y-0 ${
+        navbarVisible ? 'translate-y-0' : '-translate-y-full'
+      }`}
+    >
       <div className={`nav-glass border-b transition-[border-color,box-shadow] duration-300 ${
         scrolled ? 'border-hairline shadow-soft-xs' : 'border-transparent'
       }`}>
@@ -149,13 +166,14 @@ export default function Navbar() {
                     <Link
                       key={link.to}
                       to={link.to}
+                      aria-current={active ? 'page' : undefined}
                       className={`inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-caption font-semibold transition-colors duration-200 ${
                         active
                           ? 'bg-primary-600 text-white shadow-soft-xs dark:bg-primary-500 dark:text-white'
                           : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                       }`}
                     >
-                      <Icon className={`h-4 w-4 ${active ? 'text-white' : 'text-primary-500 dark:text-primary-400'}`} />
+                      <Icon aria-hidden="true" className={`h-4 w-4 ${active ? 'text-white' : 'text-primary-500 dark:text-primary-400'}`} />
                       <span>{link.label}</span>
                     </Link>
                   )
@@ -178,7 +196,7 @@ export default function Navbar() {
             {/* Right Area: Theme Toggle & Login/Signup */}
             <div className="hidden items-center gap-2.5 md:flex">
               <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+                {theme === 'light' ? <Moon aria-hidden="true" className="h-4 w-4" /> : <Sun aria-hidden="true" className="h-4 w-4" />}
               </button>
 
               {user ? (
@@ -192,7 +210,7 @@ export default function Navbar() {
                     onClick={handleLogout}
                     className="inline-flex items-center gap-2 rounded-full border border-hairline bg-transparent px-4 py-2.5 text-caption font-semibold text-ink-muted transition-colors duration-200 hover:border-hairline-strong hover:text-ink"
                   >
-                    <LogOut className="h-4 w-4" />
+                    <LogOut aria-hidden="true" className="h-4 w-4" />
                     <span>Logout</span>
                   </button>
                 </>
@@ -217,7 +235,7 @@ export default function Navbar() {
             {/* Mobile menu toggle */}
             <div className="flex items-center gap-2 md:hidden">
               <button type="button" onClick={toggleTheme} className={iconButton} aria-label="Toggle Theme">
-                {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+                {theme === 'light' ? <Moon aria-hidden="true" className="h-4 w-4" /> : <Sun aria-hidden="true" className="h-4 w-4" />}
               </button>
               <button type="button"
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
@@ -226,7 +244,7 @@ export default function Navbar() {
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-navigation"
               >
-                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                {mobileMenuOpen ? <X aria-hidden="true" className="h-5 w-5" /> : <Menu aria-hidden="true" className="h-5 w-5" />}
               </button>
             </div>
           </div>
@@ -252,6 +270,7 @@ export default function Navbar() {
                   <Link
                     key={link.to}
                     to={link.to}
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center gap-2.5 rounded-card px-3 py-2.5 text-sm font-semibold transition-colors duration-200 ${
                       active
@@ -259,7 +278,7 @@ export default function Navbar() {
                         : 'text-ink-muted hover:bg-surface-sunken hover:text-ink'
                     }`}
                   >
-                    <Icon className="h-5 w-5" />
+                    <Icon aria-hidden="true" className="h-5 w-5" />
                     <span>{link.label}</span>
                   </Link>
                 )
@@ -290,7 +309,7 @@ export default function Navbar() {
                   }}
                   className="flex w-full items-center justify-center gap-2 rounded-full border border-hairline px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors hover:border-hairline-strong hover:text-ink"
                 >
-                  <LogOut className="h-4 w-4" />
+                  <LogOut aria-hidden="true" className="h-4 w-4" />
                   <span>Logout</span>
                 </button>
               </div>
