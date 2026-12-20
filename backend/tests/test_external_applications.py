@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api_deps import get_db
 from app.auth import get_current_user
-from app.db import Applicant, AuditLog, Base, Employer, Job, JobApplication, User
+from app.core.time import utcnow
+from app.db import (
+    Applicant,
+    AuditLog,
+    Base,
+    Employer,
+    ExternalJobSource,
+    Job,
+    JobApplication,
+    Upload,
+    User,
+)
 from app.main import app
+from app.routers.profile import _student_application_base_select
 
 
 @pytest.fixture
@@ -485,3 +498,295 @@ def test_student_application_update_model_fields_set():
     assert explicit_null.model_fields_set == {"external_title", "external_company"}
     assert explicit_null.external_title is None
     assert explicit_null.external_company is None
+
+
+def _extract_select_clause(sql: str) -> str:
+    normalized = " ".join(sql.split())
+    upper = normalized.upper()
+    start = upper.index("SELECT ") + len("SELECT ")
+    end = upper.index(" FROM ")
+    return normalized[start:end]
+
+
+def test_student_application_queries_project_only_serialized_columns():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    now = utcnow()
+    with Session() as seed_db:
+        student = User(
+            id=101,
+            email="student-proj@example.com",
+            password_hash="x",
+            role="student",
+            name="Projection Student",
+            is_active=True,
+            is_verified=True,
+        )
+        employer_user = User(
+            id=102,
+            email="emp-proj@example.com",
+            password_hash="x",
+            role="employer",
+            name="Employer",
+            is_active=True,
+            is_verified=True,
+        )
+        seed_db.add_all([student, employer_user])
+        seed_db.flush()
+
+        applicant = Applicant(
+            id=201,
+            applicant_id="app_proj_101",
+            user_id=student.id,
+            display_name="Projection Student",
+        )
+        employer = Employer(
+            id=301,
+            user_id=employer_user.id,
+            company_name="Acme Corp",
+            description="E" * 4096,
+            website="https://acme.example.com",
+            is_verified=True,
+        )
+        seed_db.add_all([applicant, employer])
+        seed_db.flush()
+
+        upload = Upload(
+            id=501,
+            applicant_id=applicant.id,
+            file_name="resume_2026.pdf",
+            file_type="resume",
+            storage_path="/tmp/resume_2026.pdf",
+            file_hash="abc123",
+            label="Backend Resume",
+            is_primary=True,
+        )
+        internal_job = Job(
+            id=401,
+            employer_id=employer.id,
+            title="Platform Intern",
+            description="D" * 16384,
+            location_city="Bengaluru",
+            location_state="KA",
+            work_type="hybrid",
+            required_skills=[{"name": "Python", "level": "advanced"}],
+            optional_skills=[{"name": "SQL", "level": "intermediate"}],
+            status="approved",
+            source_type="internal",
+            experience_tier="intern",
+        )
+        external_job = Job(
+            id=402,
+            employer_id=employer.id,
+            title="Cloud Engineer",
+            description="X" * 16384,
+            location_city="Remote",
+            location_state=None,
+            work_type="remote",
+            required_skills=[{"name": "Go", "level": "advanced"}],
+            status="approved",
+            source_type="external",
+            experience_tier="fresher",
+        )
+        seed_db.add_all([upload, internal_job, external_job])
+        seed_db.flush()
+
+        ext_source = ExternalJobSource(
+            job_id=external_job.id,
+            ats_type="greenhouse",
+            board_token="acme",
+            external_job_id="ext-402",
+            apply_url="https://boards.greenhouse.io/acme/jobs/402",
+            locations=["Bengaluru, India", "Remote"],
+            description_html="<p>" + ("H" * 16384) + "</p>",
+            compensation_text="INR 18-24 LPA",
+            is_india_eligible=True,
+            experience_tier="fresher",
+            first_seen_at=now,
+            last_seen_at=now,
+            content_hash="hash402",
+            is_active=True,
+        )
+        internal_app = JobApplication(
+            id=601,
+            applicant_id=applicant.id,
+            user_id=student.id,
+            job_id=internal_job.id,
+            upload_id=upload.id,
+            cover_letter="Internal cover letter",
+            status="applied",
+            employer_notes="Private recruiter notes",
+            student_notes="Follow up Friday",
+            salary_range="15 LPA",
+            applied_at=now,
+            updated_at=now,
+        )
+        external_ats_app = JobApplication(
+            id=602,
+            applicant_id=applicant.id,
+            user_id=student.id,
+            job_id=external_job.id,
+            status="in_progress",
+            notes="Clicked through",
+            clicked_at=now,
+            applied_at=None,
+            updated_at=now,
+        )
+        manual_ext_app = JobApplication(
+            id=603,
+            applicant_id=applicant.id,
+            user_id=student.id,
+            job_id=None,
+            external_title="Staff SRE",
+            external_company="Stripe",
+            external_url="https://stripe.com/jobs/sre",
+            status="interviewing",
+            student_notes="Prep distributed tracing",
+            applied_at=now,
+            updated_at=now,
+        )
+        seed_db.add_all([ext_source, internal_app, external_ats_app, manual_ext_app])
+        seed_db.commit()
+
+    executed_sql: list[str] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        executed_sql.append(statement)
+
+    def override_db():
+        with Session() as req_db:
+            yield req_db
+
+    def override_user():
+        return User(
+            id=101,
+            email="student-proj@example.com",
+            password_hash="x",
+            role="student",
+            name="Projection Student",
+            is_active=True,
+            is_verified=True,
+        )
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_current_user] = override_user
+
+    forbidden_columns = (
+        "jobs.description",
+        "jobs.required_skills",
+        "jobs.optional_skills",
+        "jobs.rejection_reason",
+        "employers.description",
+        "external_job_sources.description_html",
+        "external_job_sources.compensation_text",
+        "external_job_sources.locations",
+        "job_applications.employer_notes",
+    )
+
+    try:
+        client = TestClient(app)
+
+        for endpoint in ("/api/student/applications/jobs", "/api/me/applications"):
+            executed_sql.clear()
+            res = client.get(endpoint)
+            assert res.status_code == 200, res.text
+            payload = res.json()
+            assert payload["total"] == 3
+            by_id = {item["application_id"]: item for item in payload["applications"]}
+
+            assert by_id[601]["job_title"] == "Platform Intern"
+            assert by_id[601]["company"] == "Acme Corp"
+            assert by_id[601]["company_id"] == 301
+            assert by_id[601]["source_type"] == "internal"
+            assert by_id[601]["job_is_active"] is True
+            assert by_id[601]["location_city"] == "Bengaluru"
+            assert by_id[601]["location_state"] == "KA"
+            assert by_id[601]["work_type"] == "hybrid"
+            assert by_id[601]["experience_tier"] == "intern"
+            assert by_id[601]["resume_label"] == "Backend Resume"
+            assert by_id[601]["resume_filename"] == "resume_2026.pdf"
+
+            assert by_id[602]["job_title"] == "Cloud Engineer"
+            assert by_id[602]["source_type"] == "external"
+            assert by_id[602]["is_external"] is False
+            assert by_id[602]["apply_url"] == "https://boards.greenhouse.io/acme/jobs/402"
+            assert by_id[602]["job_is_active"] is True
+            assert by_id[602]["resume_label"] is None
+
+            assert by_id[603]["is_external"] is True
+            assert by_id[603]["job_id"] is None
+            assert by_id[603]["job_title"] == "Staff SRE"
+            assert by_id[603]["company"] == "Stripe"
+            assert by_id[603]["apply_url"] == "https://stripe.com/jobs/sre"
+            assert by_id[603]["job_is_active"] is None
+
+            app_selects = [
+                sql for sql in executed_sql if "FROM job_applications" in sql and "JOIN jobs" in sql
+            ]
+            assert len(app_selects) == 1
+            select_clause = _extract_select_clause(app_selects[0])
+            selected_cols = [col.strip() for col in select_clause.split(",")]
+            assert len(selected_cols) == 34
+            for forbidden in forbidden_columns:
+                assert forbidden not in select_clause, f"{forbidden} unexpectedly selected"
+
+        # PATCH must also project columns and must not lazily reload joined tables after commit.
+        executed_sql.clear()
+        patch_res = client.patch(
+            "/api/student/applications/602",
+            json={"status": "applied", "student_notes": "Submitted via Greenhouse"},
+        )
+        assert patch_res.status_code == 200, patch_res.text
+        patched = patch_res.json()
+        assert patched["status"] == "applied"
+        assert patched["student_notes"] == "Submitted via Greenhouse"
+        assert patched["job_title"] == "Cloud Engineer"
+        assert patched["company"] == "Acme Corp"
+        assert patched["apply_url"] == "https://boards.greenhouse.io/acme/jobs/402"
+        assert patched["job_is_active"] is True
+
+        patch_join_selects = [
+            sql for sql in executed_sql if "FROM job_applications" in sql and "JOIN jobs" in sql
+        ]
+        assert len(patch_join_selects) == 1
+        patch_select_clause = _extract_select_clause(patch_join_selects[0])
+        assert len([col.strip() for col in patch_select_clause.split(",")]) == 34
+        for forbidden in forbidden_columns:
+            assert forbidden not in patch_select_clause
+
+        # No post-commit lazy reload queries against joined read-only tables.
+        for joined_table in (
+            "FROM jobs ",
+            "FROM employers ",
+            "FROM uploads ",
+            "FROM external_job_sources ",
+        ):
+            assert not any(joined_table in sql for sql in executed_sql), (
+                f"Unexpected lazy reload on {joined_table.strip()}: {executed_sql}"
+            )
+        # Refresh on job_applications itself must also omit employer_notes.
+        refresh_selects = [
+            sql for sql in executed_sql if "FROM job_applications" in sql and "JOIN jobs" not in sql
+        ]
+        for refresh_sql in refresh_selects:
+            assert "employer_notes" not in _extract_select_clause(refresh_sql)
+
+        # Verify raiseload=True prevents accidental access to deferred blobs.
+        with Session() as check_db:
+            _, loaded_job, _, _, loaded_ext = check_db.execute(
+                _student_application_base_select().where(JobApplication.id == 602)
+            ).first()
+            with pytest.raises(InvalidRequestError):
+                _ = loaded_job.description
+            with pytest.raises(InvalidRequestError):
+                _ = loaded_ext.description_html
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
