@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, cast, desc, func, or_, select, update
+from sqlalchemy import String, and_, cast, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -254,7 +254,13 @@ def _job_active_now(job: Job, external: ExternalJobSource | None, now) -> bool:
     return active
 
 
-def _job_card_dict(row: Any, user_status: str | None, application_id: int | None) -> dict:
+def _job_card_dict(
+    row: Any,
+    user_status: str | None,
+    application_id: int | None,
+    match_score: float | None = None,
+    is_saved: bool | None = None,
+) -> dict:
     source_type = getattr(row, "source_type", "internal") or "internal"
     is_external = source_type == "external"
     card: dict[str, Any] = {
@@ -285,6 +291,10 @@ def _job_card_dict(row: Any, user_status: str | None, application_id: int | None
         card["user_status"] = user_status
     if application_id is not None:
         card["application_id"] = application_id
+    if match_score is not None:
+        card["match_score"] = float(match_score)
+    if is_saved is not None:
+        card["is_saved"] = bool(is_saved)
     return card
 
 
@@ -308,6 +318,7 @@ def get_jobs(
     company_id: Annotated[int | None, Query(ge=1)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
     sort: str | None = "recent",
+    saved_only: Annotated[bool, Query()] = False,
     current_user: Annotated[User | None, Depends(get_current_user_optional)] = None,
 ):
     """Unified active jobs board (internal and external) with server-side filters.
@@ -376,12 +387,50 @@ def get_jobs(
         effective_page = (skip // limit) + 1 if limit else 1
         effective_page_size = limit
 
-    sort_orders = {
-        "recent": desc(Job.created_at),
-        "relevance": desc(Job.created_at),
-        "title": Job.title.asc(),
-    }
-    order_clause = sort_orders.get(sort or "", sort_orders["recent"])
+    is_student = current_user is not None and getattr(current_user, "role", None) == "student"
+    applicant = latest_applicant_for_user(db, current_user.id) if is_student else None
+
+    if saved_only and applicant is None:
+        empty_response: dict[str, Any] = {
+            "jobs": [],
+            "total": 0,
+            "next_cursor": None,
+            "page": effective_page,
+            "page_size": effective_page_size,
+        }
+        if page is not None or page_size is not None:
+            empty_response["facets"] = {"companies": [], "experience_tiers": {}}
+        return empty_response
+
+    rec_join_cond = (
+        and_(
+            JobRecommendation.job_id == Job.id,
+            JobRecommendation.applicant_id == applicant.id,
+        )
+        if applicant is not None
+        else None
+    )
+    not_dismissed_clause = or_(
+        JobRecommendation.id.is_(None),
+        JobRecommendation.status.is_(None),
+        JobRecommendation.status != "dismissed",
+    )
+    if applicant is not None:
+        filters.append(not_dismissed_clause)
+        if saved_only:
+            filters.append(JobRecommendation.is_saved.is_(True))
+
+    if sort == "relevance" and applicant is not None:
+        order_clauses = [
+            JobRecommendation.score.is_(None).asc(),
+            desc(JobRecommendation.score),
+            desc(Job.created_at),
+            desc(Job.id),
+        ]
+    elif sort == "title":
+        order_clauses = [Job.title.asc(), desc(Job.id)]
+    else:
+        order_clauses = [desc(Job.created_at), desc(Job.id)]
 
     needs_search_joins = bool(q or location)
     count_stmt = select(func.count()).select_from(Job)
@@ -389,42 +438,53 @@ def get_jobs(
         count_stmt = count_stmt.outerjoin(Employer, Job.employer_id == Employer.id).outerjoin(
             ExternalJobSource, ExternalJobSource.job_id == Job.id
         )
+    if rec_join_cond is not None:
+        count_stmt = count_stmt.outerjoin(JobRecommendation, rec_join_cond)
     total_count = db.scalar(count_stmt.where(*filters)) or 0
 
-    rows = db.execute(
-        select(
-            Job.id,
-            Job.title,
-            Employer.company_name.label("company_name"),
-            Job.location_city,
-            Job.location_state,
-            Job.work_type,
-            Job.min_experience_years,
-            Job.min_cgpa,
-            func.substr(Job.description, 1, DESCRIPTION_SQL_PREFIX_LEN).label("description_prefix"),
-            Job.required_skills,
-            Job.created_at,
-            Job.expires_at,
-            Job.source_type,
-            Job.experience_tier,
-            ExternalJobSource.apply_url,
-            ExternalJobSource.locations,
-            ExternalJobSource.workplace_type,
-            ExternalJobSource.first_seen_at,
+    select_columns = [
+        Job.id,
+        Job.title,
+        Employer.company_name.label("company_name"),
+        Job.location_city,
+        Job.location_state,
+        Job.work_type,
+        Job.min_experience_years,
+        Job.min_cgpa,
+        func.substr(Job.description, 1, DESCRIPTION_SQL_PREFIX_LEN).label("description_prefix"),
+        Job.required_skills,
+        Job.created_at,
+        Job.expires_at,
+        Job.source_type,
+        Job.experience_tier,
+        ExternalJobSource.apply_url,
+        ExternalJobSource.locations,
+        ExternalJobSource.workplace_type,
+        ExternalJobSource.first_seen_at,
+    ]
+    if rec_join_cond is not None:
+        select_columns.extend(
+            [
+                JobRecommendation.score.label("match_score"),
+                JobRecommendation.is_saved.label("rec_is_saved"),
+            ]
         )
+
+    rows_stmt = (
+        select(*select_columns)
         .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(*filters)
-        .order_by(order_clause, desc(Job.id))
-        .offset(offset)
-        .limit(effective_limit)
+    )
+    if rec_join_cond is not None:
+        rows_stmt = rows_stmt.outerjoin(JobRecommendation, rec_join_cond)
+    rows = db.execute(
+        rows_stmt.where(*filters).order_by(*order_clauses).offset(offset).limit(effective_limit)
     ).all()
 
     app_by_job: dict[int, tuple[str | None, int | None]] = {}
-    if current_user is not None and getattr(current_user, "role", None) == "student" and rows:
+    if is_student and rows:
         job_ids = [row.id for row in rows]
         owner_filters = [JobApplication.user_id == current_user.id]
-        applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
             owner_filters.append(JobApplication.applicant_id == applicant.id)
         app_rows = db.execute(
@@ -439,6 +499,8 @@ def get_jobs(
         _job_card_dict(
             row,
             *app_by_job.get(row.id, (None, None)),
+            match_score=getattr(row, "match_score", None) if applicant is not None else None,
+            is_saved=bool(getattr(row, "rec_is_saved", False)) if applicant is not None else None,
         )
         for row in rows
     ]
@@ -477,25 +539,34 @@ def get_jobs(
         facet_filters.extend(build_job_filter_clauses(work_type=work_type))
     if normalized_workplace:
         facet_filters.append(Job.work_type == normalized_workplace)
+    if applicant is not None:
+        facet_filters.append(not_dismissed_clause)
+        if saved_only:
+            facet_filters.append(JobRecommendation.is_saved.is_(True))
 
-    company_rows = db.execute(
+    company_stmt = (
         select(Job.employer_id, Employer.company_name, func.count(Job.id))
         .select_from(Job)
         .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(*facet_filters)
-        .group_by(Job.employer_id, Employer.company_name)
-        .order_by(desc(func.count(Job.id)), Employer.company_name.asc())
-        .limit(50)
-    ).all()
-    tier_rows = db.execute(
+    )
+    tier_stmt = (
         select(Job.experience_tier, func.count(Job.id))
         .select_from(Job)
         .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(*facet_filters)
-        .group_by(Job.experience_tier)
+    )
+    if rec_join_cond is not None:
+        company_stmt = company_stmt.outerjoin(JobRecommendation, rec_join_cond)
+        tier_stmt = tier_stmt.outerjoin(JobRecommendation, rec_join_cond)
+
+    company_rows = db.execute(
+        company_stmt.where(*facet_filters)
+        .group_by(Job.employer_id, Employer.company_name)
+        .order_by(desc(func.count(Job.id)), Employer.company_name.asc())
+        .limit(50)
     ).all()
+    tier_rows = db.execute(tier_stmt.where(*facet_filters).group_by(Job.experience_tier)).all()
     response["facets"] = {
         "companies": [
             {"id": employer_id, "name": name or "Unknown", "count": count}

@@ -596,6 +596,7 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
     loading,
     fetchError,
     needsResume,
+    hasApplicant: Boolean(!needsResume && (applicantId || secureStorage.getItem('db_applicant_id'))),
     candidateSkills,
     candidateCity,
     cooldownActive,

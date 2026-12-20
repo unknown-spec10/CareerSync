@@ -237,7 +237,11 @@ export default function FilterBar({
           wrapperClassName="col-span-1 min-w-0"
           value={filters.sort}
           onChange={(e) => updateFilter('sort', e.target.value)}
-          className="app-input-sm w-full"
+          className={`app-input-sm w-full ${
+            showApplicantFeatures && filters.sort === 'relevance'
+              ? 'border-primary-500/40 bg-primary-50/70 font-medium text-primary-700 dark:border-primary-500/40 dark:bg-primary-500/15 dark:text-primary-300'
+              : ''
+          }`}
         >
           {showApplicantFeatures && (
             <option value="relevance">Sort: Relevance</option>

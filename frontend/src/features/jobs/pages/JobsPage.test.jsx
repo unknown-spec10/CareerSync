@@ -2486,4 +2486,105 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByRole('button', { name: /submit application/i })
     expect(countResumeGets()).toBe(1)
   })
+
+  it('sends sort=relevance for personalized students, shows inline sort-status line, and switches to sort=recent via Switch to Recent', async () => {
+    const scoredJobs = [
+      { ...job, id: 101, title: 'Backend Engineer Intern', company: 'Stripe', match_score: 0.96, is_saved: true },
+      { ...job, id: 102, title: 'Full Stack Developer', company: 'Razorpay', match_score: 0.92, is_saved: false },
+      { ...job, id: 103, title: 'Unscored New Role', company: 'FreshCo', is_saved: false },
+    ]
+    api.get.mockImplementation((url, config) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        // Deliberately omit job 102 from recommendationDetailsByJobId to verify
+        // JobCard renders job.match_score directly from GET /api/jobs.
+        return Promise.resolve({ data: { recommended: [], more_matches: [], saved_count: 1 } })
+      }
+      if (url === '/api/jobs') {
+        const list = config?.params?.sort === 'recent' ? [...scoredJobs].reverse() : scoredJobs
+        return Promise.resolve({ data: { jobs: list, total: 24, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+
+    expect(await screen.findByText('Backend Engineer Intern')).toBeInTheDocument()
+    // Server-side match_score badge renders even without recommendationDetailsByJobId.
+    expect(screen.getByText('96% Match')).toBeInTheDocument()
+    expect(screen.getByText('92% Match')).toBeInTheDocument()
+
+    // Initial GET /api/jobs requested sort=relevance.
+    const initialJobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+    expect(initialJobsCall[1]?.params?.sort).toBe('relevance')
+
+    // Inline sort-status bar displays total count and Ranked by Match Score cue.
+    const statusLine = screen.getByTestId('relevance-sort-status')
+    expect(statusLine).toHaveTextContent(/Showing 24 jobs · Ranked by Match Score \(unscored roles follow\)/)
+
+    // Clicking "Switch to Recent" updates sort to recent and requests GET /api/jobs?sort=recent.
+    await userEvent.click(within(statusLine).getByRole('button', { name: /switch to recent/i }))
+    await waitFor(() => {
+      const recentCall = api.get.mock.calls.find(
+        ([url, config]) => url === '/api/jobs' && config?.params?.sort === 'recent'
+      )
+      expect(recentCall).toBeTruthy()
+    })
+    expect(screen.queryByTestId('relevance-sort-status')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/sort jobs/i)).toHaveValue('recent')
+  })
+
+  it('forwards saved_only=true with sort=relevance to GET /api/jobs when Saved tab is selected', async () => {
+    const savedJob = { ...job, id: 201, title: 'Saved Backend Role', match_score: 0.91, is_saved: true }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [], more_matches: [], saved_count: 1 } })
+      }
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [savedJob], total: 1, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    await screen.findByText('Saved Backend Role')
+
+    await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
+    await waitFor(() => {
+      const savedJobsCall = api.get.mock.calls.find(
+        ([url, config]) =>
+          url === '/api/jobs' &&
+          config?.params?.saved_only === true &&
+          config?.params?.sort === 'relevance'
+      )
+      expect(savedJobsCall).toBeTruthy()
+    })
+    expect(screen.getByText('Saved Backend Role')).toBeInTheDocument()
+  })
+
+  it('uses sort=recent and hides the relevance sort-status line for anonymous visitors', async () => {
+    sessionStorage.clear()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [job], total: 1, page: 1, page_size: 12 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+
+    const anonJobsCall = api.get.mock.calls.find(([url]) => url === '/api/jobs')
+    expect(anonJobsCall[1]?.params?.sort).toBe('recent')
+    expect(screen.queryByTestId('relevance-sort-status')).not.toBeInTheDocument()
+  })
 })
