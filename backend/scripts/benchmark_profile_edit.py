@@ -220,7 +220,7 @@ def run_benchmark() -> dict[str, object]:
             session.close = tracked_close
             return session
 
-        def stub_generate_explanations_batch(applicant, items, db=None):
+        def stub_generate_explanations_batch(applicant, items):
             time.sleep(LLM_DELAY_S)
             return {
                 job.id: (f"Strong match for {job.title}.", "stub-llm") for job, _breakdown in items

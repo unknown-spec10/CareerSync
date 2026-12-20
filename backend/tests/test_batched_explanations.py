@@ -156,14 +156,14 @@ def test_attach_explanations_uses_single_helper_when_only_one_entry_uncached(mon
     monkeypatch.setattr(
         reranking_module,
         "generate_explanation",
-        lambda app, job, breakdown, db=None: (
+        lambda app, job, breakdown: (
             single_calls.append(job.id) or (f"Single LLM for {job.id}", "opencode")
         ),
     )
     monkeypatch.setattr(
         reranking_module,
         "generate_explanations_batch",
-        lambda app, items, db=None: batch_calls.append(len(items)) or {},
+        lambda app, items: batch_calls.append(len(items)) or {},
     )
 
     out = reranking_module.attach_explanations(applicant, entries, mock_db, top_n=5)
