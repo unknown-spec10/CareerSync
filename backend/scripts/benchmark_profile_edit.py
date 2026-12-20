@@ -180,7 +180,7 @@ def run_benchmark() -> dict[str, object]:
             pool_timeout=POOL_TIMEOUT_S,
         )
         Base.metadata.create_all(bind=engine)
-        raw_session_local = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        raw_session_local = sessionmaker(autoflush=False, bind=engine)
 
         tokens = _seed_database(raw_session_local)
 

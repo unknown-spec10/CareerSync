@@ -78,7 +78,7 @@ def jobs_client():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = TestingSessionLocal()
 
     employer = Employer(company_name="Acme Engineering")
@@ -211,7 +211,7 @@ def test_binary_avatar_images_are_not_gzip_compressed(
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = TestingSessionLocal()
 
     user_id = 901
@@ -265,7 +265,7 @@ def test_live_interview_sse_stream_is_not_gzip_compressed(monkeypatch):
         f"sqlite:///{db_path.as_posix()}",
         connect_args={"check_same_thread": False, "timeout": 30},
     )
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
 

@@ -41,7 +41,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 def _auth_header(user: User) -> dict[str, str]:
@@ -632,7 +632,7 @@ def test_approval_uses_single_database_session_and_connection(tmp_path, monkeypa
         max_overflow=0,
         pool_timeout=1,
     )
-    PoolSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=pool_engine)
+    PoolSessionLocal = sessionmaker(autoflush=False, bind=pool_engine)
     Base.metadata.create_all(bind=pool_engine)
 
     try:

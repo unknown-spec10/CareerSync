@@ -161,7 +161,7 @@ def route_db(tmp_path):
         connect_args={"check_same_thread": False, "timeout": 10},
     )
     Base.metadata.create_all(engine)
-    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Session = sessionmaker(autoflush=False, bind=engine)
     db = Session()
     user = User(
         id=1,
