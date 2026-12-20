@@ -46,7 +46,7 @@ import FormField from '../../../shared/components/FormField'
 import EmptyState from '../../../shared/components/EmptyState'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { startExternalApply } from '../utils/externalApply'
-import { isSubmittedApplicationStatus, isInProgressStatus } from '../../../shared/utils/applicationStatus'
+import { isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
 
 const WORKPLACE_TO_WORK_TYPE = {
   remote: 'remote',
@@ -653,26 +653,6 @@ export default function JobsPage() {
     setApplyError('')
     setApplyReviewJob(jobObj)
   }, [navigate, toastError, toastInfo, refetchApplications, needsResume, openUploadModal])
-
-  const handleSaveExternalJob = useCallback(async (job) => {
-    const user = secureStorage.getItem('user')
-    if (!user || user.role !== 'student') {
-      toastError('Only students can save jobs.')
-      return
-    }
-    const currentStatus = String(
-      applicationStatusByJobId.get(job.id) || job.user_status || ''
-    ).toLowerCase()
-    const nextStatus = isInProgressStatus(currentStatus) ? 'in_progress' : 'saved'
-    try {
-      await api.patch(`/api/jobs/${job.id}/application`, { status: nextStatus })
-      toastSuccess(nextStatus === 'saved' ? 'Job saved.' : 'Job moved to In Progress.')
-      invalidate(CACHE_KEYS.applications)
-      await refetchApplications()
-    } catch (error) {
-      toastError(getApiError(error, 'Failed to save job.'))
-    }
-  }, [applicationStatusByJobId, refetchApplications, toastError, toastSuccess])
 
   const handleApply = useCallback(async (jobId, coverLetter = null, uploadIdOverride = null) => {
     const user = secureStorage.getItem('user')
@@ -1369,47 +1349,26 @@ export default function JobsPage() {
                   <span>Apply Now</span>
                 </button>
               )}
-              {isStudent && selectedJob.source_type === 'external' && (
-                <button
-                  type="button"
-                  onClick={() => handleSaveExternalJob(selectedJob)}
-                  aria-pressed={isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status)}
-                  className={`app-btn-secondary inline-flex items-center justify-center gap-2 ${
-                    isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status)
-                      ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                      : ''
-                  }`}
-                >
-                  <Bookmark
-                    className="h-4 w-4 shrink-0"
-                    fill={isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status) ? 'currentColor' : 'none'}
-                    aria-hidden="true"
-                  />
-                  <span>{isInProgressStatus(applicationStatusByJobId.get(selectedJob.id) || selectedJob.user_status) ? 'Saved' : 'Save Job'}</span>
-                </button>
-              )}
               {isPersonalizedMode && (
                 <>
-                  {selectedJob.source_type !== 'external' && (
-                    <button
-                      type="button"
-                      onClick={() => handleToggleSave(selectedJob.id)}
-                      disabled={triageBusyIds.has(selectedJob.id)}
-                      aria-pressed={Boolean(recommendationDetailsByJobId[selectedJob.id]?.is_saved)}
-                      className={`app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
-                        recommendationDetailsByJobId[selectedJob.id]?.is_saved
-                          ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                          : ''
-                      }`}
-                    >
-                      <Bookmark
-                        className="h-4 w-4 shrink-0"
-                        fill={recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'currentColor' : 'none'}
-                        aria-hidden="true"
-                      />
-                      <span>{recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'Saved' : 'Save Job'}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSave(selectedJob.id)}
+                    disabled={triageBusyIds.has(selectedJob.id)}
+                    aria-pressed={Boolean(recommendationDetailsByJobId[selectedJob.id]?.is_saved)}
+                    className={`app-btn-secondary inline-flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                      recommendationDetailsByJobId[selectedJob.id]?.is_saved
+                        ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                        : ''
+                    }`}
+                  >
+                    <Bookmark
+                      className="h-4 w-4 shrink-0"
+                      fill={recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'currentColor' : 'none'}
+                      aria-hidden="true"
+                    />
+                    <span>{recommendationDetailsByJobId[selectedJob.id]?.is_saved ? 'Saved' : 'Save Job'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDismissJob(selectedJob.id)}

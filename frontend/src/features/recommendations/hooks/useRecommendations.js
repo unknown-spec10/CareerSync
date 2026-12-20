@@ -387,8 +387,28 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
       setMoreMatches((prev) => prev.map(updateItem))
     }
     setRecommendationDetailsByJobId((prev) => {
-      if (!prev[jobId]) return prev
-      return { ...prev, [jobId]: { ...prev[jobId], is_saved: nextSaved } }
+      const existing = prev[jobId]
+      if (!existing) {
+        return {
+          ...prev,
+          [jobId]: {
+            job_id: jobId,
+            is_saved: nextSaved,
+            status: 'recommended',
+            is_dismissed: false,
+          },
+        }
+      }
+      return {
+        ...prev,
+        [jobId]: {
+          ...existing,
+          is_saved: nextSaved,
+          ...(nextSaved && existing.status === 'dismissed'
+            ? { status: 'recommended', is_dismissed: false }
+            : {}),
+        },
+      }
     })
     setSavedCount((prev) => Math.max(0, prev + (nextSaved ? 1 : -1)))
 
@@ -398,6 +418,22 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         { is_saved: nextSaved }
       )
       invalidate(CACHE_KEYS.dashboardRecommendations)
+      if (res.data && typeof res.data.is_saved === 'boolean') {
+        setRecommendationDetailsByJobId((prev) => {
+          const existing = prev[jobId] || { job_id: jobId }
+          return {
+            ...prev,
+            [jobId]: {
+              ...existing,
+              is_saved: res.data.is_saved,
+              ...(res.data.status !== undefined ? { status: res.data.status } : {}),
+              ...(typeof res.data.is_dismissed === 'boolean'
+                ? { is_dismissed: res.data.is_dismissed }
+                : {}),
+            },
+          }
+        })
+      }
       if (typeof res.data?.saved_count === 'number') {
         setSavedCount(res.data.saved_count)
       }

@@ -28,7 +28,7 @@ import JobDescription from '../components/JobDescription'
 import SanitizedJobHtml from '../components/SanitizedJobHtml'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 import { startExternalApply } from '../utils/externalApply'
-import { isInProgressStatus, isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
+import { isSubmittedApplicationStatus } from '../../../shared/utils/applicationStatus'
 
 export default function JobDetailsPage() {
   const { jobId } = useParams()
@@ -66,10 +66,6 @@ export default function JobDetailsPage() {
   } = useCachedQuery(CACHE_KEYS.applications, loadApplications, {
     enabled: isStudentSession,
   })
-  const trackedApplication =
-    (applicationsData ?? []).find((app) => app.job_id === Number(jobId)) ||
-    data?.application ||
-    null
   const hasApplied =
     optimisticAppliedJobId === Number(jobId) ||
     (applicationsData ?? []).some(
@@ -317,25 +313,6 @@ export default function JobDetailsPage() {
       return
     }
     if (triageInFlightRef.current) return
-
-    if (data?.job?.source_type === 'external') {
-      triageInFlightRef.current = true
-      setTriageBusy(true)
-      const currentlySaved = isInProgressStatus(trackedApplication?.status)
-      const nextStatus = currentlySaved ? 'in_progress' : 'saved'
-      try {
-        await api.patch(`/api/jobs/${jobId}/application`, { status: nextStatus })
-        toast.success(nextStatus === 'saved' ? 'Job saved to your tracker.' : 'Job moved to In Progress.')
-        invalidate(CACHE_KEYS.applications)
-        await refetchApplications()
-      } catch (error) {
-        toast.error(getApiError(error, 'Failed to save job to your tracker.'))
-      } finally {
-        triageInFlightRef.current = false
-        setTriageBusy(false)
-      }
-      return
-    }
 
     const appDbId = await resolveApplicantDbId()
     if (!appDbId) {
@@ -643,31 +620,24 @@ export default function JobDetailsPage() {
 
                 {isStudent && (
                   <div className="mt-2.5 grid grid-cols-2 gap-2">
-                    {(() => {
-                      const savedState = job?.source_type === 'external'
-                        ? isInProgressStatus(trackedApplication?.status)
-                        : isSaved
-                      return (
-                        <button
-                          type="button"
-                          onClick={handleToggleSave}
-                          disabled={triageBusy}
-                          aria-pressed={savedState}
-                          className={`app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50 ${
-                            savedState
-                              ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
-                              : ''
-                          }`}
-                        >
-                          <Bookmark
-                            className="h-4 w-4 shrink-0"
-                            fill={savedState ? 'currentColor' : 'none'}
-                            aria-hidden="true"
-                          />
-                          <span>{savedState ? 'Saved' : 'Save Job'}</span>
-                        </button>
-                      )
-                    })()}
+                    <button
+                      type="button"
+                      onClick={handleToggleSave}
+                      disabled={triageBusy}
+                      aria-pressed={isSaved}
+                      className={`app-btn-secondary app-btn-sm inline-flex h-auto min-h-10 w-full items-center justify-center gap-1.5 px-2.5 py-2 text-center leading-tight disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isSaved
+                          ? 'border-primary-500/40 bg-primary-50 text-primary-700 dark:bg-primary-500/10 dark:text-primary-300'
+                          : ''
+                      }`}
+                    >
+                      <Bookmark
+                        className="h-4 w-4 shrink-0"
+                        fill={isSaved ? 'currentColor' : 'none'}
+                        aria-hidden="true"
+                      />
+                      <span>{isSaved ? 'Saved' : 'Save Job'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleToggleDismiss(!isDismissed)}
