@@ -29,7 +29,7 @@ function sortReadingOrder(a, b) {
  * Strip deleted elements and binary image elements so only compact vector
  * diagram elements are persisted or summarized.
  */
-export function sanitizeWhiteboardElements(elements) {
+function sanitizeWhiteboardElements(elements) {
   if (!Array.isArray(elements)) return []
   return elements.filter(
     (el) => el && typeof el === 'object' && !el.isDeleted && el.type !== 'image'
@@ -160,8 +160,4 @@ export function parseWhiteboardScene(sceneJson) {
   } catch {
     return null
   }
-}
-
-export function hasWhiteboardElements(sceneJson) {
-  return parseWhiteboardScene(sceneJson) !== null
 }

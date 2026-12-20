@@ -7,7 +7,7 @@ import { useCopyStatus } from '../hooks/useCopyStatus'
 import { getApiError } from '../utils/apiError'
 import LiveRegion from './LiveRegion'
 
-export const MAX_COVER_LETTER_LENGTH = 5000
+const MAX_COVER_LETTER_LENGTH = 5000
 
 function newIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

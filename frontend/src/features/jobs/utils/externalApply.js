@@ -2,7 +2,7 @@ import api from '../../../shared/api/api'
 
 export const PENDING_APPLY_KEY = 'pending_apply_check'
 
-export function safeExternalApplyUrl(url) {
+function safeExternalApplyUrl(url) {
   const trimmed = String(url || '').trim()
   if (!trimmed) return null
   try {

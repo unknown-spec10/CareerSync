@@ -15,7 +15,7 @@ import { useCopyStatus } from '../../../shared/hooks/useCopyStatus'
  * Formats an ISO date or datetime string as a short calendar date (e.g. "Dec 18")
  * without UTC-to-local timezone day shifts on date-only values.
  */
-export function formatCalendarDate(value, { includeYear = false } = {}) {
+function formatCalendarDate(value, { includeYear = false } = {}) {
   const parsed = parseInterviewDate(value)
   if (!parsed) return null
   return parsed.date.toLocaleDateString('en-US', includeYear

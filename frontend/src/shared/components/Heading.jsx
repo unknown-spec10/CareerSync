@@ -38,5 +38,4 @@ const Heading = forwardRef(function Heading(
 
 Heading.displayName = 'Heading'
 
-export { VARIANT_CLASSES as HEADING_VARIANT_CLASSES }
 export default Heading

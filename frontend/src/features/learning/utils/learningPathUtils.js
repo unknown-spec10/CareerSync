@@ -76,7 +76,7 @@ export function getPathStatusMeta(status) {
   }
 }
 
-export function isRoadmapStage(entry) {
+function isRoadmapStage(entry) {
   return Boolean(
     entry && (entry.week || entry.skill_focus || entry.action || entry.why_recommended)
   )
