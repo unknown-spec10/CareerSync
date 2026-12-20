@@ -14,11 +14,30 @@ import Tabs, { Tab, TabList } from '../../../shared/components/Tabs'
 import { usePopover } from '../../../shared/hooks/usePopover'
 import { useStickyScrollPadding } from '../../../shared/hooks/useStickyScrollPadding'
 
-function formatSearchCriteria(search) {
+export const TIER_OPTIONS = [
+  { value: 'intern', label: 'Intern' },
+  { value: 'fresher', label: 'Fresher' },
+  { value: 'early_career', label: 'Early Career' },
+  { value: 'experienced', label: 'Experienced' },
+]
+
+export const TIER_LABELS = Object.fromEntries([
+  ...TIER_OPTIONS.map(({ value, label }) => [value, label]),
+  ['unknown', 'Unspecified'],
+])
+
+export function formatSearchCriteria(search) {
   const parts = []
   if (search.q) parts.push(`"${search.q}"`)
   if (search.location) parts.push(search.location)
   if (search.work_type) parts.push(search.work_type)
+  const tiers = Array.isArray(search.experience_tiers)
+    ? search.experience_tiers
+        .map((tier) => TIER_LABELS[tier] || tier)
+        .filter(Boolean)
+    : []
+  if (tiers.length > 0) parts.push(tiers.join(', '))
+  if (search.company_name) parts.push(search.company_name)
   if (parts.length === 0) return 'All open roles'
   return parts.join(' · ')
 }
@@ -33,12 +52,6 @@ function formatSearchCriteria(search) {
 // then sort+actions), and from lg it is one row of tracks. The trailing
 // action group (saved searches picker, save search, reset) keeps its own
 // auto-width track and aligns to the end.
-const TIER_OPTIONS = [
-  { value: 'intern', label: 'Intern' },
-  { value: 'fresher', label: 'Fresher' },
-  { value: 'early_career', label: 'Early Career' },
-  { value: 'experienced', label: 'Experienced' },
-]
 
 export default function FilterBar({
   filters,

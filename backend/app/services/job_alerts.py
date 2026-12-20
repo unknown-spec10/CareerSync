@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from sqlalchemy import String, and_, cast, desc, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -43,12 +43,22 @@ def normalize_job_search_criteria(
     q: str | None = None,
     location: str | None = None,
     work_type: str | None = None,
-) -> tuple[str, str, str]:
+    experience_tiers: Iterable[str] | None = None,
+    company_id: int | None = None,
+) -> tuple[str, str, str, tuple[str, ...], int | None]:
     """Normalize saved-search / ``GET /api/jobs`` filter values."""
+    tiers_clean = tuple(
+        sorted(
+            {str(tier).strip().lower() for tier in (experience_tiers or ()) if str(tier).strip()}
+        )
+    )
+    company_id_clean = int(company_id) if company_id is not None else None
     return (
         (q or "").strip(),
         (location or "").strip(),
         (work_type or "").strip(),
+        tiers_clean,
+        company_id_clean,
     )
 
 
@@ -57,11 +67,17 @@ def build_job_filter_clauses(
     q: str | None = None,
     location: str | None = None,
     work_type: str | None = None,
+    experience_tiers: Iterable[str] | None = None,
+    company_id: int | None = None,
 ) -> list:
     """Build SQLAlchemy WHERE clauses matching ``GET /api/jobs`` semantics."""
     clauses: list = []
-    q_clean, loc_clean, wt_clean = normalize_job_search_criteria(
-        q=q, location=location, work_type=work_type
+    q_clean, loc_clean, wt_clean, tiers_clean, company_id_clean = normalize_job_search_criteria(
+        q=q,
+        location=location,
+        work_type=work_type,
+        experience_tiers=experience_tiers,
+        company_id=company_id,
     )
 
     if q_clean:
@@ -96,6 +112,12 @@ def build_job_filter_clauses(
     if wt_clean:
         clauses.append(Job.work_type == wt_clean)
 
+    if tiers_clean:
+        clauses.append(Job.experience_tier.in_(tiers_clean))
+
+    if company_id_clean is not None:
+        clauses.append(Job.employer_id == company_id_clean)
+
     return clauses
 
 
@@ -105,6 +127,8 @@ def job_matches_search_criteria(
     q: str | None = None,
     location: str | None = None,
     work_type: str | None = None,
+    experience_tiers: Iterable[str] | None = None,
+    company_id: int | None = None,
 ) -> bool:
     """Evaluate a loaded ``Job`` (with ``employer``) against ``GET /api/jobs`` criteria in memory.
 
@@ -116,13 +140,27 @@ def job_matches_search_criteria(
     - ``location``: case-insensitive literal substring match on ``Job.location_city`` or
       ``Job.location_state``.
     - ``work_type``: exact equality match on ``Job.work_type``.
+    - ``experience_tiers``: exact membership match on ``Job.experience_tier``.
+    - ``company_id``: exact equality match on ``Job.employer_id``.
     """
-    q_clean, loc_clean, wt_clean = normalize_job_search_criteria(
-        q=q, location=location, work_type=work_type
+    q_clean, loc_clean, wt_clean, tiers_clean, company_id_clean = normalize_job_search_criteria(
+        q=q,
+        location=location,
+        work_type=work_type,
+        experience_tiers=experience_tiers,
+        company_id=company_id,
     )
 
     if wt_clean and job.work_type != wt_clean:
         return False
+
+    if company_id_clean is not None and job.employer_id != company_id_clean:
+        return False
+
+    if tiers_clean:
+        job_tier = (getattr(job, "experience_tier", None) or "").strip().lower()
+        if job_tier not in tiers_clean:
+            return False
 
     if loc_clean:
         loc_lower = loc_clean.lower()
@@ -201,18 +239,31 @@ def dispatch_job_alerts_for_approved_job(
         if not active_searches:
             return 0
 
-        # Group by distinct normalized (q, location, work_type) so identical criteria
-        # across students evaluate once in memory against the loaded Job and Employer.
-        by_criteria: dict[tuple[str, str, str], list[SavedSearch]] = defaultdict(list)
+        # Group by distinct normalized (q, location, work_type, experience_tiers, company_id)
+        # so identical criteria across students evaluate once in memory against the loaded Job.
+        by_criteria: dict[tuple[str, str, str, tuple[str, ...], int | None], list[SavedSearch]] = (
+            defaultdict(list)
+        )
         for search in active_searches:
             key = normalize_job_search_criteria(
-                q=search.q, location=search.location, work_type=search.work_type
+                q=search.q,
+                location=search.location,
+                work_type=search.work_type,
+                experience_tiers=search.experience_tiers,
+                company_id=search.company_id,
             )
             by_criteria[key].append(search)
 
         matched_by_user: dict[int, SavedSearch] = {}
-        for (q, location, work_type), searches in by_criteria.items():
-            if not job_matches_search_criteria(job, q=q, location=location, work_type=work_type):
+        for (q, location, work_type, experience_tiers, company_id), searches in by_criteria.items():
+            if not job_matches_search_criteria(
+                job,
+                q=q,
+                location=location,
+                work_type=work_type,
+                experience_tiers=experience_tiers,
+                company_id=company_id,
+            ):
                 continue
             for search in searches:
                 if search.user_id not in matched_by_user:

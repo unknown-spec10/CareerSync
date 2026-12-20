@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import String, cast, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from ..api_deps import get_db
 from ..auth import get_current_user_optional, require_role
@@ -63,6 +63,34 @@ class _SavedSearchFieldsMixin:
         cleaned = str(value).strip()
         return cleaned or None
 
+    @field_validator("experience_tiers")
+    @classmethod
+    def _clean_experience_tiers(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for raw in value:
+            tier = str(raw).strip().lower()
+            if not tier:
+                continue
+            if tier not in VALID_EXPERIENCE_TIERS:
+                raise ValueError(
+                    f"Invalid experience tier '{tier}'. Must be one of: "
+                    f"{', '.join(VALID_EXPERIENCE_TIERS)}"
+                )
+            if tier not in cleaned:
+                cleaned.append(tier)
+        return cleaned or None
+
+    @field_validator("company_id", mode="before")
+    @classmethod
+    def _clean_company_id(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
 
 class SavedSearchCreate(_SavedSearchFieldsMixin, BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -71,6 +99,8 @@ class SavedSearchCreate(_SavedSearchFieldsMixin, BaseModel):
     q: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=120)
     work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    experience_tiers: list[str] | None = None
+    company_id: int | None = Field(default=None, ge=1)
     sort: Literal["relevance", "recent", "title"] | None = "recent"
     alerts_enabled: bool = True
 
@@ -82,17 +112,27 @@ class SavedSearchUpdate(_SavedSearchFieldsMixin, BaseModel):
     q: str | None = Field(default=None, max_length=200)
     location: str | None = Field(default=None, max_length=120)
     work_type: Literal["", "remote", "on-site", "hybrid"] | None = None
+    experience_tiers: list[str] | None = None
+    company_id: int | None = Field(default=None, ge=1)
     sort: Literal["relevance", "recent", "title"] | None = None
     alerts_enabled: bool | None = None
 
 
-def _serialize_saved_search(item: SavedSearch) -> dict:
+def _serialize_saved_search(item: SavedSearch, *, company_name: str | None = None) -> dict:
+    resolved_company_name = (
+        company_name
+        if company_name is not None
+        else (item.company.company_name if item.company is not None else None)
+    )
     return {
         "id": item.id,
         "name": item.name,
         "q": item.q or "",
         "location": item.location or "",
         "work_type": item.work_type or "",
+        "experience_tiers": list(item.experience_tiers or []),
+        "company_id": item.company_id,
+        "company_name": resolved_company_name,
         "sort": item.sort or "recent",
         "alerts_enabled": bool(item.alerts_enabled),
         "created_at": item.created_at.isoformat() if item.created_at else None,
@@ -347,11 +387,10 @@ def get_jobs(
         filters.append(Job.work_type == normalized_workplace)
 
     tier_values = _parse_tier_filters(tier)
-    if tier_values:
-        filters.append(Job.experience_tier.in_(tier_values))
-
-    if company_id is not None:
-        filters.append(Job.employer_id == company_id)
+    if tier_values or company_id is not None:
+        filters.extend(
+            build_job_filter_clauses(experience_tiers=tier_values, company_id=company_id)
+        )
 
     if skills:
         skill_list = list(dict.fromkeys(s.strip().lower() for s in skills.split(",") if s.strip()))
@@ -740,6 +779,7 @@ def list_saved_searches(
     """List the authenticated student's saved job searches."""
     rows = db.scalars(
         select(SavedSearch)
+        .options(joinedload(SavedSearch.company))
         .where(SavedSearch.user_id == current_user.id)
         .order_by(desc(SavedSearch.updated_at), desc(SavedSearch.id))
     ).all()
@@ -773,6 +813,16 @@ def create_saved_search(
             ),
         )
 
+    company_name: str | None = None
+    if payload.company_id is not None:
+        employer = db.scalars(select(Employer).where(Employer.id == payload.company_id)).first()
+        if employer is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Selected company does not exist.",
+            )
+        company_name = employer.company_name
+
     now = utcnow()
     row = SavedSearch(
         user_id=current_user.id,
@@ -780,6 +830,8 @@ def create_saved_search(
         q=payload.q,
         location=payload.location,
         work_type=payload.work_type,
+        experience_tiers=payload.experience_tiers,
+        company_id=payload.company_id,
         sort=payload.sort or "recent",
         alerts_enabled=payload.alerts_enabled,
         created_at=now,
@@ -788,7 +840,7 @@ def create_saved_search(
     db.add(row)
     db.commit()
     db.refresh(row)
-    return {"saved_search": _serialize_saved_search(row)}
+    return {"saved_search": _serialize_saved_search(row, company_name=company_name)}
 
 
 @router.patch("/api/student/saved-searches/{search_id}")
@@ -799,7 +851,11 @@ def update_saved_search(
     current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Update a saved search's name, criteria, or alert subscription."""
-    row = db.scalars(select(SavedSearch).where(SavedSearch.id == search_id)).first()
+    row = db.scalars(
+        select(SavedSearch)
+        .options(joinedload(SavedSearch.company))
+        .where(SavedSearch.id == search_id)
+    ).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved search not found")
     if row.user_id != current_user.id:
@@ -814,6 +870,21 @@ def update_saved_search(
         row.location = payload.location
     if "work_type" in fields_set:
         row.work_type = payload.work_type
+    if "experience_tiers" in fields_set:
+        row.experience_tiers = payload.experience_tiers
+    if "company_id" in fields_set:
+        if payload.company_id is not None:
+            employer = db.scalars(select(Employer).where(Employer.id == payload.company_id)).first()
+            if employer is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Selected company does not exist.",
+                )
+            row.company_id = payload.company_id
+            row.company = employer
+        else:
+            row.company_id = None
+            row.company = None
     if "sort" in fields_set and payload.sort is not None:
         row.sort = payload.sort
     if "alerts_enabled" in fields_set and payload.alerts_enabled is not None:

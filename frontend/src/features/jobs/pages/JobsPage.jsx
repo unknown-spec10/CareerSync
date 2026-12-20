@@ -40,7 +40,7 @@ import { loadApplications } from '../../../shared/api/queries'
 import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
 import SanitizedJobHtml from '../components/SanitizedJobHtml'
-import FilterBar from '../components/FilterBar'
+import FilterBar, { TIER_LABELS } from '../components/FilterBar'
 import BypassModal, { CooldownTimer } from '../components/BypassModal'
 import ApplyReviewModal from '../components/ApplyReviewModal'
 import Modal from '../../../shared/components/Modal'
@@ -50,6 +50,21 @@ import EmptyState from '../../../shared/components/EmptyState'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { startExternalApply } from '../utils/externalApply'
 import { isSubmittedApplicationStatus, isInProgressStatus } from '../../../shared/utils/applicationStatus'
+
+const WORKPLACE_TO_WORK_TYPE = {
+  remote: 'remote',
+  hybrid: 'hybrid',
+  onsite: 'on-site',
+  'on-site': 'on-site',
+  on_site: 'on-site',
+}
+
+function normalizeWorkType(workType, workplace) {
+  const wt = String(workType || '').trim()
+  if (wt) return wt
+  const wp = String(workplace || '').trim().toLowerCase()
+  return WORKPLACE_TO_WORK_TYPE[wp] || ''
+}
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -389,8 +404,36 @@ export default function JobsPage() {
     }
   }, [isStudent])
 
+  const effectiveSaveWorkType = useMemo(
+    () => normalizeWorkType(filters.work_type, filters.workplace),
+    [filters.work_type, filters.workplace]
+  )
+
+  const selectedSaveTiers = useMemo(
+    () => (Array.isArray(filters.tier) ? filters.tier.filter(Boolean) : []),
+    [filters.tier]
+  )
+
+  const selectedSaveCompanyName = useMemo(() => {
+    if (!filters.company_id) return ''
+    const targetId = String(filters.company_id)
+    const fromFacet = jobsFacets?.companies?.find((company) => String(company.id) === targetId)?.name
+    if (fromFacet) return fromFacet
+    const fromSaved = savedSearches.find(
+      (item) => item.company_id != null && String(item.company_id) === targetId && item.company_name
+    )?.company_name
+    return fromSaved || ''
+  }, [filters.company_id, jobsFacets, savedSearches])
+
   const handleOpenSaveSearch = useCallback(() => {
-    const suggested = [filters.q, filters.location, filters.work_type]
+    const formattedTiers = selectedSaveTiers.map((tier) => TIER_LABELS[tier] || tier).join(', ')
+    const suggested = [
+      filters.q,
+      filters.location,
+      effectiveSaveWorkType,
+      formattedTiers,
+      selectedSaveCompanyName,
+    ]
       .map((v) => String(v || '').trim())
       .filter(Boolean)
       .join(' · ')
@@ -398,7 +441,13 @@ export default function JobsPage() {
     setSaveSearchAlerts(true)
     setSaveSearchError('')
     setShowSaveSearchModal(true)
-  }, [filters.q, filters.location, filters.work_type])
+  }, [
+    filters.q,
+    filters.location,
+    effectiveSaveWorkType,
+    selectedSaveTiers,
+    selectedSaveCompanyName,
+  ])
 
   const handleCloseSaveSearch = useCallback(() => {
     if (savingSearch) return
@@ -431,11 +480,14 @@ export default function JobsPage() {
     setSavingSearch(true)
     setSaveSearchError('')
     try {
+      const parsedCompanyId = filters.company_id ? Number(filters.company_id) : null
       const response = await api.post('/api/student/saved-searches', {
         name: trimmedName,
         q: filters.q.trim() || null,
         location: filters.location.trim() || null,
-        work_type: filters.work_type || null,
+        work_type: effectiveSaveWorkType || null,
+        experience_tiers: selectedSaveTiers.length > 0 ? selectedSaveTiers : null,
+        company_id: Number.isInteger(parsedCompanyId) && parsedCompanyId > 0 ? parsedCompanyId : null,
         sort: filters.sort || (isPersonalizedMode ? 'relevance' : 'recent'),
         alerts_enabled: Boolean(saveSearchAlerts),
       })
@@ -462,8 +514,10 @@ export default function JobsPage() {
     savingSearch,
     filters.q,
     filters.location,
-    filters.work_type,
+    filters.company_id,
     filters.sort,
+    effectiveSaveWorkType,
+    selectedSaveTiers,
     isPersonalizedMode,
     saveSearchAlerts,
     toastSuccess,
@@ -478,6 +532,9 @@ export default function JobsPage() {
       q: search.q || '',
       location: search.location || '',
       work_type: search.work_type || '',
+      workplace: '',
+      tier: Array.isArray(search.experience_tiers) ? search.experience_tiers : [],
+      company_id: search.company_id != null ? String(search.company_id) : '',
       sort: normalizedSort,
       saved_only: false,
     })
@@ -1716,7 +1773,39 @@ export default function JobsPage() {
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>Work type:</span>
-              <span className="text-right font-medium text-ink">{filters.work_type || 'All'}</span>
+              <span className="text-right font-medium text-ink">{effectiveSaveWorkType || 'All'}</span>
+            </div>
+            {selectedSaveTiers.length > 0 ? (
+              <div className="flex items-start justify-between gap-2">
+                <span className="shrink-0">Experience:</span>
+                <div
+                  className="flex flex-wrap justify-end gap-1.5"
+                  data-testid="save-search-tier-tags"
+                >
+                  {selectedSaveTiers.map((tier) => (
+                    <span
+                      key={tier}
+                      className="rounded-pill border border-primary-500/40 bg-primary-50 px-2.5 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-500/10 dark:text-primary-300"
+                    >
+                      {TIER_LABELS[tier] || tier}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span>Experience:</span>
+                <span className="text-right font-medium text-ink">Any</span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0">Company:</span>
+              <span
+                className="min-w-0 truncate text-right font-medium text-ink"
+                data-testid="save-search-company"
+              >
+                {selectedSaveCompanyName || 'All'}
+              </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>Sort:</span>
