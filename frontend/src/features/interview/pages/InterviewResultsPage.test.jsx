@@ -20,6 +20,12 @@ vi.mock('../components/Evaluating', () => ({
         onReady(stub.payload || {
           session_id: 'sess-9',
           status: 'READY',
+          problem: {
+            id: 'lru-cache',
+            title: 'Design an LRU Cache',
+            difficulty: 'medium',
+            mode: 'coding',
+          },
           executive_summary: 'Done.',
           rubric: {
             problem_solving: { score: 4, max: 5, summary: 'Sound.' },
@@ -43,8 +49,11 @@ import InterviewResultsPage from './InterviewResultsPage'
 beforeEach(() => {
   vi.clearAllMocks()
   stub.payload = null
-  api.get.mockResolvedValue({
-    data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
+  api.get.mockImplementation((url) => {
+    if (String(url).startsWith('/api/learning-paths/by-session/')) {
+      return Promise.resolve({ data: { path_id: null } })
+    }
+    return Promise.reject(new Error(`Unexpected GET ${url}`))
   })
 })
 
@@ -70,14 +79,13 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(await screen.findByRole('link', { name: 'Open Learning Path' })).toBeInTheDocument()
   })
 
-  it('shows Open Learning Path up front when a path already exists for the session', async () => {    const user = userEvent.setup()
+  it('shows Open Learning Path up front when a path already exists for the session', async () => {
+    const user = userEvent.setup()
     api.get.mockImplementation((url) => {
-      if (String(url).includes('/api/learning-paths/by-session/')) {
+      if (String(url).startsWith('/api/learning-paths/by-session/')) {
         return Promise.resolve({ data: { path_id: 42 } })
       }
-      return Promise.resolve({
-        data: [{ session_id: 'sess-9', problem_title: 'Design an LRU Cache', status: 'ready' }],
-      })
+      return Promise.reject(new Error(`Unexpected GET ${url}`))
     })
     render(
       <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
@@ -252,5 +260,36 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(params.get('mode')).toBe('coding')
     expect(params.get('lang')).toBe('javascript')
     expect(params.get('job')).toBe('77')
+  })
+
+  it('never fetches /api/live-interview/history on mount or debrief load and falls back cleanly when problem is absent', async () => {
+    const user = userEvent.setup()
+    stub.payload = {
+      session_id: 'sess-9',
+      status: 'READY',
+      executive_summary: 'Legacy debrief without problem metadata.',
+      rubric: {
+        problem_solving: { score: 4, max: 5, summary: 'Sound.' },
+      },
+      key_moments: [],
+      study_plan: [],
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const evalButton = await screen.findByRole('button', { name: 'EVALUATING_STUB' })
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+
+    await user.click(evalButton)
+    expect(await screen.findByText('Live interview')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry this problem' })).not.toBeInTheDocument()
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+    expect(api.get).toHaveBeenCalledWith('/api/learning-paths/by-session/sess-9')
   })
 })
