@@ -13,6 +13,32 @@ const READ_ONLY_STATUS_LABELS = {
   shortlisted: 'Shortlisted',
 }
 
+export const EMPTY_EXTERNAL_FORM = {
+  external_title: '',
+  external_company: '',
+  status: 'applied',
+  interview_date: '',
+  interview_time: '',
+  salary_range: '',
+  external_url: '',
+  student_notes: '',
+  cover_letter: '',
+}
+
+export function validateExternalUrl(value) {
+  const trimmed = String(value || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'Enter a full http(s) URL (for example https://company.com/careers).'
+    }
+    return ''
+  } catch {
+    return 'Enter a full http(s) URL (for example https://company.com/careers).'
+  }
+}
+
 export default function ApplicationFormFields({
   formId,
   idPrefix,

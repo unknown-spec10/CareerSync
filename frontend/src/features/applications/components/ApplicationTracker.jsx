@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   Bookmark, Calendar, Check, CheckCircle, Clock, Copy, ExternalLink, Pencil, Sparkles, Send, XCircle, PartyPopper, ArrowRight, FileText, ChevronDown, ChevronUp,
 } from 'lucide-react'
@@ -218,11 +218,14 @@ const EXTERNAL_STATUS_OPTIONS = [
   { value: 'withdrawn', label: 'Withdrawn' },
 ]
 
+const EMPTY_APPLICATIONS = []
+const EMPTY_PENDING_IDS = new Set()
+
 function getRoleTitle(app) {
   return app.job_title || app.title || 'Untitled role'
 }
 
-function ApplicationCard({
+const ApplicationCard = memo(function ApplicationCard({
   app,
   laneId,
   index,
@@ -605,7 +608,7 @@ function ApplicationCard({
       </div>
     </div>
   )
-}
+})
 
 /**
  * Presentational five-lane application board.
@@ -614,8 +617,8 @@ function ApplicationCard({
  * presentation. It performs no fetching and no writes: the page passes the
  * already-loaded applications plus the callbacks it should invoke.
  */
-export default function ApplicationTracker({
-  applications = [],
+const ApplicationTracker = memo(function ApplicationTracker({
+  applications = EMPTY_APPLICATIONS,
   loading = false,
   pendingStatusIds,
   onOfferDecision,
@@ -626,13 +629,17 @@ export default function ApplicationTracker({
   onSaveNotes,
   onPrepareAI,
 }) {
-  const grouped = groupApplicationsByLane(applications)
-  const pending = pendingStatusIds || new Set()
-  const roleTitleCounts = applications.reduce((counts, app) => {
-    const title = getRoleTitle(app)
-    counts.set(title, (counts.get(title) || 0) + 1)
-    return counts
-  }, new Map())
+  const grouped = useMemo(() => groupApplicationsByLane(applications), [applications])
+  const pending = pendingStatusIds ?? EMPTY_PENDING_IDS
+  const roleTitleCounts = useMemo(
+    () =>
+      applications.reduce((counts, app) => {
+        const title = getRoleTitle(app)
+        counts.set(title, (counts.get(title) || 0) + 1)
+        return counts
+      }, new Map()),
+    [applications]
+  )
 
   return (
     <div className="overflow-x-auto pb-2">
@@ -688,4 +695,6 @@ export default function ApplicationTracker({
       </div>
     </div>
   )
-}
+})
+
+export default ApplicationTracker
