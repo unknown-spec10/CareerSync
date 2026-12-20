@@ -205,4 +205,26 @@ describe('UpgradePage — honest plan surface', () => {
     const outline = expectSequentialHeadings(container)
     expect(outline.some((h) => h.level === 2 && h.text === 'Practice Pro')).toBe(true)
   })
+
+  it('displays the quota status summary bar with tier, daily usage, reset time, and weekly refill date', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: true,
+        current_credits: 40,
+        weekly_limit: 300,
+        daily_reset_at: '2026-12-21T00:00:00Z',
+        next_refill_at: '2026-12-27T18:00:00Z',
+        usage_today: { credits: 20 },
+        limits: { max_daily_credits: 20 },
+      },
+    })
+    renderUpgrade()
+
+    const summary = await screen.findByRole('region', { name: /current quota status/i })
+    expect(summary).toHaveTextContent(/practice pro/i)
+    expect(summary).toHaveTextContent(/40 credits available/i)
+    expect(summary).toHaveTextContent(/20 \/ 20 credits today/i)
+    expect(summary).toHaveTextContent(/daily reset/i)
+    expect(summary).toHaveTextContent(/weekly refill/i)
+  })
 })

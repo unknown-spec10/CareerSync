@@ -9,6 +9,11 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
+import {
+  formatLocalRefillDate,
+  formatLocalResetTime,
+  getNextUtcMidnightIso,
+} from '../../../shared/utils/creditTiming'
 
 const FREE_WEEKLY_CREDITS = 60
 const DEFAULT_FREE_DAILY_CAP = 20
@@ -37,6 +42,15 @@ export default function UpgradePage() {
   const serverDailyCap = balance?.limits?.max_daily_credits
   const freeDailyCap = !balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_FREE_DAILY_CAP
   const proDailyCap = balance?.is_premium && serverDailyCap ? serverDailyCap : DEFAULT_PRO_DAILY_CAP
+  const activeDailyCap = balance?.is_premium ? proDailyCap : freeDailyCap
+  const dailyUsedToday = typeof balance?.usage_today?.credits === 'number' ? balance.usage_today.credits : 0
+  const dailyResetInfo = formatLocalResetTime(balance?.daily_reset_at || getNextUtcMidnightIso())
+  const nextRefillLabel = formatLocalRefillDate(balance?.next_refill_at)
+  const fallbackRefillLabel =
+    Number.isFinite(balance?.next_refill_days) || Number.isFinite(balance?.next_refill_hours)
+      ? `In ${balance?.next_refill_days ?? 0}d ${balance?.next_refill_hours ?? 0}h`
+      : 'Refills every 7 days'
+  const weeklyRefillDisplay = nextRefillLabel || fallbackRefillLabel
   const dailyCapCopy = proDailyCap === freeDailyCap
     ? `your daily usage limit stays at ${freeDailyCap} credits per day.`
     : `your daily usage limit will drop from ${proDailyCap} to ${freeDailyCap} credits per day.`
@@ -139,7 +153,51 @@ export default function UpgradePage() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch">
+          <div className="max-w-4xl mx-auto">
+            {balance && (
+              <section
+                aria-label="Current quota status"
+                className="surface-card mb-6 p-4 sm:px-5"
+              >
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  <div className="min-w-0">
+                    <p className="text-overline uppercase text-ink-subtle">Active Tier</p>
+                    <p className="mt-1 text-caption font-semibold text-ink">
+                      {balance.is_premium ? 'Practice Pro' : 'Free Student'}
+                    </p>
+                    <p className="mt-0.5 text-micro tabular-nums text-ink-muted">
+                      {currentCredits} credits available
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-overline uppercase text-ink-subtle">Daily Usage</p>
+                    <p
+                      className={`mt-1 text-caption font-semibold tabular-nums ${
+                        dailyUsedToday >= activeDailyCap ? 'text-error-ink' : 'text-ink'
+                      }`}
+                    >
+                      {dailyUsedToday} / {activeDailyCap} credits today
+                    </p>
+                    <p className="mt-0.5 text-micro text-ink-muted">
+                      Shared cap on all plans
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-overline uppercase text-ink-subtle">Daily Reset</p>
+                    <p className="mt-1 text-caption font-semibold tabular-nums text-ink">
+                      {dailyResetInfo ? dailyResetInfo.fullLabel : 'Next UTC midnight'}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-overline uppercase text-ink-subtle">Weekly Refill</p>
+                    <p className="mt-1 text-caption font-semibold tabular-nums text-ink">
+                      {weeklyRefillDisplay}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
             
             {/* FREE TIER CARD */}
             <div className={`relative flex flex-col surface-card p-6 ${balance?.is_premium ? 'bg-surface-sunken shadow-none' : ''}`}>
@@ -258,6 +316,7 @@ export default function UpgradePage() {
               )}
             </div>
 
+          </div>
           </div>
         )}
 

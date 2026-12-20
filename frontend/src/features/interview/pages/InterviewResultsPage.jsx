@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
 import { invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import Debrief from '../components/Debrief'
 import Evaluating from '../components/Evaluating'
 
@@ -15,7 +16,7 @@ export default function InterviewResultsPage() {
   const [historyProblemId, setHistoryProblemId] = useState('')
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
-  const [learningCreditError, setLearningCreditError] = useState(false)
+  const [learningCreditError, setLearningCreditError] = useState(null)
   const [learningPathId, setLearningPathId] = useState(null)
 
   useEffect(() => {
@@ -55,15 +56,19 @@ export default function InterviewResultsPage() {
   const createLearningPath = async () => {
     setLearningBusy(true)
     setLearningError('')
-    setLearningCreditError(false)
+    setLearningCreditError(null)
     try {
       const { data } = await api.post(`/api/interview/generate-learning-path/${sessionId}`)
       invalidate(CACHE_KEYS.credits)
       if (data?.path_id) setLearningPathId(data.path_id)
     } catch (err) {
-      const status = err?.response?.status ?? err?.status ?? null
-      setLearningCreditError(status === 402)
-      setLearningError(getApiError(err, 'Could not create your learning path yet.'))
+      const parsedCreditError = parseCreditError(err, 'Could not create your learning path yet.')
+      setLearningCreditError(parsedCreditError)
+      setLearningError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(err, 'Could not create your learning path yet.')
+      )
     } finally {
       setLearningBusy(false)
     }
@@ -100,13 +105,11 @@ export default function InterviewResultsPage() {
           <span className="text-caption tabular-nums text-ink-subtle">10 credits</span>
         </div>
       )}
-      {learningError && (
-        <ErrorNotice
-          className="w-full"
-          message={learningError}
-          action={learningCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
-        />
-      )}
+      {learningCreditError ? (
+        <CreditLimitNotice className="w-full" error={learningCreditError} />
+      ) : learningError ? (
+        <ErrorNotice className="w-full" message={learningError} />
+      ) : null}
     </>
   )
 

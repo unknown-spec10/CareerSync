@@ -694,6 +694,44 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(screen.getByRole('link', { name: /see plans/i })).toHaveAttribute('href', '/dashboard/upgrade')
   })
 
+  it('omits See plans when job learning path generation is blocked by the daily cap', async () => {
+    seedStudentSession()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: skillsJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 402,
+        data: {
+          detail: {
+            message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+            reason: 'daily_limit_reached',
+            is_premium: false,
+            can_upgrade_to_resolve: false,
+            daily_reset_at: '2026-12-21T00:00:00Z',
+            credits_used_today: 20,
+            max_daily_credits: 20,
+            remaining_today: 0,
+          },
+        },
+      },
+    })
+
+    renderDetails()
+
+    const buildBtn = await screen.findByRole('button', {
+      name: /build learning path for missing skills/i,
+    })
+    await userEvent.click(buildBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/daily usage limit reached/i)
+    expect(screen.queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
+
   it('places Apply, Save Job, and Not Interested inside the sticky left rail while keeping career-prep links in the right column', async () => {
     seedStudentSession()
     api.get.mockImplementation((url) => {

@@ -5,9 +5,10 @@ import {
   Play, Scale, Square, Volume2,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
 import Heading from '../../../shared/components/Heading'
 import Modal from '../../../shared/components/Modal'
 import StatusBadge from '../../../shared/components/StatusBadge'
@@ -259,7 +260,7 @@ export default function Lobby({
   const [mode, setMode] = useState(initialMode || 'coding')
   const [selectedSlug, setSelectedSlug] = useState('')
   const [error, setError] = useState('')
-  const [isCreditError, setIsCreditError] = useState(false)
+  const [creditError, setCreditError] = useState(null)
   const [resumable, setResumable] = useState(null)
   const [resumableChecked, setResumableChecked] = useState(false)
   const [resumableCheckError, setResumableCheckError] = useState('')
@@ -405,7 +406,7 @@ export default function Lobby({
       return
     }
     setError('')
-    setIsCreditError(false)
+    setCreditError(null)
     if (iv.needsProfile) {
       setError('Add your resume to set up your profile first.')
       return
@@ -435,9 +436,13 @@ export default function Lobby({
       }
       onJoin?.(created.session_id)
     } catch (err) {
-      const status = err?.response?.status ?? err?.status ?? null
-      setIsCreditError(status === 402)
-      setError(getApiError(err, 'Could not start the interview. Please try again.'))
+      const parsedCreditError = parseCreditError(err, 'Could not start the interview. Please try again.')
+      setCreditError(parsedCreditError)
+      setError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(err, 'Could not start the interview. Please try again.')
+      )
     } finally {
       startingRef.current = false
       setStarting(false)
@@ -792,13 +797,11 @@ export default function Lobby({
             </p>
           )}
 
-          {error && (
-            <ErrorNotice
-              className="mb-4"
-              message={error}
-              action={isCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
-            />
-          )}
+          {creditError ? (
+            <CreditLimitNotice className="mb-4" error={creditError} />
+          ) : error ? (
+            <ErrorNotice className="mb-4" message={error} />
+          ) : null}
 
           <div className="border-t border-hairline pt-6">
             {hasBlockingResumable ? (
@@ -859,7 +862,12 @@ export default function Lobby({
                   type="button"
                   onClick={() => void onJoinClick()}
                   className="app-btn-primary"
-                  disabled={iv.needsProfile || starting || !resumableChecked}
+                  disabled={
+                    iv.needsProfile ||
+                    starting ||
+                    !resumableChecked ||
+                    creditError?.reason === 'daily_limit_reached'
+                  }
                   aria-busy={starting || undefined}
                 >
                   {starting ? (
@@ -872,11 +880,13 @@ export default function Lobby({
                   )}
                 </button>
                 <p className="text-caption text-ink-muted">
-                  {iv.needsProfile
-                    ? 'The interview bank unlocks once your profile exists.'
-                    : hasUnstartedResumable
-                      ? '0 extra credits — reuses your unstarted paid session (turns and coach prompts are free).'
-                      : '10 credits, charged once — turns and coach prompts are free.'}
+                  {creditError?.reason === 'daily_limit_reached'
+                    ? 'Available again after daily reset.'
+                    : iv.needsProfile
+                      ? 'The interview bank unlocks once your profile exists.'
+                      : hasUnstartedResumable
+                        ? '0 extra credits — reuses your unstarted paid session (turns and coach prompts are free).'
+                        : '10 credits, charged once — turns and coach prompts are free.'}
                 </p>
               </div>
             )}

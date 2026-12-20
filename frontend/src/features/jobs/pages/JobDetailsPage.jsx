@@ -9,7 +9,8 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
-import { getApiError } from '../../../shared/utils/apiError'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import { checkSkillMatch } from '../../../shared/utils/skillMatch'
 import {
   useCachedQuery,
@@ -44,7 +45,7 @@ export default function JobDetailsPage() {
   const [triageBusy, setTriageBusy] = useState(false)
   const [buildingPath, setBuildingPath] = useState(false)
   const [learningPathError, setLearningPathError] = useState('')
-  const [learningPathCreditError, setLearningPathCreditError] = useState(false)
+  const [learningPathCreditError, setLearningPathCreditError] = useState(null)
   // The job the server has confirmed as applied (a 2xx apply, or a 409) while
   // the shared list read is failing. It lives in state so the button flips even
   // when the re-read fails; a successful read clears it. Keying it by job id
@@ -136,7 +137,7 @@ export default function JobDetailsPage() {
     setIsSaved(Boolean(data?.recommendation_state?.is_saved))
     setIsDismissed(Boolean(data?.recommendation_state?.is_dismissed))
     setLearningPathError('')
-    setLearningPathCreditError(false)
+    setLearningPathCreditError(null)
   }, [data, jobId])
 
   // One loader per job: the mount read and the failure card's Retry.
@@ -370,7 +371,7 @@ export default function JobDetailsPage() {
     buildingPathRef.current = true
     setBuildingPath(true)
     setLearningPathError('')
-    setLearningPathCreditError(false)
+    setLearningPathCreditError(null)
     try {
       const { data: resData } = await api.post('/api/learning-paths/generate', {
         job_id: Number(jobId),
@@ -383,10 +384,16 @@ export default function JobDetailsPage() {
         navigate(`/dashboard/learning-path/${resData.path_id}`)
       }
     } catch (error) {
-      const status = error?.response?.status ?? null
-      const msg = getApiError(error, 'Could not build a learning path for this job right now.')
-      setLearningPathCreditError(status === 402)
-      setLearningPathError(msg)
+      const parsedCreditError = parseCreditError(
+        error,
+        'Could not build a learning path for this job right now.'
+      )
+      setLearningPathCreditError(parsedCreditError)
+      setLearningPathError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(error, 'Could not build a learning path for this job right now.')
+      )
     } finally {
       buildingPathRef.current = false
       setBuildingPath(false)
@@ -907,16 +914,11 @@ export default function JobDetailsPage() {
                         <span className="text-caption font-normal text-ink-muted">(10 credits)</span>
                       )}
                     </button>
-                    {learningPathError && (
-                      <ErrorNotice
-                        message={learningPathError}
-                        action={
-                          learningPathCreditError
-                            ? { to: '/dashboard/upgrade', label: 'See plans' }
-                            : undefined
-                        }
-                      />
-                    )}
+                    {learningPathCreditError ? (
+                      <CreditLimitNotice error={learningPathCreditError} />
+                    ) : learningPathError ? (
+                      <ErrorNotice message={learningPathError} />
+                    ) : null}
                   </div>
                 )}
               </div>

@@ -520,6 +520,51 @@ describe('MyLearningPathsPage', () => {
     expect(upgradeLink).toHaveAttribute('href', '/dashboard/upgrade')
   })
 
+  it('omits See plans in CreateLearningPathDrawer when blocked by daily cap or Practice Pro shortfall', async () => {
+    seedApplicant()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/learning-paths/applicant/7') return Promise.resolve({ data: [] })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({
+          data: {
+            current_credits: 5,
+            is_premium: true,
+            costs: { learning_path: 10 },
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 402,
+        data: {
+          detail: {
+            message: 'Insufficient credits. Need 10, have 5.',
+            reason: 'insufficient_credits',
+            is_premium: true,
+            can_upgrade_to_resolve: false,
+            next_refill_at: '2026-12-27T00:00:00Z',
+          },
+        },
+      },
+    })
+    const user = userEvent.setup()
+
+    renderPage()
+    const createButtons = await screen.findAllByRole('button', { name: /create learning path/i })
+    await user.click(createButtons[0])
+
+    const dialog = await screen.findByRole('dialog', { name: /create learning path/i })
+    const skillInput = within(dialog).getByLabelText(/add a skill/i)
+    await user.type(skillInput, 'SQL{Enter}')
+    await user.click(within(dialog).getByRole('button', { name: /generate learning path/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent(/practice pro is active/i)
+    expect(within(alert).queryByRole('link', { name: /see plans/i })).not.toBeInTheDocument()
+  })
+
   it('maintains sequential heading levels across active paths, trash, and empty state', async () => {
     seedApplicant()
     api.get.mockResolvedValueOnce({

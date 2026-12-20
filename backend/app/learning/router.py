@@ -32,6 +32,7 @@ from ..schemas import (
 )
 from .generator import (
     CreditChargeFailed,
+    CreditEligibilityError,
     InvalidGeneratedPath,
     PathPurgedError,
     generate_learning_path,
@@ -101,10 +102,12 @@ def _run_learning_path_generation(
         return response
     except HTTPException:
         raise
+    except CreditEligibilityError as e:
+        raise HTTPException(status_code=402, detail=e.payload) from e
     except CreditChargeFailed as e:
         # The path was already removed by the generator; the request failed for money
         # reasons, so answer 402 rather than a generic 400/500.
-        raise HTTPException(status_code=402, detail=str(e)) from e
+        raise HTTPException(status_code=402, detail=e.payload or str(e)) from e
     except InvalidGeneratedPath as e:
         # Aborted before any write or charge. 422 says the provider's structure was
         # unusable without echoing its raw text to the client.

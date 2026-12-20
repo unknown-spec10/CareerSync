@@ -678,6 +678,7 @@ class CreditAccountResponse(BaseModel):
     next_refill_days: int
     next_refill_hours: int
     next_refill_at: str
+    daily_reset_at: str | None = None
     usage_today: dict[str, int]
     usage_this_week: dict[str, int]
     limits: dict[str, int]

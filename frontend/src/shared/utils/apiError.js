@@ -94,4 +94,82 @@ export const getApiErrorAsync = async (err, fallback = 'Something went wrong') =
   )
 }
 
+const inferCreditReason = (message) => {
+  if (/daily (?:usage )?limit reached/i.test(message)) return 'daily_limit_reached'
+  if (/weekly (?:interview )?limit reached/i.test(message)) return 'weekly_interview_limit_reached'
+  return 'insufficient_credits'
+}
+
+/**
+ * Extract structured HTTP 402 credit-limit metadata from an axios-style error.
+ *
+ * Returns `null` for non-402 errors. For structured backend 402 payloads,
+ * preserves `reason`, `isPremium`, `canUpgradeToResolve`, `dailyResetAt`,
+ * `nextRefillAt`, and daily usage counters. For legacy plain-string 402
+ * responses, infers `reason` and `canUpgradeToResolve` safely so daily-cap
+ * blocks never advertise an upgrade link.
+ */
+export const parseCreditError = (err, fallback = 'Credit limit reached.') => {
+  if (!err) return null
+  const status = err?.response?.status ?? err?.status ?? null
+  if (status !== 402) return null
+
+  const data = err?.response?.data
+  const detail = data && typeof data === 'object' ? data.detail : null
+  const structured =
+    detail && typeof detail === 'object' && !Array.isArray(detail)
+      ? detail
+      : data && typeof data === 'object' && typeof data.reason === 'string'
+        ? data
+        : null
+
+  const message = getApiError(err, fallback)
+
+  if (structured) {
+    const reason =
+      typeof structured.reason === 'string' && structured.reason.trim()
+        ? structured.reason.trim()
+        : inferCreditReason(message)
+    const isPremium = Boolean(structured.is_premium)
+    const canUpgradeToResolve =
+      typeof structured.can_upgrade_to_resolve === 'boolean'
+        ? structured.can_upgrade_to_resolve
+        : reason !== 'daily_limit_reached' && !isPremium
+
+    return {
+      status: 402,
+      message,
+      reason,
+      isPremium,
+      canUpgradeToResolve,
+      dailyResetAt: typeof structured.daily_reset_at === 'string' ? structured.daily_reset_at : null,
+      nextRefillAt: typeof structured.next_refill_at === 'string' ? structured.next_refill_at : null,
+      creditsUsedToday:
+        typeof structured.credits_used_today === 'number' ? structured.credits_used_today : null,
+      maxDailyCredits:
+        typeof structured.max_daily_credits === 'number' ? structured.max_daily_credits : null,
+      remainingToday:
+        typeof structured.remaining_today === 'number' ? structured.remaining_today : null,
+      credits: typeof structured.credits === 'number' ? structured.credits : null,
+      cost: typeof structured.cost === 'number' ? structured.cost : null,
+    }
+  }
+
+  const reason = inferCreditReason(message)
+  return {
+    status: 402,
+    message,
+    reason,
+    isPremium: false,
+    canUpgradeToResolve: reason !== 'daily_limit_reached',
+    dailyResetAt: null,
+    nextRefillAt: null,
+    creditsUsedToday: null,
+    maxDailyCredits: null,
+    remainingToday: null,
+    credits: null,
+    cost: null,
+  }
+}
+
 export default getApiError

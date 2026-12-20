@@ -241,11 +241,27 @@ describe('InterviewPage (role-first lobby)', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
   })
 
-  it('renders an inline See plans link on HTTP 402 without a duplicate notice', async () => {
+  it('renders daily-cap reset notice with zero-credit links and omits See plans on daily-cap 402', async () => {
     const user = userEvent.setup()
+    const resetAt = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()
     const state = baseState({
       join: vi.fn().mockRejectedValue({
-        response: { status: 402, data: { detail: 'Daily usage limit reached (20/20 credits used today).' } },
+        response: {
+          status: 402,
+          data: {
+            detail: {
+              message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+              reason: 'daily_limit_reached',
+              is_premium: false,
+              can_upgrade_to_resolve: false,
+              daily_reset_at: resetAt,
+              next_refill_at: '2026-12-27T00:00:00Z',
+              credits_used_today: 20,
+              max_daily_credits: 20,
+              remaining_today: 0,
+            },
+          },
+        },
       }),
     })
     useLiveInterview.mockReturnValue(state)
@@ -254,10 +270,73 @@ describe('InterviewPage (role-first lobby)', () => {
     await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Daily usage limit reached (20/20 credits used today).')
-    expect(screen.getAllByText('Daily usage limit reached (20/20 credits used today).')).toHaveLength(1)
+    expect(alert).toHaveTextContent('Daily usage limit reached')
+    expect(alert).toHaveTextContent(/20 of 20 daily credits today/i)
+    expect(alert).toHaveTextContent(/resets at/i)
+    expect(within(alert).getByRole('link', { name: /review resume \(0 credits\)/i })).toHaveAttribute(
+      'href',
+      '/student/profile'
+    )
+    expect(within(alert).getByRole('link', { name: /browse jobs/i })).toHaveAttribute('href', '/jobs')
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start the interview' })).toBeDisabled()
+  })
+
+  it('renders an inline See plans link for Free Student insufficient credits on HTTP 402', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: {
+          status: 402,
+          data: {
+            detail: {
+              message: 'Insufficient credits. Need 10, have 5.',
+              reason: 'insufficient_credits',
+              is_premium: false,
+              can_upgrade_to_resolve: true,
+              next_refill_at: '2026-12-27T00:00:00Z',
+            },
+          },
+        },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Insufficient credits. Need 10, have 5.')
     const link = within(alert).getByRole('link', { name: 'See plans' })
     expect(link).toHaveAttribute('href', '/dashboard/upgrade')
+  })
+
+  it('omits See plans for Practice Pro insufficient credits on HTTP 402', async () => {
+    const user = userEvent.setup()
+    const state = baseState({
+      join: vi.fn().mockRejectedValue({
+        response: {
+          status: 402,
+          data: {
+            detail: {
+              message: 'Insufficient credits. Need 10, have 5.',
+              reason: 'insufficient_credits',
+              is_premium: true,
+              can_upgrade_to_resolve: false,
+              next_refill_at: '2026-12-27T00:00:00Z',
+            },
+          },
+        },
+      }),
+    })
+    useLiveInterview.mockReturnValue(state)
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Start the interview' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/practice pro is active/i)
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
   })
 
   it('omits the See plans link on non-402 join errors', async () => {

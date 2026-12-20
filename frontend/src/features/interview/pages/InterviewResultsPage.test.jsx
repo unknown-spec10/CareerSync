@@ -175,6 +175,41 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(link).toHaveAttribute('href', '/dashboard/upgrade')
   })
 
+  it('omits See plans on daily-cap and Practice Pro HTTP 402 responses', async () => {
+    const user = userEvent.setup()
+    api.post.mockRejectedValueOnce({
+      response: {
+        status: 402,
+        data: {
+          detail: {
+            message: 'Daily usage limit reached (20/20 credits used today). Remaining today: 0',
+            reason: 'daily_limit_reached',
+            is_premium: false,
+            can_upgrade_to_resolve: false,
+            daily_reset_at: '2026-12-21T00:00:00Z',
+            credits_used_today: 20,
+            max_daily_credits: 20,
+            remaining_today: 0,
+          },
+        },
+      },
+    })
+    render(
+      <MemoryRouter initialEntries={['/dashboard/interview/results/sess-9']}>
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'EVALUATING_STUB' }))
+    await user.click(await screen.findByRole('button', { name: 'Create Learning Path' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/daily usage limit reached/i)
+    expect(within(alert).queryByRole('link', { name: 'See plans' })).not.toBeInTheDocument()
+  })
+
   it('navigates to the lobby with pre-filled retry query params when Retry this problem is clicked', async () => {
     const user = userEvent.setup()
     stub.payload = {

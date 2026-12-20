@@ -6,9 +6,10 @@ import { loadCredits } from '../../../shared/api/queries'
 import { CACHE_KEYS, invalidate, useCachedQuery } from '../../../shared/hooks/useCachedQuery'
 import Drawer from '../../../shared/components/Drawer'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import { logApiFailure } from '../../../shared/utils/apiRetry'
 
 const TARGET_ROLES = [
@@ -56,7 +57,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   const [selectedJobId, setSelectedJobId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
-  const [isCreditError, setIsCreditError] = useState(false)
+  const [creditError, setCreditError] = useState(null)
   const submitInFlightRef = useRef(false)
   const idempotencyKeyRef = useRef(null)
 
@@ -67,7 +68,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   // Reset transient error/input state and idempotency key whenever the drawer closes or reopens.
   useEffect(() => {
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
     setSkillInput('')
     idempotencyKeyRef.current = null
   }, [isOpen])
@@ -150,14 +151,14 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
     setFocusSkills((prev) => [...prev, cleaned])
     setSkillInput('')
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
     idempotencyKeyRef.current = null
   }
 
   const removeSkill = (skillToRemove) => {
     setFocusSkills((prev) => prev.filter((s) => s !== skillToRemove))
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
     idempotencyKeyRef.current = null
   }
 
@@ -173,21 +174,21 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
   const handleModeChange = (nextMode) => {
     setMode(nextMode)
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
     idempotencyKeyRef.current = null
   }
 
   const handleSelectJob = (jobId) => {
     setSelectedJobId(jobId)
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
     idempotencyKeyRef.current = null
   }
 
   const handleSubmit = async () => {
     if (submitInFlightRef.current) return
     setSubmitError('')
-    setIsCreditError(false)
+    setCreditError(null)
 
     let requestBody
     if (mode === 'job') {
@@ -241,9 +242,16 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
       }
     } catch (err) {
       logApiFailure('Failed to generate standalone learning path:', err)
-      const status = err?.response?.status ?? null
-      setIsCreditError(status === 402)
-      setSubmitError(getApiError(err, 'Could not generate your learning path right now.'))
+      const parsedCreditError = parseCreditError(
+        err,
+        'Could not generate your learning path right now.'
+      )
+      setCreditError(parsedCreditError)
+      setSubmitError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(err, 'Could not generate your learning path right now.')
+      )
     } finally {
       submitInFlightRef.current = false
       setSubmitting(false)
@@ -336,7 +344,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                         onClick={() => {
                           setTargetRole(role)
                           setSubmitError('')
-                          setIsCreditError(false)
+                          setCreditError(null)
                           idempotencyKeyRef.current = null
                         }}
                         className={`rounded-pill px-3.5 py-1.5 text-caption font-semibold transition-colors ${
@@ -366,7 +374,7 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
                         onClick={() => {
                           setExperienceLevel(level.value)
                           setSubmitError('')
-                          setIsCreditError(false)
+                          setCreditError(null)
                           idempotencyKeyRef.current = null
                         }}
                         className={`rounded-card border px-3 py-2 text-caption font-semibold transition-colors ${
@@ -572,12 +580,11 @@ export default function CreateLearningPathDrawer({ isOpen, onClose, applicantId 
             </TabPanel>
           </Tabs>
 
-          {submitError && (
-            <ErrorNotice
-              message={submitError}
-              action={isCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
-            />
-          )}
+          {creditError ? (
+            <CreditLimitNotice error={creditError} onActionClick={onClose} />
+          ) : submitError ? (
+            <ErrorNotice message={submitError} />
+          ) : null}
         </div>
 
         {/* Sticky Drawer Footer */}
