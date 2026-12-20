@@ -100,6 +100,15 @@ def _load_company_snapshots(db: Session, company_id: int | None = None) -> list[
     ]
 
 
+def _load_snapshots_in_session(
+    session_factory: Any, company_id: int | None = None
+) -> list[_CompanySnapshot]:
+    with session_factory() as db:
+        snapshots = _load_company_snapshots(db, company_id=company_id)
+        db.rollback()
+        return snapshots
+
+
 def _record_sync_failure(session_factory: Any, company_id: int, error: str) -> None:
     with session_factory() as db:
         company = db.get(TrackedCompany, company_id)
@@ -303,6 +312,21 @@ def _apply_sync_success(
     return fetched, upserted, deactivated
 
 
+def _commit_company_sync(
+    session_factory: Any,
+    company_id: int,
+    jobs: list[NormalizedJob],
+    sync_started_at: Any,
+) -> tuple[int, int, int]:
+    with session_factory() as db:
+        company = db.get(TrackedCompany, company_id)
+        if company is None:
+            raise RuntimeError("Tracked company no longer exists")
+        fetched, upserted, deactivated = _apply_sync_success(db, company, jobs, sync_started_at)
+        db.commit()
+        return fetched, upserted, deactivated
+
+
 async def _fetch_all(
     snapshots: list[_CompanySnapshot],
     client: Any,
@@ -348,9 +372,7 @@ async def sync_all_companies(
     if not _sync_lock.acquire(blocking=False):
         raise SyncInProgressError("An external job sync is already in progress")
     try:
-        with session_factory() as db:
-            snapshots = _load_company_snapshots(db, company_id=company_id)
-            db.rollback()
+        snapshots = await asyncio.to_thread(_load_snapshots_in_session, session_factory, company_id)
         if not snapshots:
             return []
 
@@ -375,7 +397,12 @@ async def sync_all_companies(
                 result.status = "error"
                 result.errors.append(error or "fetch failed")
                 try:
-                    _record_sync_failure(session_factory, snapshot.id, error or "fetch failed")
+                    await asyncio.to_thread(
+                        _record_sync_failure,
+                        session_factory,
+                        snapshot.id,
+                        error or "fetch failed",
+                    )
                 except Exception:  # noqa: BLE001 - never abort the remaining companies
                     logger.exception("Failed to record sync error for company %s", snapshot.id)
                 results.append(result)
@@ -383,14 +410,13 @@ async def sync_all_companies(
 
             sync_started_at = utcnow()
             try:
-                with session_factory() as db:
-                    company = db.get(TrackedCompany, snapshot.id)
-                    if company is None:
-                        raise RuntimeError("Tracked company no longer exists")
-                    fetched, upserted, deactivated = _apply_sync_success(
-                        db, company, jobs, sync_started_at
-                    )
-                    db.commit()
+                fetched, upserted, deactivated = await asyncio.to_thread(
+                    _commit_company_sync,
+                    session_factory,
+                    snapshot.id,
+                    jobs,
+                    sync_started_at,
+                )
                 result.fetched = fetched
                 result.upserted = upserted
                 result.deactivated = deactivated
@@ -400,8 +426,11 @@ async def sync_all_companies(
                 result.status = "error"
                 result.errors.append(f"database error: {type(exc).__name__}")
                 try:
-                    _record_sync_failure(
-                        session_factory, snapshot.id, f"database error: {type(exc).__name__}"
+                    await asyncio.to_thread(
+                        _record_sync_failure,
+                        session_factory,
+                        snapshot.id,
+                        f"database error: {type(exc).__name__}",
                     )
                 except Exception:  # noqa: BLE001
                     logger.exception("Failed to record sync error for company %s", snapshot.id)
