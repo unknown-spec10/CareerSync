@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
@@ -10,7 +10,9 @@ import Evaluating from '../components/Evaluating'
 
 export default function InterviewResultsPage() {
   const { sessionId } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  const routeMode = typeof location.state?.mode === 'string' ? location.state.mode : null
   const [debrief, setDebrief] = useState(null)
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
@@ -35,6 +37,8 @@ export default function InterviewResultsPage() {
 
   const onReady = useCallback((d) => setDebrief(d), [])
 
+  const sessionMode = routeMode || null
+
   const createLearningPath = async () => {
     setLearningBusy(true)
     setLearningError('')
@@ -57,7 +61,7 @@ export default function InterviewResultsPage() {
   }
 
   if (!debrief) {
-    return <Evaluating sid={sessionId} onReady={onReady} />
+    return <Evaluating sid={sessionId} mode={sessionMode} onReady={onReady} />
   }
 
   // All debrief actions live in one header row: Download and AI Guru as

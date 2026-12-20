@@ -10,7 +10,7 @@ import CopilotPanel from './CopilotPanel'
 import InterviewerPanel from './InterviewerPanel'
 import ScratchpadPane from './ScratchpadPane'
 import Statement from './Statement'
-import { LANGS } from '../utils/interviewConfig'
+import { LANGS, VALID_MODES } from '../utils/interviewConfig'
 
 // Monaco is ~4.5 MB. The workspace page chunk is already lazy, but a static
 // import here would drag the editor into it for every session, including the
@@ -267,8 +267,13 @@ function PaneResizeControls({
   )
 }
 
-function InterviewWorkspaceSkeleton({ blurred = false }) {
+function InterviewWorkspaceSkeleton({ blurred = false, mode = null }) {
   const pulse = blurred ? '' : 'animate-pulse'
+  const knownMode = typeof mode === 'string' && VALID_MODES.has(mode) ? mode : null
+  const isDiscussion = knownMode === 'discussion'
+  const isBehavioral = knownMode === 'behavioral'
+  const isCoding = knownMode === 'coding'
+  const isNonCoding = isDiscussion || isBehavioral
   return (
     <div
       aria-hidden="true"
@@ -305,9 +310,26 @@ function InterviewWorkspaceSkeleton({ blurred = false }) {
             <span className="h-full px-xs border-b-2 border-primary flex items-center font-body text-body text-ink">
               Problem Statement
             </span>
-            <span className="h-full px-xs border-b-2 border-transparent flex items-center font-body text-body text-ink-muted">
-              Code Editor
-            </span>
+            {isCoding && (
+              <span className="h-full px-xs border-b-2 border-transparent flex items-center font-body text-body text-ink-muted">
+                Code Editor
+              </span>
+            )}
+            {isNonCoding && (
+              <span className="h-full px-xs border-b-2 border-transparent flex items-center font-body text-body text-ink-muted">
+                Scratchpad
+              </span>
+            )}
+            {isDiscussion && (
+              <span className="h-full px-xs border-b-2 border-transparent flex items-center font-body text-body text-ink-muted">
+                Whiteboard
+              </span>
+            )}
+            {!knownMode && (
+              <span className="h-full px-xs border-b-2 border-transparent flex items-center">
+                <span className={`h-4 w-24 rounded bg-surface-sunken ${pulse}`} />
+              </span>
+            )}
           </div>
           <div className="flex-1 min-h-0 p-lg flex flex-col gap-lg overflow-hidden">
             <div className="flex flex-col gap-sm">
@@ -330,13 +352,20 @@ function InterviewWorkspaceSkeleton({ blurred = false }) {
         </section>
 
         <aside className="flex-1 flex flex-col min-h-0 overflow-hidden bg-surface-raised min-w-0">
-          <div className="h-10 shrink-0 border-b border-hairline px-sm grid grid-cols-2">
+          <div className={`h-10 shrink-0 border-b border-hairline px-sm grid ${isNonCoding ? 'grid-cols-1' : 'grid-cols-2'}`}>
             <span className="h-full border-b-2 border-primary flex items-center justify-center font-body text-body text-ink">
               Interviewer
             </span>
-            <span className="h-full border-b-2 border-transparent flex items-center justify-center font-body text-body text-ink-muted">
-              AI Assistant
-            </span>
+            {isCoding && (
+              <span className="h-full border-b-2 border-transparent flex items-center justify-center font-body text-body text-ink-muted">
+                AI Assistant
+              </span>
+            )}
+            {!knownMode && (
+              <span className="h-full border-b-2 border-transparent flex items-center justify-center">
+                <span className={`h-4 w-24 rounded bg-surface-sunken ${pulse}`} />
+              </span>
+            )}
           </div>
           <div className="flex-1 min-h-0 p-md flex flex-col gap-md overflow-hidden">
             <div className="flex items-start gap-sm">
@@ -589,6 +618,13 @@ export default function Interview({
   )
 
   if (!isReadyWorkspace) {
+    const rawSkeletonMode = iv.session
+      ? iv.session.mode || iv.session.problem?.mode || iv.mode
+      : null
+    const skeletonMode =
+      typeof rawSkeletonMode === 'string' && VALID_MODES.has(rawSkeletonMode)
+        ? rawSkeletonMode
+        : null
     return (
       <div
         className="h-full overflow-hidden flex flex-col bg-canvas relative"
@@ -603,7 +639,7 @@ export default function Interview({
           </span>
         )}
 
-        <InterviewWorkspaceSkeleton blurred={!isLoading} />
+        <InterviewWorkspaceSkeleton blurred={!isLoading} mode={skeletonMode} />
 
         {isError && (
           <div

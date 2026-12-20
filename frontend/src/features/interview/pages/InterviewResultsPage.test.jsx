@@ -10,37 +10,41 @@ vi.mock('../../../shared/api/api', () => ({
 
 // The Evaluating stub hands the page whatever payload the test wants: a coding
 // debrief by default, a discussion debrief with a role when one is set.
-const stub = vi.hoisted(() => ({ payload: null }))
+const stub = vi.hoisted(() => ({ payload: null, lastMode: undefined }))
 
 vi.mock('../components/Evaluating', () => ({
-  default: ({ onReady }) => (
-    <button
-      type="button"
-      onClick={() =>
-        onReady(stub.payload || {
-          session_id: 'sess-9',
-          status: 'READY',
-          problem: {
-            id: 'lru-cache',
-            title: 'Design an LRU Cache',
-            difficulty: 'medium',
-            mode: 'coding',
-          },
-          executive_summary: 'Done.',
-          rubric: {
-            problem_solving: { score: 4, max: 5, summary: 'Sound.' },
-            code_quality: { score: 4, max: 5, summary: 'Clean.' },
-            communication: { score: 4, max: 5, summary: 'Clear.' },
-            ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
-          },
-          key_moments: [],
-          study_plan: [],
-        })
-      }
-    >
-      EVALUATING_STUB
-    </button>
-  ),
+  default: ({ mode, onReady }) => {
+    stub.lastMode = mode
+    return (
+      <button
+        type="button"
+        data-mode={mode ?? ''}
+        onClick={() =>
+          onReady(stub.payload || {
+            session_id: 'sess-9',
+            status: 'READY',
+            problem: {
+              id: 'lru-cache',
+              title: 'Design an LRU Cache',
+              difficulty: 'medium',
+              mode: 'coding',
+            },
+            executive_summary: 'Done.',
+            rubric: {
+              problem_solving: { score: 4, max: 5, summary: 'Sound.' },
+              code_quality: { score: 4, max: 5, summary: 'Clean.' },
+              communication: { score: 4, max: 5, summary: 'Clear.' },
+              ai_collaboration: { score: 4, max: 5, summary: 'Verified usage.' },
+            },
+            key_moments: [],
+            study_plan: [],
+          })
+        }
+      >
+        EVALUATING_STUB
+      </button>
+    )
+  },
 }))
 
 import api from '../../../shared/api/api'
@@ -49,6 +53,7 @@ import InterviewResultsPage from './InterviewResultsPage'
 beforeEach(() => {
   vi.clearAllMocks()
   stub.payload = null
+  stub.lastMode = undefined
   api.get.mockImplementation((url) => {
     if (String(url).startsWith('/api/learning-paths/by-session/')) {
       return Promise.resolve({ data: { path_id: null } })
@@ -291,5 +296,25 @@ describe('InterviewResultsPage (live debrief)', () => {
     expect(screen.queryByRole('button', { name: 'Retry this problem' })).not.toBeInTheDocument()
     expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
     expect(api.get).toHaveBeenCalledWith('/api/learning-paths/by-session/sess-9')
+  })
+
+  it('forwards location.state.mode to Evaluating immediately while debrief loads', async () => {
+    const { unmount } = render(
+      <MemoryRouter
+        initialEntries={[
+          { pathname: '/dashboard/interview/results/sess-12', state: { mode: 'behavioral' } },
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/interview/results/:sessionId" element={<InterviewResultsPage />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const evalButton = await screen.findByRole('button', { name: 'EVALUATING_STUB' })
+    expect(evalButton).toHaveAttribute('data-mode', 'behavioral')
+    expect(stub.lastMode).toBe('behavioral')
+    expect(api.get).not.toHaveBeenCalledWith('/api/live-interview/history')
+    unmount()
   })
 })
