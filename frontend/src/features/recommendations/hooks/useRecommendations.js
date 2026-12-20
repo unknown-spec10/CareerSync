@@ -6,7 +6,7 @@ import {
   loadStudentProfile,
 } from '../../../shared/api/queries'
 import secureStorage from '../../../shared/utils/secureStorage'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import { normalizeMatchScore } from '../../../shared/utils/skillMatch'
 import {
   useCachedQuery,
@@ -298,13 +298,15 @@ export function useRecommendations({ enabled, toast, savedOnly = false }) {
         setShowBypassModal(true)
         toast.info('Recommendations are in cooldown. Spend credits to refresh now!')
       } else if (status === 402) {
+        const creditError = parseCreditError(err, 'Upgrade or wait for refill.')
+        const detailMessage = creditError?.message || getApiError(err, 'Upgrade or wait for refill.')
         toast.error(
-          `Insufficient credits: ${data?.detail || 'Upgrade or wait for refill.'}`,
+          detailMessage,
           undefined,
-          { status: 402 }
+          { status: 402, creditError }
         )
       } else {
-        const detail = data?.detail || err.message || 'Failed to regenerate recommendations'
+        const detail = getApiError(err, err.message || 'Failed to regenerate recommendations')
         toast.error(detail)
       }
     } finally {

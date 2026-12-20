@@ -47,7 +47,13 @@ from sqlalchemy.exc import IntegrityError
 # ``settings`` is the shared config object discovery's ``get_youtube_keys``
 # reads (YOUTUBE_DATA_API_KEY); tests patch it as ``gen_mod.settings``.
 from ..config import CREDIT_CONFIG, settings  # noqa: F401
-from ..core.credit_service import CreditService, commit_credits
+from ..core.credit_service import (
+    CreditService,
+    InsufficientCreditsError,
+    build_credit_error_payload,
+    commit_credits,
+    credit_error_detail,
+)
 from ..core.role_taxonomy import DEFAULT_ROLE, resolve_role
 from ..core.time import utcnow
 from ..db import (
@@ -87,12 +93,28 @@ from .prompts import (
 logger = logging.getLogger(__name__)
 
 
+class CreditEligibilityError(ValueError):
+    """Raised when credit eligibility or daily generation limits block a learning path.
+
+    Subclasses ``ValueError`` for backward compatibility with callers/tests while
+    carrying the structured 402 payload for HTTP routes.
+    """
+
+    def __init__(self, message: str, *, payload: dict[str, Any] | str):
+        self.payload = payload
+        super().__init__(message)
+
+
 class CreditChargeFailed(RuntimeError):
     """Raised when a generated learning path could not be charged for.
 
     The path is removed before this is raised, so the caller sees a failed request rather
     than a delivered artefact that cost nothing. The route maps it to 402.
     """
+
+    def __init__(self, message: str, *, payload: dict[str, Any] | None = None):
+        self.payload = payload
+        super().__init__(message)
 
 
 class InvalidGeneratedPath(ValueError):
@@ -509,10 +531,10 @@ def _compute_missing_job_skills(job: Job, applicant: Applicant) -> list[str]:
 def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
     """Enforce credit eligibility and 24-hour generation cap before external calls."""
     credit_service = CreditService(db)
-    eligible, msg, _ctx = credit_service.check_eligibility(applicant_id, "learning_path_generation")
+    eligible, msg, ctx = credit_service.check_eligibility(applicant_id, "learning_path_generation")
     commit_credits(db, context=f"learning path eligibility for applicant {applicant_id}")
     if not eligible:
-        raise ValueError(msg)
+        raise CreditEligibilityError(msg, payload=credit_error_detail(msg, ctx))
 
     limit_cutoff = utcnow() - datetime.timedelta(hours=24)
     daily_gen_count = (
@@ -535,9 +557,15 @@ def _check_eligibility_and_daily_limit(db, applicant_id: int) -> None:
     daily_limit = int(config_limit.value) if config_limit else 2
 
     if daily_gen_count >= daily_limit:
-        raise ValueError(
-            f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
+        limit_msg = f"Daily limit reached. You can only generate up to {daily_limit} learning paths per day."
+        account = credit_service.get_or_create_account(applicant_id)
+        payload = build_credit_error_payload(
+            message=limit_msg,
+            reason="daily_limit_reached",
+            account=account,
+            cost=_learning_path_cost(db),
         )
+        raise CreditEligibilityError(limit_msg, payload=payload)
 
 
 def _learning_path_cost(db) -> int:
@@ -586,8 +614,10 @@ def _charge_and_compensate_path(
         except Exception:
             db.rollback()
             logger.exception("Could not remove learning path %s after a failed charge", path_row.id)
+        payload = e.payload if isinstance(e, InsufficientCreditsError) and e.payload else None
         raise CreditChargeFailed(
-            "Could not charge credits for this learning path. Please try again."
+            "Could not charge credits for this learning path. Please try again.",
+            payload=payload,
         ) from e
 
 

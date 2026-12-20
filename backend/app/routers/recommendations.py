@@ -555,7 +555,12 @@ async def generate_recommendations_for_applicant(
     (applicants who applied to their jobs) does **not** extend to this route — it spends
     the applicant's credits and rewrites their rows.
     """
-    from ..core.credit_service import CreditService, InsufficientCreditsError, commit_credits
+    from ..core.credit_service import (
+        CreditService,
+        InsufficientCreditsError,
+        commit_credits,
+        credit_error_detail,
+    )
 
     # Snapshot plain scalar attributes on the event loop without triggering any
     # lazy SQL load on the request session if `current_user` is expired.
@@ -687,7 +692,7 @@ async def generate_recommendations_for_applicant(
                 # `reserve_attempt` / `settle_attempt` / `release_attempt` own the spend and
                 # the compensating refund.
                 credit_service = CreditService(worker_db)
-                eligible, msg, _context = credit_service.check_eligibility(
+                eligible, msg, context = credit_service.check_eligibility(
                     applicant_id, "recommendation_refresh", custom_cost=cost
                 )
                 # Eligibility may have staged writes (account/stats creation, a due
@@ -697,7 +702,7 @@ async def generate_recommendations_for_applicant(
                     worker_db, context=f"recommendation eligibility for applicant {applicant_id}"
                 )
                 if not eligible:
-                    raise HTTPException(status_code=402, detail=msg)
+                    raise HTTPException(status_code=402, detail=credit_error_detail(msg, context))
 
                 try:
                     _transaction, spend_id = credit_service.reserve_attempt(
@@ -708,13 +713,14 @@ async def generate_recommendations_for_applicant(
                         reference_id=applicant_id,
                         reference_type="recommendation_refresh",
                     )
-                except InsufficientCreditsError:
+                except InsufficientCreditsError as exc:
                     # Race: the balance dropped between the eligibility check and the
                     # atomic spend — answer with the proper 402, not a 500.
                     raise HTTPException(
                         status_code=402,
-                        detail=f"Insufficient credits. Need {cost} credits to bypass the cooldown.",
-                    )
+                        detail=exc.payload
+                        or f"Insufficient credits. Need {cost} credits to bypass the cooldown.",
+                    ) from exc
                 return None, spend_id, cost
             finally:
                 worker_db.close()

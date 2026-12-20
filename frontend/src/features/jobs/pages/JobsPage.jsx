@@ -103,14 +103,25 @@ export default function JobsPage() {
   // error into inline dialog state while the dialog is open; every other toast
   // still goes through the shared queue untouched.
   const [bypassError, setBypassError] = useState('')
-  const [bypassIsCreditError, setBypassIsCreditError] = useState(false)
+  const [bypassCreditError, setBypassCreditError] = useState(null)
   const bypassOpenRef = useRef(false)
   const recommendationsToast = {
     ...toast,
     error: (message, duration, meta) => {
       if (bypassOpenRef.current) {
         setBypassError(String(message ?? ''))
-        setBypassIsCreditError(Boolean(meta?.status === 402))
+        setBypassCreditError(
+          meta?.creditError ??
+            (meta?.status === 402
+              ? {
+                  status: 402,
+                  message: String(message ?? ''),
+                  reason: 'insufficient_credits',
+                  isPremium: false,
+                  canUpgradeToResolve: true,
+                }
+              : null)
+        )
         return undefined
       }
       return toast.error(message, duration)
@@ -341,7 +352,7 @@ export default function JobsPage() {
   // place and never closes the dialog, so the user can read it and decide.
   const runRecommendations = (bypass) => {
     setBypassError('')
-    setBypassIsCreditError(false)
+    setBypassCreditError(null)
     return handleRecomputeRecommendations(bypass)
   }
 
@@ -1733,7 +1744,7 @@ export default function JobsPage() {
             open={showBypassModal}
             onClose={() => {
               setBypassError('')
-              setBypassIsCreditError(false)
+              setBypassCreditError(null)
               setShowBypassModal(false)
             }}
             cooldownExpiresAt={cooldownExpiresAt}
@@ -1743,7 +1754,7 @@ export default function JobsPage() {
             recalcLoading={recalcLoading}
             onConfirmBypass={() => runRecommendations(true)}
             error={bypassError}
-            isCreditError={bypassIsCreditError}
+            creditError={bypassCreditError}
           />
         </Suspense>
       )}
