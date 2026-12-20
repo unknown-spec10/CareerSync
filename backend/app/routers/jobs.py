@@ -31,6 +31,7 @@ from ..db import (
 )
 from ..db.helpers import escape_like, latest_applicant_for_user
 from ..services.job_alerts import MAX_SKILL_FILTERS, build_job_filter_clauses
+from .deps import serialize_tracked_job_application
 
 logger = logging.getLogger(__name__)
 
@@ -556,18 +557,9 @@ def _get_job_detail_payload(job_id: int, db: Session, current_user) -> dict:
                 "status": rec.status if rec else None,
             }
 
-    app_payload = None
-    if application is not None:
-        app_payload = {
-            "id": application.id,
-            "application_id": application.id,
-            "job_id": application.job_id,
-            "status": application.status,
-            "notes": application.notes,
-            "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
-            "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-            "updated_at": application.updated_at.isoformat() if application.updated_at else None,
-        }
+    app_payload = (
+        serialize_tracked_job_application(application) if application is not None else None
+    )
 
     locations = (
         list(external.locations or [])
@@ -714,16 +706,7 @@ def track_external_job_click(
     db.refresh(application)
     return {
         "apply_url": external.apply_url,
-        "application": {
-            "id": application.id,
-            "application_id": application.id,
-            "job_id": application.job_id,
-            "status": application.status,
-            "notes": application.notes,
-            "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
-            "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-            "updated_at": application.updated_at.isoformat() if application.updated_at else None,
-        },
+        "application": serialize_tracked_job_application(application),
     }
 
 

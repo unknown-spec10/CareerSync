@@ -58,7 +58,12 @@ from ..schemas import (
     StudentProfileUpdateRequest,
 )
 from .auth.session import clean_profile_text
-from .deps import DATA_ROOT, authorize_applicant_access, rate_limit
+from .deps import (
+    DATA_ROOT,
+    authorize_applicant_access,
+    rate_limit,
+    serialize_tracked_job_application,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1281,16 +1286,7 @@ def upsert_external_job_application(
         db.rollback()
         raise
     db.refresh(application)
-    return {
-        "id": application.id,
-        "application_id": application.id,
-        "job_id": application.job_id,
-        "status": application.status,
-        "notes": application.notes,
-        "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
-        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
-        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
-    }
+    return serialize_tracked_job_application(application)
 
 
 @router.patch("/api/student/applications/{application_id}/status")
