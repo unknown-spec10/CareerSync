@@ -74,12 +74,12 @@ def change_password(
 
     # Update password
     new_hash = get_password_hash(new_password)
-    setattr(user, "password_hash", new_hash)
+    user.password_hash = new_hash
     # Provider-created accounts hold no password; setting one makes the account
     # signable-in both ways from now on.
-    setattr(user, "login_method", "password")
+    user.login_method = "password"
     # Revoke all existing JWTs for this account (tokens issued before now die).
-    setattr(user, "password_changed_at", utcnow())
+    user.password_changed_at = utcnow()
     db.commit()
     _clear_code_attempts(db, attempt_key)
 
@@ -136,8 +136,8 @@ def forgot_password(
         # 6-digit code in the same hour would otherwise collide. Store a
         # composite like verification does; reset compares the prefix only.
         reset_secret = f"{reset_code}-{secrets.token_hex(3)}"
-        setattr(user, "password_reset_token", reset_secret)
-        setattr(user, "password_reset_expires", reset_expires)
+        user.password_reset_token = reset_secret
+        user.password_reset_expires = reset_expires
         db.commit()
 
         # Send email with reset code
@@ -210,8 +210,8 @@ def reset_password(
         # against THIS account invalidates the live code (a resend is required).
         if _code_attempts_exceeded(db, account_key):
             if user is not None and getattr(user, "password_reset_token", None):
-                setattr(user, "password_reset_token", None)
-                setattr(user, "password_reset_expires", None)
+                user.password_reset_token = None
+                user.password_reset_expires = None
                 db.commit()
             raise HTTPException(
                 status_code=429, detail="Too many incorrect attempts. Request a new reset code."
@@ -250,14 +250,14 @@ def reset_password(
         if len(new_password) < 8:
             raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
 
-        # Update password (use setattr to avoid type checker issues)
-        setattr(user, "password_hash", get_password_hash(new_password))
+        # Update password
+        user.password_hash = get_password_hash(new_password)
         # A provider-created account that resets its password becomes password-capable.
-        setattr(user, "login_method", "password")
-        setattr(user, "password_reset_token", None)
-        setattr(user, "password_reset_expires", None)
+        user.login_method = "password"
+        user.password_reset_token = None
+        user.password_reset_expires = None
         # Revoke all existing JWTs for this account (tokens issued before now die).
-        setattr(user, "password_changed_at", utcnow())
+        user.password_changed_at = utcnow()
         db.commit()
         _clear_code_attempts(db, attempt_key)
         _clear_code_attempts(db, account_key)
