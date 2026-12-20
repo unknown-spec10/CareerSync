@@ -437,7 +437,7 @@ def create_external_job_application(
 def generate_cover_letter(
     payload: CoverLetterGenerateRequest,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(require_role("student")),
+    current_user: Annotated[User, Depends(require_role("student"))],
 ):
     """Generate a tailored AI cover letter from the student's parsed resume and target role."""
     applicant = latest_applicant_for_user(db, current_user.id)
