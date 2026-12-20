@@ -62,10 +62,22 @@ const FORBIDDEN_PATTERNS = [
   },
 ]
 
+function resolveEntryKey(manifest, entryKey) {
+  if (manifest[entryKey]) return entryKey
+  // Vite may emit a hoisted dynamic entry under an underscore-prefixed key
+  // (e.g. `_JobsPage-<hash>.js`) while keeping its route `name`.
+  const base = path.basename(entryKey).replace(/\.(jsx|js)$/, '')
+  const match = Object.entries(manifest).find(
+    ([, entry]) => entry?.isDynamicEntry && entry?.name === base
+  )
+  return match ? match[0] : entryKey
+}
+
 function staticImportClosure(manifest, entryKey) {
-  expect(manifest[entryKey], `manifest is missing expected entry "${entryKey}"`).toBeDefined()
+  const startKey = resolveEntryKey(manifest, entryKey)
+  expect(manifest[startKey], `manifest is missing expected entry "${entryKey}"`).toBeDefined()
   const visited = new Set()
-  const stack = [entryKey]
+  const stack = [startKey]
   while (stack.length > 0) {
     const key = stack.pop()
     if (visited.has(key)) continue

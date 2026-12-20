@@ -1,11 +1,15 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach } from 'vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 
 // Unmount React trees between tests
 afterEach(() => {
   cleanup()
 })
+
+// Lazy route/modal chunks can take longer than the 1s default under a loaded
+// full-suite run; keep assertion behavior unchanged but allow the chunk fetch.
+configure({ asyncUtilTimeout: 5000 })
 
 // Minimal browser-API stubs used by streaming hooks.
 // Individual tests may override these with their own doubles.

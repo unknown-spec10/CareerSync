@@ -489,6 +489,8 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   icons used anywhere in the app share one eager `vendor-icons` chunk (an icon used only on a
   lazy route is still fetched when a public route needs any icon), and `shared-ui` groups
   non-denylisted shared components; keep heavy new shared components in the denylist or lazy.
+  Measured local production manifest on 2026-12-20: `vendor-icons` **46,156 B** raw and
+  `shared-ui` **36,153 B** raw.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
