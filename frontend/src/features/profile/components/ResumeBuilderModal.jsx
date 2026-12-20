@@ -15,10 +15,12 @@ import {
 } from 'lucide-react'
 import { getApiError } from '../../../shared/utils/apiError'
 import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
 import { requestResumePreview } from '../hooks/useResumeLibrary'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { PDF_TEMPLATES, RESUME_SECTION_META, isStarterTemplateSummary } from '../utils/resumeTemplates'
 import {
   buildResumePayload,
@@ -88,11 +90,44 @@ export default function ResumeBuilderModal({
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [previewDirty, setPreviewDirty] = useState(false)
+  const [liveStatusMessage, setLiveStatusMessage] = useState('')
 
   const initialTailoringRef = useRef(tailoring)
   const previewUrlRef = useRef('')
+  const previewDirtyRef = useRef(false)
   const previewRequestSeqRef = useRef(0)
   const prevOpenRef = useRef(false)
+  const bulletInputRefs = useRef(new Map())
+  const addBulletButtonRefs = useRef(new Map())
+  const pendingBulletFocusRef = useRef(null)
+
+  const setBulletInputRef = useCallback((entryKey, bulletIdx) => (el) => {
+    const key = `${entryKey}:${bulletIdx}`
+    if (el) {
+      bulletInputRefs.current.set(key, el)
+    } else {
+      bulletInputRefs.current.delete(key)
+    }
+  }, [])
+
+  const setAddBulletButtonRef = useCallback((entryKey) => (el) => {
+    if (el) {
+      addBulletButtonRefs.current.set(entryKey, el)
+    } else {
+      addBulletButtonRefs.current.delete(entryKey)
+    }
+  }, [])
+
+  useEffect(() => {
+    const target = pendingBulletFocusRef.current
+    if (!target) return
+    pendingBulletFocusRef.current = null
+    if (target.type === 'bullet') {
+      bulletInputRefs.current.get(`${target.entryKey}:${target.bulletIdx}`)?.focus()
+    } else if (target.type === 'add') {
+      addBulletButtonRefs.current.get(target.entryKey)?.focus()
+    }
+  }, [tailoring])
 
   const revokePreviewUrl = useCallback(() => {
     if (previewUrlRef.current) {
@@ -111,11 +146,14 @@ export default function ResumeBuilderModal({
     if (!isOpen) {
       if (wasOpen) {
         previewRequestSeqRef.current += 1
+        pendingBulletFocusRef.current = null
         revokePreviewUrl()
         setPreviewPageCount(null)
         setPreviewError('')
         setPreviewLoading(false)
+        previewDirtyRef.current = false
         setPreviewDirty(false)
+        setLiveStatusMessage('')
       }
       return
     }
@@ -131,6 +169,7 @@ export default function ResumeBuilderModal({
         template: 'classic',
       })
       initialTailoringRef.current = initial
+      pendingBulletFocusRef.current = null
       setActiveTab('tailor')
       setTemplate('classic')
       setLabel(defaultLabel || 'Classic ATS Resume')
@@ -147,7 +186,9 @@ export default function ResumeBuilderModal({
       setPreviewPageCount(null)
       setPreviewError('')
       setPreviewLoading(false)
+      previewDirtyRef.current = false
       setPreviewDirty(false)
+      setLiveStatusMessage('')
     }
   }, [
     isOpen,
@@ -181,16 +222,27 @@ export default function ResumeBuilderModal({
   const latestPayloadRef = useRef(currentPayload)
   latestPayloadRef.current = currentPayload
 
-  const markPreviewDirty = useCallback(() => {
-    if (previewUrlRef.current) {
+  const markPreviewDirty = useCallback((announce = true) => {
+    if (previewUrlRef.current && !previewDirtyRef.current) {
+      previewDirtyRef.current = true
       setPreviewDirty(true)
+      if (announce) {
+        setLiveStatusMessage('Changes made since last preview. Refresh preview to update.')
+      }
+      return true
     }
+    return false
   }, [])
 
   const updateTailoring = useCallback(
-    (updater) => {
+    (updater, { statusMessage = '' } = {}) => {
       setTailoring((prev) => (typeof updater === 'function' ? updater(prev) : updater))
-      markPreviewDirty()
+      const becameDirty = markPreviewDirty(!statusMessage)
+      if (statusMessage) {
+        setLiveStatusMessage(
+          becameDirty ? `${statusMessage} Changes made since last preview.` : statusMessage
+        )
+      }
     },
     [markPreviewDirty]
   )
@@ -215,6 +267,7 @@ export default function ResumeBuilderModal({
     const requestedPayload = currentPayload
     setPreviewLoading(true)
     setPreviewError('')
+    setLiveStatusMessage('Rendering dry-run PDF preview…')
 
     try {
       const previewFn = onPreview || requestResumePreview
@@ -227,25 +280,47 @@ export default function ResumeBuilderModal({
           URL.revokeObjectURL(previewUrlRef.current)
         }
         const nextUrl = URL.createObjectURL(result.blob)
+        const nextPageCount = result.pageCount ?? null
+        const nextPageCountLabel =
+          nextPageCount != null
+            ? `${nextPageCount} ${nextPageCount === 1 ? 'page' : 'pages'}`
+            : null
+        const isStale = requestedPayload !== latestPayloadRef.current
         previewUrlRef.current = nextUrl
         setPreviewUrl(nextUrl)
-        setPreviewPageCount(result.pageCount ?? null)
+        setPreviewPageCount(nextPageCount)
         // If the user edited while this preview was rendering, the URL is
         // already stale: keep the dirty marker instead of clearing it.
-        setPreviewDirty(requestedPayload !== latestPayloadRef.current)
+        previewDirtyRef.current = isStale
+        setPreviewDirty(isStale)
         setPreviewError('')
+        if (isStale) {
+          setLiveStatusMessage(
+            nextPageCountLabel
+              ? `PDF preview ready: ${nextPageCountLabel}. Changes made since last preview.`
+              : 'PDF preview ready. Changes made since last preview.'
+          )
+        } else {
+          setLiveStatusMessage(
+            nextPageCountLabel ? `PDF preview ready: ${nextPageCountLabel}.` : 'PDF preview ready.'
+          )
+        }
       } else {
         setPreviewError(result?.error || 'Could not render PDF preview.')
+        setLiveStatusMessage('')
       }
     } catch (err) {
       if (reqId !== previewRequestSeqRef.current) return
       setPreviewError(getApiError(err, 'Could not render PDF preview.'))
+      setLiveStatusMessage('')
     } finally {
       if (reqId === previewRequestSeqRef.current) {
         setPreviewLoading(false)
       }
     }
   }, [currentPayload, generating, onPreview])
+
+  const previewAction = useBusyAction(previewLoading, { disabled: generating })
 
   const handlePreviewAction = () => {
     setActiveTab('preview')
@@ -272,12 +347,34 @@ export default function ResumeBuilderModal({
     }
   }
 
-  const moveSection = (index, delta) => {
-    updateTailoring((prev) => ({
-      ...prev,
-      sectionOrder: moveArrayItem(prev.sectionOrder, index, delta),
-      sectionOrderCustomized: true,
-    }))
+  const moveSection = (index, delta, sectionLabel) => {
+    const nextIdx = index + delta
+    if (generating || nextIdx < 0 || nextIdx >= tailoring.sectionOrder.length) return
+    const total = tailoring.sectionOrder.length
+    updateTailoring(
+      (prev) => ({
+        ...prev,
+        sectionOrder: moveArrayItem(prev.sectionOrder, index, delta),
+        sectionOrderCustomized: true,
+      }),
+      {
+        statusMessage: `Moved ${sectionLabel} section to position ${nextIdx + 1} of ${total}.`,
+      }
+    )
+  }
+
+  const moveListItem = (stateKey, index, delta, total, itemLabel) => {
+    const nextIdx = index + delta
+    if (generating || nextIdx < 0 || nextIdx >= total) return
+    updateTailoring(
+      (prev) => ({
+        ...prev,
+        [stateKey]: moveArrayItem(prev[stateKey], index, delta),
+      }),
+      {
+        statusMessage: `Moved ${itemLabel} to position ${nextIdx + 1} of ${total}.`,
+      }
+    )
   }
 
   const toggleSectionExpanded = (sectionKey, nextOpen) => {
@@ -391,6 +488,9 @@ export default function ResumeBuilderModal({
         <div className="divide-y divide-hairline">
           {items.map((item, idx) => {
             const titleText = titleFn(item.raw)
+            const entryKey = `${stateKey}:${item._id}`
+            const moveUpDisabled = generating || idx === 0
+            const moveDownDisabled = generating || idx === items.length - 1
             return (
               <div
                 key={item._id}
@@ -427,29 +527,31 @@ export default function ResumeBuilderModal({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: moveArrayItem(prev[stateKey], idx, -1),
-                        }))
-                      }
-                      disabled={generating || idx === 0}
+                      onClick={(event) => {
+                        if (moveUpDisabled) {
+                          event.preventDefault()
+                          return
+                        }
+                        moveListItem(stateKey, idx, -1, items.length, titleText)
+                      }}
+                      aria-disabled={moveUpDisabled ? 'true' : undefined}
                       aria-label={`Move ${titleText} up`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
                     >
                       <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: moveArrayItem(prev[stateKey], idx, 1),
-                        }))
-                      }
-                      disabled={generating || idx === items.length - 1}
+                      onClick={(event) => {
+                        if (moveDownDisabled) {
+                          event.preventDefault()
+                          return
+                        }
+                        moveListItem(stateKey, idx, 1, items.length, titleText)
+                      }}
+                      aria-disabled={moveDownDisabled ? 'true' : undefined}
                       aria-label={`Move ${titleText} down`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
                     >
                       <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -461,6 +563,7 @@ export default function ResumeBuilderModal({
                     {item.bullets.map((bullet, bulletIdx) => (
                       <div key={bulletIdx} className="flex items-center gap-1.5">
                         <input
+                          ref={setBulletInputRef(entryKey, bulletIdx)}
                           type="text"
                           value={bullet}
                           aria-label={`${titleText} bullet ${bulletIdx + 1}`}
@@ -486,19 +589,38 @@ export default function ResumeBuilderModal({
                         />
                         <button
                           type="button"
-                          onClick={() =>
-                            updateTailoring((prev) => ({
-                              ...prev,
-                              [stateKey]: prev[stateKey].map((entry, i) =>
-                                i === idx
-                                  ? {
-                                      ...entry,
-                                      bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
-                                    }
-                                  : entry
-                              ),
-                            }))
-                          }
+                          onClick={() => {
+                            if (generating) return
+                            const remainingLength = item.bullets.length - 1
+                            pendingBulletFocusRef.current =
+                              remainingLength > 0
+                                ? {
+                                    type: 'bullet',
+                                    entryKey,
+                                    bulletIdx: Math.min(bulletIdx, remainingLength - 1),
+                                  }
+                                : { type: 'add', entryKey }
+                            const remainingLabel =
+                              remainingLength === 0
+                                ? 'No bullets remaining.'
+                                : `${remainingLength} ${remainingLength === 1 ? 'bullet' : 'bullets'} remaining.`
+                            updateTailoring(
+                              (prev) => ({
+                                ...prev,
+                                [stateKey]: prev[stateKey].map((entry, i) =>
+                                  i === idx
+                                    ? {
+                                        ...entry,
+                                        bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
+                                      }
+                                    : entry
+                                ),
+                              }),
+                              {
+                                statusMessage: `Removed bullet ${bulletIdx + 1} from ${titleText}. ${remainingLabel}`,
+                              }
+                            )
+                          }}
                           disabled={generating}
                           aria-label={`Remove bullet ${bulletIdx + 1} from ${titleText}`}
                           className="rounded p-1.5 text-ink-muted transition-colors hover:bg-error/10 hover:text-error-ink disabled:opacity-40"
@@ -508,15 +630,28 @@ export default function ResumeBuilderModal({
                       </div>
                     ))}
                     <button
+                      ref={setAddBulletButtonRef(entryKey)}
                       type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: prev[stateKey].map((entry, i) =>
-                            i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
-                          ),
-                        }))
-                      }
+                      onClick={() => {
+                        if (generating) return
+                        const nextBulletIdx = item.bullets.length
+                        pendingBulletFocusRef.current = {
+                          type: 'bullet',
+                          entryKey,
+                          bulletIdx: nextBulletIdx,
+                        }
+                        updateTailoring(
+                          (prev) => ({
+                            ...prev,
+                            [stateKey]: prev[stateKey].map((entry, i) =>
+                              i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
+                            ),
+                          }),
+                          {
+                            statusMessage: `Added bullet ${nextBulletIdx + 1} to ${titleText}.`,
+                          }
+                        )
+                      }}
                       disabled={generating}
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400 disabled:opacity-40"
                     >
@@ -579,34 +714,44 @@ export default function ResumeBuilderModal({
                     </span>
                   </label>
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: moveArrayItem(prev.educationItems, idx, -1),
-                        }))
-                      }
-                      disabled={generating || idx === 0}
-                      aria-label={`Move ${titleText} up`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: moveArrayItem(prev.educationItems, idx, 1),
-                        }))
-                      }
-                      disabled={generating || idx === items.length - 1}
-                      aria-label={`Move ${titleText} down`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    {(() => {
+                      const moveUpDisabled = generating || idx === 0
+                      const moveDownDisabled = generating || idx === items.length - 1
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              if (moveUpDisabled) {
+                                event.preventDefault()
+                                return
+                              }
+                              moveListItem('educationItems', idx, -1, items.length, titleText)
+                            }}
+                            aria-disabled={moveUpDisabled ? 'true' : undefined}
+                            aria-label={`Move ${titleText} up`}
+                            className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              if (moveDownDisabled) {
+                                event.preventDefault()
+                                return
+                              }
+                              moveListItem('educationItems', idx, 1, items.length, titleText)
+                            }}
+                            aria-disabled={moveDownDisabled ? 'true' : undefined}
+                            aria-label={`Move ${titleText} down`}
+                            className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )
+                    })()}
                   </div>
                 </div>
                 {item.included && (
@@ -691,34 +836,45 @@ export default function ResumeBuilderModal({
                 />
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: moveArrayItem(prev.certificationItems, idx, -1),
-                    }))
-                  }
-                  disabled={generating || idx === 0}
-                  aria-label={`Move certification ${idx + 1} up`}
-                  className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: moveArrayItem(prev.certificationItems, idx, 1),
-                    }))
-                  }
-                  disabled={generating || idx === items.length - 1}
-                  aria-label={`Move certification ${idx + 1} down`}
-                  className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                {(() => {
+                  const moveUpDisabled = generating || idx === 0
+                  const moveDownDisabled = generating || idx === items.length - 1
+                  const certLabel = String(item.text || '').trim() || `Certification ${idx + 1}`
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          if (moveUpDisabled) {
+                            event.preventDefault()
+                            return
+                          }
+                          moveListItem('certificationItems', idx, -1, items.length, certLabel)
+                        }}
+                        aria-disabled={moveUpDisabled ? 'true' : undefined}
+                        aria-label={`Move certification ${idx + 1} up`}
+                        className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          if (moveDownDisabled) {
+                            event.preventDefault()
+                            return
+                          }
+                          moveListItem('certificationItems', idx, 1, items.length, certLabel)
+                        }}
+                        aria-disabled={moveDownDisabled ? 'true' : undefined}
+                        aria-label={`Move certification ${idx + 1} down`}
+                        className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )
+                })()}
               </div>
             </div>
           ))}
@@ -759,10 +915,8 @@ export default function ResumeBuilderModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={handlePreviewAction}
-              disabled={generating || previewLoading}
-              aria-busy={previewLoading}
-              className="app-btn-secondary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+              {...previewAction.getButtonProps({ onClick: handlePreviewAction })}
+              className="app-btn-secondary inline-flex items-center gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
             >
               {previewLoading ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -789,6 +943,8 @@ export default function ResumeBuilderModal({
         </div>
       }
     >
+      <LiveRegion message={liveStatusMessage} />
+
       <p className="mb-4 text-caption text-ink-muted">
         Tailor sections for this export without changing your master profile.
       </p>
@@ -980,26 +1136,45 @@ export default function ResumeBuilderModal({
                               </span>
                             )}
                             <div className="flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => moveSection(sectionIdx, -1)}
-                                disabled={generating || sectionIdx === 0}
-                                aria-label={`Move ${meta.label} section up`}
-                                className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => moveSection(sectionIdx, 1)}
-                                disabled={
+                              {(() => {
+                                const moveUpDisabled = generating || sectionIdx === 0
+                                const moveDownDisabled =
                                   generating || sectionIdx === tailoring.sectionOrder.length - 1
-                                }
-                                aria-label={`Move ${meta.label} section down`}
-                                className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        if (moveUpDisabled) {
+                                          event.preventDefault()
+                                          return
+                                        }
+                                        moveSection(sectionIdx, -1, meta.label)
+                                      }}
+                                      aria-disabled={moveUpDisabled ? 'true' : undefined}
+                                      aria-label={`Move ${meta.label} section up`}
+                                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        if (moveDownDisabled) {
+                                          event.preventDefault()
+                                          return
+                                        }
+                                        moveSection(sectionIdx, 1, meta.label)
+                                      }}
+                                      aria-disabled={moveDownDisabled ? 'true' : undefined}
+                                      aria-label={`Move ${meta.label} section down`}
+                                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  </>
+                                )
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -1055,9 +1230,8 @@ export default function ResumeBuilderModal({
 
               <button
                 type="button"
-                onClick={runPreview}
-                disabled={previewLoading || generating}
-                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
+                {...previewAction.getButtonProps({ onClick: runPreview })}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${previewLoading ? 'animate-spin' : ''}`}
@@ -1078,10 +1252,7 @@ export default function ResumeBuilderModal({
             )}
 
             {previewLoading ? (
-              <div
-                role="status"
-                className="flex h-[460px] flex-col items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken text-caption text-ink-muted"
-              >
+              <div className="flex h-[460px] flex-col items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken text-caption text-ink-muted">
                 <Loader2 className="h-6 w-6 animate-spin text-primary-600" aria-hidden="true" />
                 <span>Rendering dry-run PDF preview…</span>
               </div>
