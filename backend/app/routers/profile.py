@@ -214,9 +214,9 @@ def _build_student_profile_response(
     auth_phone = (getattr(current_user, "phone", None) or "").strip()
     auth_location = ""
     if getattr(applicant, "location_city", None):
-        auth_location = str(getattr(applicant, "location_city")).strip()
+        auth_location = str(applicant.location_city).strip()
     if getattr(applicant, "location_state", None):
-        state = str(getattr(applicant, "location_state")).strip()
+        state = str(applicant.location_state).strip()
         auth_location = f"{auth_location}, {state}" if auth_location else state
 
     personal_info = {
@@ -1020,14 +1020,14 @@ def get_current_student_applicant(
             status_code=404, detail="Applicant profile not found. Please upload your resume."
         )
     return {
-        "id": getattr(applicant, "id"),
-        "applicant_id": getattr(applicant, "applicant_id"),
-        "display_name": getattr(applicant, "display_name"),
-        "location_city": getattr(applicant, "location_city"),
-        "location_state": getattr(applicant, "location_state"),
-        "country": getattr(applicant, "country"),
+        "id": applicant.id,
+        "applicant_id": applicant.applicant_id,
+        "display_name": applicant.display_name,
+        "location_city": applicant.location_city,
+        "location_state": applicant.location_state,
+        "country": applicant.country,
         "created_at": (
-            getattr(applicant, "created_at").isoformat()
+            applicant.created_at.isoformat()
             if getattr(applicant, "created_at", None) is not None
             else None
         ),

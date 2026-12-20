@@ -491,7 +491,7 @@ def admin_update_user(
         # Nothing changed: an audit row claiming an update would be a lie, and
         # the extra commit is pointless. Return the current state untouched.
         return _user_dict(user)
-    setattr(user, "is_active", payload.is_active)
+    user.is_active = payload.is_active
     if payload.is_active and getattr(user, "deletion_scheduled_for", None) is not None:
         # Reactivating an account in its deletion grace period cancels the pending purge.
         user.deletion_requested_at = None
