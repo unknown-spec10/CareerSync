@@ -675,6 +675,111 @@ def test_api_unified_board_click_prompt_patch_and_closed_history(api_env):
     assert detail.json()["application"]["status"] == "applied"
 
 
+def test_tracked_application_payload_parity_across_endpoints(api_env):
+    client = api_env["client"]
+    db = api_env["db"]
+    _sync_external_into(
+        api_env,
+        [
+            _gh_job(10, title="Platform Engineer Intern"),
+            _gh_job(11, title="Data Engineer Intern"),
+        ],
+    )
+    jobs = client.get("/api/jobs?page=1&page_size=20").json()["jobs"]
+    by_title = {j["title"]: j["id"] for j in jobs}
+    clicked_job_id = by_title["Platform Engineer Intern"]
+    saved_job_id = by_title["Data Engineer Intern"]
+
+    expected_keys = {
+        "id",
+        "application_id",
+        "job_id",
+        "status",
+        "notes",
+        "clicked_at",
+        "applied_at",
+        "updated_at",
+    }
+
+    # Before any tracking row exists, job detail returns None for application fields.
+    initial_detail = client.get(f"/api/jobs/{clicked_job_id}")
+    assert initial_detail.status_code == 200
+    assert initial_detail.json()["application"] is None
+    assert initial_detail.json()["current_application"] is None
+
+    # POST /click returns the canonical eight-key payload matching GET /api/jobs/{id} and /api/job/{id}.
+    clicked = client.post(f"/api/jobs/{clicked_job_id}/click")
+    assert clicked.status_code == 200, clicked.text
+    click_payload = clicked.json()["application"]
+    assert set(click_payload.keys()) == expected_keys
+    assert click_payload["application_id"] == click_payload["id"]
+    assert click_payload["job_id"] == clicked_job_id
+    assert click_payload["notes"] is None
+    assert click_payload["clicked_at"] is not None
+
+    detail_after_click = client.get(f"/api/jobs/{clicked_job_id}")
+    legacy_detail_after_click = client.get(f"/api/job/{clicked_job_id}")
+    assert detail_after_click.status_code == 200
+    assert legacy_detail_after_click.status_code == 200
+    assert detail_after_click.json()["application"] == click_payload
+    assert detail_after_click.json()["current_application"] == click_payload
+    assert legacy_detail_after_click.json()["application"] == click_payload
+
+    # PATCH /application returns the identical eight-key payload as GET /api/jobs/{id}.
+    patched = client.patch(
+        f"/api/jobs/{clicked_job_id}/application",
+        json={"status": "applied", "notes": "Submitted via Greenhouse"},
+    )
+    assert patched.status_code == 200, patched.text
+    patch_payload = patched.json()
+    assert set(patch_payload.keys()) == expected_keys
+    assert patch_payload["applied_at"] is not None
+    assert patch_payload["updated_at"] is not None
+
+    detail_after_patch = client.get(f"/api/jobs/{clicked_job_id}")
+    assert detail_after_patch.status_code == 200
+    assert detail_after_patch.json()["application"] == patch_payload
+
+    # Direct PATCH without a click preserves null clicked_at and notes identically.
+    saved = client.patch(
+        f"/api/jobs/{saved_job_id}/application",
+        json={"status": "saved"},
+    )
+    assert saved.status_code == 200, saved.text
+    saved_payload = saved.json()
+    assert set(saved_payload.keys()) == expected_keys
+    assert saved_payload["notes"] is None
+    assert saved_payload["clicked_at"] is None
+
+    saved_detail = client.get(f"/api/jobs/{saved_job_id}")
+    assert saved_detail.status_code == 200
+    assert saved_detail.json()["application"] == saved_payload
+    assert saved_detail.json()["current_application"] == saved_payload
+
+    # Null timestamps (clicked_at, applied_at, updated_at) serialize as None consistently.
+    saved_row = db.get(JobApplication, saved_payload["id"])
+    saved_row.clicked_at = None
+    saved_row.applied_at = None
+    saved_row.updated_at = None
+    db.commit()
+
+    null_detail = client.get(f"/api/jobs/{saved_job_id}")
+    assert null_detail.status_code == 200
+    null_app = null_detail.json()["application"]
+    assert set(null_app.keys()) == expected_keys
+    assert null_app["clicked_at"] is None
+    assert null_app["applied_at"] is None
+    assert null_app["updated_at"] is None
+
+    # POST /click on the row with null applied_at keeps applied_at as None across click and detail.
+    click_null_applied = client.post(f"/api/jobs/{saved_job_id}/click")
+    assert click_null_applied.status_code == 200, click_null_applied.text
+    click_null_payload = click_null_applied.json()["application"]
+    assert set(click_null_payload.keys()) == expected_keys
+    assert click_null_payload["applied_at"] is None
+    assert client.get(f"/api/jobs/{saved_job_id}").json()["application"] == click_null_payload
+
+
 def test_easy_apply_promotes_saved_row_in_place_and_counts_exclude_bookmarks(api_env):
     client = api_env["client"]
     db = api_env["db"]
