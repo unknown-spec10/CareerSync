@@ -359,6 +359,9 @@ def get_jobs(
     tier: Annotated[list[str] | None, Query()] = None,
     company_id: Annotated[int | None, Query(ge=1)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
+    max_experience: float | None = None,
+    max_cgpa: float | None = None,
+    hide_applied: bool = False,
     sort: str | None = "recent",
     saved_only: Annotated[bool, Query()] = False,
     include_facets: Annotated[bool, Query()] = True,
@@ -421,6 +424,42 @@ def get_jobs(
                 cast(Job.required_skills, String).ilike(f"%{escape_like(s)}%", escape="\\")
             )
 
+    # 5. Eligibility filters (max experience & max CGPA)
+    if max_experience is not None:
+        shared_filters.append(
+            or_(
+                Job.min_experience_years.is_(None),
+                Job.min_experience_years <= max_experience,
+            )
+        )
+
+    if max_cgpa is not None:
+        shared_filters.append(
+            or_(
+                Job.min_cgpa.is_(None),
+                Job.min_cgpa <= max_cgpa,
+            )
+        )
+
+    is_student = current_user is not None and getattr(current_user, "role", None) == "student"
+    user_id = getattr(current_user, "id", None) if is_student else None
+    applicant = latest_applicant_for_user(db, user_id) if user_id is not None else None
+
+    # 6. Hide jobs the authenticated student has already applied to.
+    # Applicant is always derived from the verified session user, never a query param.
+    if hide_applied and is_student:
+        owner_filters = []
+        if user_id is not None:
+            owner_filters.append(JobApplication.user_id == user_id)
+        if applicant is not None:
+            owner_filters.append(JobApplication.applicant_id == applicant.id)
+        if owner_filters:
+            applied_job_ids = select(JobApplication.job_id).where(
+                or_(*owner_filters),
+                ~JobApplication.status.in_(("saved", "in_progress", "withdrawn")),
+            )
+            shared_filters.append(~Job.id.in_(applied_job_ids))
+
     if page is not None or page_size is not None:
         effective_page = max(1, page or 1)
         effective_page_size = min(50, max(1, page_size or 20))
@@ -431,9 +470,6 @@ def get_jobs(
         offset = skip
         effective_page = (skip // limit) + 1 if limit else 1
         effective_page_size = limit
-
-    is_student = current_user is not None and getattr(current_user, "role", None) == "student"
-    applicant = latest_applicant_for_user(db, current_user.id) if is_student else None
 
     if saved_only and applicant is None:
         empty_response: dict[str, Any] = {

@@ -80,9 +80,9 @@ function seedStudentSession() {
   sessionStorage.setItem('_secure_login_time', enc(Date.now()))
 }
 
-const renderJobs = () =>
+const renderJobs = (initialEntry = '/jobs') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <JobsPage />
     </MemoryRouter>
   )
@@ -926,15 +926,18 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByText('React Developer')
     const toolbar = screen.getByTestId('jobs-filter-toolbar')
 
-    // Removed: card title, subtitle, auto-update hint, skills field, and the
-    // old second button row. Student toolbar keeps the compact trailing actions
-    // (Saved searches picker, Save search, and Reset filters) in one track.
+    // Removed: card title, subtitle, auto-update hint, skills field.
+    // Student toolbar keeps the compact trailing actions (Saved searches picker,
+    // Save search, and Reset filters) plus the expandable Eligibility strip
+    // (Max Experience, Max CGPA, and Hide Applied).
     expect(screen.queryByText('Search Listings')).not.toBeInTheDocument()
     expect(screen.queryByText(/filters update automatically/i)).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText(/skills \(react, python\)/i)).not.toBeInTheDocument()
-    expect(within(toolbar).getAllByRole('button')).toHaveLength(3)
     expect(within(toolbar).getByRole('button', { name: 'Saved searches' })).toBeInTheDocument()
     expect(within(toolbar).getByRole('button', { name: 'Save search' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/max experience/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/max cgpa/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /hide applied/i })).toBeInTheDocument()
 
     // Single keyword input covers titles, companies, and skills.
     expect(screen.getByPlaceholderText(/keyword, title, company, or skills/i)).toBeInTheDocument()
@@ -1033,6 +1036,194 @@ describe('JobsPage — job listing & application contract', () => {
     expect(await screen.findByText('React Developer', {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText('Backend Engineer')).toBeInTheDocument()
     expect(screen.queryByTestId('filter-count-badge')).not.toBeInTheDocument()
+  })
+
+  it('switches between Recommended and All Jobs without spending credits and preserves Top Match enrichment', async () => {
+    const extraCatalogJob = {
+      id: 99,
+      title: 'Platform Engineer',
+      company: 'Cloud Co',
+      location_city: 'Bengaluru',
+      work_type: 'remote',
+      min_experience_years: 1,
+      min_cgpa: 7.0,
+      description: 'Infra work.',
+      required_skills: [{ name: 'Go' }],
+    }
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: {
+            recommended: [recommendation],
+            more_matches: [],
+            total: 1,
+            cooldown_active: true,
+            cooldown_expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+            bypass_cost: 5,
+          },
+        })
+      }
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [job, extraCatalogJob], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    expect(await screen.findByText('React Developer')).toBeInTheDocument()
+    expect(screen.queryByText('Platform Engineer')).not.toBeInTheDocument()
+
+    // Switch to All Jobs while in cooldown
+    const allJobsTab = screen.getByRole('tab', { name: /all jobs/i })
+    await userEvent.click(allJobsTab)
+
+    expect(await screen.findByText('Platform Engineer')).toBeInTheDocument()
+    expect(screen.getByText('React Developer')).toBeInTheDocument()
+    // Top Match badge appears on the job that is in the recommendation cache, not on the unrecommended one
+    expect(screen.getAllByTestId('top-match-badge')).toHaveLength(1)
+    // No credits spent / no recommendation generation POST
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('orders Recommended jobs newest first when Sort: Recent is selected', async () => {
+    const olderRec = {
+      job: { ...job, id: 21, title: 'Older Role', created_at: '2026-01-01T00:00:00Z' },
+      match_score: 0.95,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    }
+    const newerRec = {
+      job: { ...job, id: 22, title: 'Newer Role', created_at: '2026-06-01T00:00:00Z' },
+      match_score: 0.70,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [olderRec, newerRec], more_matches: [], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderJobs()
+    await screen.findByText('Older Role')
+
+    // Default relevance order: Older Role (0.95) before Newer Role (0.70)
+    let headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(headings).toEqual(['Older Role', 'Newer Role'])
+
+    // Switch to Sort: Recent -> Newer Role comes first
+    await userEvent.selectOptions(screen.getByLabelText(/sort jobs/i), 'recent')
+    headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(headings).toEqual(['Newer Role', 'Older Role'])
+  })
+
+  it('filters recommendations by max_experience, max_cgpa, and hide_applied and restores URL params on reload', async () => {
+    const fresherApplied = {
+      job: { ...job, id: 31, title: 'Applied Fresher', min_experience_years: 0, min_cgpa: null },
+      match_score: 0.9,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    }
+    const eligibleRole = {
+      job: { ...job, id: 32, title: 'Eligible Mid', min_experience_years: 2, min_cgpa: 7.5 },
+      match_score: 0.85,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    }
+    const seniorHighCgpa = {
+      job: { ...job, id: 33, title: 'Senior High CGPA', min_experience_years: 5, min_cgpa: 9.0 },
+      match_score: 0.8,
+      match_factors: [],
+      experience_met: false,
+      academic_met: false,
+      matched_skills: [],
+      partial_skills: [],
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [{ id: 1, job_id: 31, status: 'applied' }] } })
+      }
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'kolkata' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Kolkata, India' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({
+          data: { recommended: [fresherApplied, eligibleRole, seniorHighCgpa], more_matches: [], total: 3 },
+        })
+      }
+      if (url === '/api/jobs') {
+        return Promise.resolve({ data: { jobs: [eligibleRole.job], total: 1 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    function LocationSpy() {
+      const loc = useLocation()
+      return <div data-testid="loc-search">{loc.search}</div>
+    }
+
+    render(
+      <MemoryRouter
+        initialEntries={[
+          '/jobs?max_experience=2&max_cgpa=7.5&hide_applied=true',
+        ]}
+      >
+        <Routes>
+          <Route path="/jobs" element={<><JobsPage /><LocationSpy /></>} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    // Restored from URL: only Eligible Mid matches (Applied Fresher hidden by hide_applied, Senior excluded by exp/cgpa)
+    expect(await screen.findByText('Eligible Mid')).toBeInTheDocument()
+    expect(screen.queryByText('Applied Fresher')).not.toBeInTheDocument()
+    expect(screen.queryByText('Senior High CGPA')).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/max experience/i)).toHaveValue('2')
+    expect(screen.getByLabelText(/max cgpa/i)).toHaveValue('7.5')
+    expect(screen.getByRole('button', { name: /hide applied/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('filter-count-badge')).toHaveTextContent('3')
+
+    // Switch to All Jobs and then Reset filters: clears filter params while keeping view=all
+    await userEvent.click(screen.getByRole('tab', { name: /all jobs/i }))
+    await waitFor(() => {
+      expect(screen.getByTestId('loc-search').textContent).toContain('view=all')
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('loc-search').textContent).toBe('?view=all')
+    })
+    expect(screen.getByRole('tab', { name: /all jobs/i })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('renders employer identity, website link, and student next-step links in the quick-view modal and splits card actions', async () => {
@@ -1871,15 +2062,6 @@ describe('JobsPage — job listing & application contract', () => {
       ])
     })
 
-    // Wait for the debounced sort request to fire so the batching reset effect has settled
-    // before clicking See more.
-    await waitFor(() => {
-      const recentRequests = api.get.mock.calls.filter(
-        ([url, config]) => url === '/api/jobs' && config?.params?.sort === 'recent'
-      )
-      expect(recentRequests.length).toBeGreaterThan(0)
-    })
-
     // Click "See more" to reveal all 24 items and verify null/invalid dates fall to the end
     // ordered by match_score descending (0.89 > 0.85 > 0.72).
     await userEvent.click(await screen.findByRole('button', { name: /^see more$/i }))
@@ -2612,7 +2794,7 @@ describe('JobsPage — job listing & application contract', () => {
 
     try {
       const user = userEvent.setup()
-      renderJobs()
+      renderJobs('/jobs?view=all')
 
       await screen.findByText('React Developer')
 
@@ -2695,7 +2877,7 @@ describe('JobsPage — job listing & application contract', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
-    renderJobs()
+    renderJobs('/jobs?view=all')
 
     expect(await screen.findByText('Backend Engineer Intern')).toBeInTheDocument()
     // Server-side match_score badge renders even without recommendationDetailsByJobId.
@@ -2739,7 +2921,7 @@ describe('JobsPage — job listing & application contract', () => {
       return Promise.reject(new Error(`unexpected GET ${url}`))
     })
 
-    renderJobs()
+    renderJobs('/jobs?view=all')
     await screen.findByText('Saved Backend Role')
 
     await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
@@ -2849,7 +3031,7 @@ describe('JobsPage — job listing & application contract', () => {
       return Promise.reject(new Error(`unexpected PATCH ${url}`))
     })
 
-    renderJobs()
+    renderJobs('/jobs?view=all')
 
     expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
@@ -2940,7 +3122,7 @@ describe('JobsPage — job listing & application contract', () => {
       response: { status: 500, data: { detail: 'Bookmark service unavailable' } },
     })
 
-    renderJobs()
+    renderJobs('/jobs?view=all')
     expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
 
     const externalCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')

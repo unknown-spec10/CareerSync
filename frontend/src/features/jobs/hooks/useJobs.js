@@ -53,6 +53,23 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
         include_facets: includeFacets,
         include_tier_facets: false,
       }
+      if (
+        filters.max_experience !== '' &&
+        filters.max_experience !== undefined &&
+        filters.max_experience !== null
+      ) {
+        params.max_experience = Number(filters.max_experience)
+      }
+      if (
+        filters.max_cgpa !== '' &&
+        filters.max_cgpa !== undefined &&
+        filters.max_cgpa !== null
+      ) {
+        params.max_cgpa = Number(filters.max_cgpa)
+      }
+      if (filters.hide_applied) {
+        params.hide_applied = true
+      }
       const response = await api.get('/api/jobs', { params })
 
       if (stale()) return
