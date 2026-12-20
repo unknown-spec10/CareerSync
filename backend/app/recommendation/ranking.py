@@ -326,9 +326,7 @@ def ensure_applicant_job_recommendation(
         if db.in_transaction():
             db.rollback()
 
-        combined = generate_combined_match_explanations(
-            applicant_snapshot, job_snapshot, breakdown, db=None
-        )
+        combined = generate_combined_match_explanations(applicant_snapshot, job_snapshot, breakdown)
         explanation = combined["explanation"]
         explanation_source = combined["explanation_source"]
         breakdown["explanation_source"] = explanation_source

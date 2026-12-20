@@ -209,7 +209,7 @@ def _apply_sync_success(
         india = is_india_location(item.locations, description_text)
         if not settings.STORE_NON_INDIA_JOBS and not india:
             continue
-        min_years = extract_min_experience_years(item.title, description_text, tier)
+        min_years = extract_min_experience_years(description_text, tier)
         digest = content_hash(item.title, description_text, item.locations, item.workplace_type)
         qualifying.append(
             (

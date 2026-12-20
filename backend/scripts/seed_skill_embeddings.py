@@ -34,7 +34,7 @@ def get_connection() -> psycopg2.extensions.connection:
     )
 
 
-def run_seed(batch_size: int = 50, force: bool = False, dry_run: bool = False) -> None:
+def run_seed(force: bool = False, dry_run: bool = False) -> None:
     conn = get_connection()
     cur = conn.cursor()
 
@@ -76,7 +76,7 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Print skills without API calls")
     args = parser.parse_args()
 
-    run_seed(batch_size=args.batch_size, force=args.force, dry_run=args.dry_run)
+    run_seed(force=args.force, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

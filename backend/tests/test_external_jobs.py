@@ -282,20 +282,11 @@ def test_experience_tier_classification():
 
 
 def test_min_experience_and_skill_split():
-    assert (
-        extract_min_experience_years("Backend Engineer", "1-3 years experience", "early_career")
-        == 1.0
-    )
-    assert (
-        extract_min_experience_years("Backend Engineer", "3+ years of Python", "early_career")
-        == 3.0
-    )
-    assert (
-        extract_min_experience_years("Senior Backend Engineer", "2+ years of Docker", "experienced")
-        == 4.0
-    )
-    assert extract_min_experience_years("Backend Engineer", "No number", "early_career") == 1.0
-    assert extract_min_experience_years("Backend Engineer", "No number", "unknown") == 0.0
+    assert extract_min_experience_years("1-3 years experience", "early_career") == 1.0
+    assert extract_min_experience_years("3+ years of Python", "early_career") == 3.0
+    assert extract_min_experience_years("2+ years of Docker", "experienced") == 4.0
+    assert extract_min_experience_years("No number", "early_career") == 1.0
+    assert extract_min_experience_years("No number", "unknown") == 0.0
     required, optional = extract_job_skills(
         "Requirements:\nPython, FastAPI, SQL\nNice to have:\nDocker, Python"
     )
