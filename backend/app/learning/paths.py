@@ -123,50 +123,7 @@ def collect_item_keys(path: LearningPath) -> list[str]:
     * ``project:{idx}`` for ``recommended_projects``
     * ``practice:{idx}`` for ``practice_problems``
     """
-    keys: list[str] = []
-    milestone_idx = 0
-    topic_idx = 0
-
-    outline = path.topics_outline if isinstance(path.topics_outline, list) else []
-    for entry in outline:
-        if not entry or not isinstance(entry, dict):
-            continue
-        if _is_roadmap_stage(entry):
-            keys.append(f"milestone:{milestone_idx}")
-            milestone_idx += 1
-        else:
-            if entry.get("topic"):
-                keys.append(f"topic:{topic_idx}")
-                topic_idx += 1
-            subtopics = entry.get("subtopics")
-            if isinstance(subtopics, list):
-                for subtopic in subtopics:
-                    if isinstance(subtopic, dict) and subtopic.get("title"):
-                        keys.append(f"topic:{topic_idx}")
-                        topic_idx += 1
-
-    courses = path.recommended_courses if isinstance(path.recommended_courses, list) else []
-    for idx in range(len(courses)):
-        keys.append(f"course:{idx}")
-
-    projects = path.recommended_projects if isinstance(path.recommended_projects, list) else []
-    for idx in range(len(projects)):
-        keys.append(f"project:{idx}")
-
-    problems = path.practice_problems if isinstance(path.practice_problems, list) else []
-    for idx in range(len(problems)):
-        keys.append(f"practice:{idx}")
-
-    if not keys and isinstance(path.skill_gaps, dict):
-        gap_keys = [
-            key
-            for key in path.skill_gaps
-            if isinstance(key, str) and key not in _LEGACY_BOOKKEEPING_SET
-        ]
-        for idx in range(min(6, len(gap_keys))):
-            keys.append(f"topic:{idx}")
-
-    return keys
+    return [key for key, _, _ in _collect_item_summaries(path)]
 
 
 def compute_progress(
@@ -587,19 +544,22 @@ def _collect_item_summaries(path: LearningPath) -> list[tuple[str, str, str]]:
 
     courses = path.recommended_courses if isinstance(path.recommended_courses, list) else []
     for idx, course in enumerate(courses):
-        title = str((course or {}).get("title") or f"Course {idx + 1}").strip()
+        course_dict = course if isinstance(course, dict) else {}
+        title = str(course_dict.get("title") or f"Course {idx + 1}").strip()
         items.append((f"course:{idx}", title, "Recommended course"))
 
     projects = path.recommended_projects if isinstance(path.recommended_projects, list) else []
     for idx, project in enumerate(projects):
-        title = str((project or {}).get("title") or f"Project {idx + 1}").strip()
-        desc = str((project or {}).get("description") or "").strip()
+        project_dict = project if isinstance(project, dict) else {}
+        title = str(project_dict.get("title") or f"Project {idx + 1}").strip()
+        desc = str(project_dict.get("description") or "").strip()
         items.append((f"project:{idx}", title, desc))
 
     problems = path.practice_problems if isinstance(path.practice_problems, list) else []
     for idx, problem in enumerate(problems):
-        title = str((problem or {}).get("title") or f"Practice {idx + 1}").strip()
-        desc = str((problem or {}).get("practice_focus") or "Practice problem").strip()
+        problem_dict = problem if isinstance(problem, dict) else {}
+        title = str(problem_dict.get("title") or f"Practice {idx + 1}").strip()
+        desc = str(problem_dict.get("practice_focus") or "Practice problem").strip()
         items.append((f"practice:{idx}", title, desc))
 
     if not items and isinstance(path.skill_gaps, dict):
