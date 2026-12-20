@@ -35,7 +35,8 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
         workplace: filters.workplace || undefined,
         tier: Array.isArray(filters.tier) && filters.tier.length ? filters.tier.join(',') : undefined,
         company_id: filters.company_id || undefined,
-        sort: filters.sort === 'relevance' ? 'recent' : filters.sort,
+        sort: filters.sort || undefined,
+        saved_only: filters.saved_only ? true : undefined,
       }
       const response = await api.get('/api/jobs', { params })
 

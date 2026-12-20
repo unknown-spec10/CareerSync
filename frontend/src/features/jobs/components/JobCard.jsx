@@ -85,7 +85,7 @@ const JobCard = React.memo(({
     onOpenDetails(job)
   }
 
-  const rawScore = rec?.normalizedScore ?? rec?.match_score ?? rec?.score
+  const rawScore = rec?.normalizedScore ?? rec?.match_score ?? rec?.score ?? job?.match_score
   const normalizedScore =
     typeof rawScore === 'number' && Number.isFinite(rawScore)
       ? normalizeMatchScore(rawScore)

@@ -209,6 +209,7 @@ export default function JobsPage() {
     loading: recsLoading,
     fetchError: recsError,
     needsResume,
+    hasApplicant,
     candidateSkills,
     candidateCity,
     cooldownActive,
@@ -246,10 +247,13 @@ export default function JobsPage() {
     }
   }, [needsResume, isStudent])
 
-  // Normalize `relevance` -> `recent` on the public query so entering
-  // needsResume mode issues one GET /api/jobs with `sort=recent` instead of
-  // firing a second request after the filter debounce settles.
-  const publicSort = debouncedFilters.sort === 'relevance' ? 'recent' : debouncedFilters.sort
+  // Preserve `sort=relevance` for personalized students with an applicant
+  // profile; fall back to `recent` only for anonymous users or students
+  // without a parsed resume (or before an uncached applicant profile resolves).
+  const canUseRelevanceSort = isPersonalizedMode && hasApplicant
+  const effectiveSort = !canUseRelevanceSort && debouncedFilters.sort === 'relevance'
+    ? 'recent'
+    : debouncedFilters.sort
   const jobsFilters = useMemo(() => ({
     q: debouncedFilters.q,
     location: debouncedFilters.location,
@@ -257,7 +261,8 @@ export default function JobsPage() {
     workplace: debouncedFilters.workplace,
     tier: debouncedFilters.tier,
     company_id: debouncedFilters.company_id,
-    sort: publicSort,
+    sort: effectiveSort,
+    saved_only: canUseRelevanceSort && Boolean(debouncedFilters.saved_only),
   }), [
     debouncedFilters.q,
     debouncedFilters.location,
@@ -265,11 +270,14 @@ export default function JobsPage() {
     debouncedFilters.workplace,
     debouncedFilters.tier,
     debouncedFilters.company_id,
-    publicSort,
+    effectiveSort,
+    canUseRelevanceSort,
+    debouncedFilters.saved_only,
   ])
 
   const {
     jobs,
+    total: jobsTotal,
     facets: jobsFacets,
     hasMore: jobsHasMore,
     loading: jobsLoading,
@@ -894,7 +902,8 @@ export default function JobsPage() {
         if (!isPersonalizedMode) return true
         const detail = recommendationDetailsByJobId[job.id]
         if (dismissedJobIds.has(job.id) && !detail) return false
-        if (filters.saved_only && !detail?.is_saved) return false
+        const saved = detail !== undefined ? Boolean(detail.is_saved) : Boolean(job.is_saved)
+        if (filters.saved_only && !saved) return false
         return true
       })
       .map((job) => {
@@ -905,7 +914,7 @@ export default function JobsPage() {
           ? { ...merged, user_status: liveStatus }
           : merged
       })
-    if (!isPersonalizedMode) return serverJobs
+    if (!isPersonalizedMode || jobsHasMore) return serverJobs
     const seen = new Set(serverJobs.map((job) => job.id))
     const recommendationOnly = combinedSortedRecs
       .map((rec) => {
@@ -927,6 +936,7 @@ export default function JobsPage() {
     useRecommendationFallback,
     visibleRecs,
     jobs,
+    jobsHasMore,
     combinedSortedRecs,
     applicationStatusByJobId,
     recommendationDetailsByJobId,
@@ -1166,6 +1176,29 @@ export default function JobsPage() {
               : undefined
           }
         >
+        {isPersonalizedMode && filters.sort === 'relevance' && !loading && displayJobs.length > 0 && (
+          <div
+            data-testid="relevance-sort-status"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1"
+          >
+            <p className="text-caption text-ink-muted tabular-nums">
+              Showing{' '}
+              <span className="font-semibold text-ink">
+                {useServerCatalog && jobsTotal > 0 ? jobsTotal : displayJobs.length}
+              </span>{' '}
+              {(useServerCatalog && jobsTotal > 0 ? jobsTotal : displayJobs.length) === 1 ? 'job' : 'jobs'}
+              {' · '}
+              Ranked by Match Score (unscored roles follow)
+            </p>
+            <button
+              type="button"
+              onClick={() => updateFilter('sort', 'recent')}
+              className="text-caption font-semibold text-primary-600 hover:underline dark:text-primary-400 transition-colors"
+            >
+              Switch to Recent
+            </button>
+          </div>
+        )}
         {/* scroll-mt keeps anchored/programmatic scrolls clear of the
             sticky header + FilterBar so the first row never clips underneath. */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 scroll-mt-24 pt-1">
@@ -1178,7 +1211,11 @@ export default function JobsPage() {
               candidateSkills={candidateSkills}
               isApplied={appliedJobIds.has(job.id)}
               isApplying={applyingIds.has(job.id)}
-              isSaved={Boolean(recommendationDetailsByJobId[job.id]?.is_saved)}
+              isSaved={Boolean(
+                recommendationDetailsByJobId[job.id] !== undefined
+                  ? recommendationDetailsByJobId[job.id]?.is_saved
+                  : job.is_saved
+              )}
               isTriageBusy={triageBusyIds.has(job.id)}
               canApply={canApply}
               showApplicantFeatures={isPersonalizedMode}
