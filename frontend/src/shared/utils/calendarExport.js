@@ -1,3 +1,5 @@
+import { downloadBlob } from './downloadBlob'
+
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const MIDNIGHT_UTC_RE =
   /^(\d{4})-(\d{2})-(\d{2})[T ]00:00(?::00(?:\.0+)?)?(?:Z|[+-]00:?00)?$/i
@@ -351,15 +353,7 @@ export function downloadInterviewIcs(application) {
   const filename = `${filenameParts.length > 1 ? filenameParts.join('-') : 'careersync-interview'}.ics`
 
   const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  downloadBlob(blob, filename)
   return true
 }
 

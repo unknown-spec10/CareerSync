@@ -131,6 +131,7 @@ describe('calendarExport — Google Calendar and RFC 5545 .ics export', () => {
   })
 
   it('downloads an .ics file via object URL and revokes it', () => {
+    vi.useFakeTimers()
     const origCreate = URL.createObjectURL
     const origRevoke = URL.revokeObjectURL
     const createObjectURL = vi.fn(() => 'blob:mock-ics')
@@ -150,8 +151,11 @@ describe('calendarExport — Google Calendar and RFC 5545 .ics export', () => {
       expect(ok).toBe(true)
       expect(createObjectURL).toHaveBeenCalledTimes(1)
       expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(revokeObjectURL).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(0)
       expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics')
     } finally {
+      vi.useRealTimers()
       URL.createObjectURL = origCreate
       URL.revokeObjectURL = origRevoke
     }

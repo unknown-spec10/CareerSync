@@ -21,6 +21,7 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import {
   STUDY_DAY_OPTIONS,
   buildLearningPathItems,
@@ -176,14 +177,7 @@ const LearningPathPage = () => {
         response.data instanceof Blob
           ? response.data
           : new Blob([response.data], { type: 'text/calendar;charset=utf-8' })
-      const url = window.URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `careersync-learning-path-${pathId}.ics`
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.URL.revokeObjectURL(url)
+      downloadBlob(blob, `careersync-learning-path-${pathId}.ics`)
       setCalendarExported(true)
       window.setTimeout(() => setCalendarExported(false), 2000)
     } catch (error) {
