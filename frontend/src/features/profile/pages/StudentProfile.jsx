@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBlocker, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { FileText, Sparkles } from 'lucide-react'
 import api from '../../../shared/api/api'
@@ -20,6 +20,7 @@ import {
   formatSectionList,
   getModifiedProfileSections,
   getPopulatedTemplateSections,
+  normalizeJobPreferences,
 } from '../utils/profileDraft'
 import { STARTER_ROLE_TEMPLATES } from '../utils/resumeTemplates'
 import { useProfileOverview } from '../hooks/useProfileOverview'
@@ -29,13 +30,15 @@ import { usePreviewToken } from '../hooks/usePreviewToken'
 import ProfileHeader from '../components/ProfileHeader'
 import ProfileSidebar from '../components/ProfileSidebar'
 import PersonalSection from '../components/PersonalSection'
+import JobPreferencesSection from '../components/JobPreferencesSection'
 import EducationSection from '../components/EducationSection'
 import ExperienceSection from '../components/ExperienceSection'
 import ResumeSection from '../components/ResumeSection'
-import ResumeBuilderModal from '../components/ResumeBuilderModal'
-import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import SkillsSection from '../components/SkillsSection'
 import SecuritySection from '../components/SecuritySection'
+
+const ResumeBuilderModal = lazy(() => import('../components/ResumeBuilderModal'))
+const ResumeUploadModal = lazy(() => import('../../../shared/components/ResumeUploadModal'))
 
 const extractSkillNames = (skillsList) =>
   Array.isArray(skillsList)
@@ -130,6 +133,10 @@ export default function StudentProfile() {
     [resumeData?.certifications]
   )
   const serverSummary = resumeData?.summary || ''
+  const serverJobPreferences = useMemo(
+    () => normalizeJobPreferences(resumeData?.job_preferences),
+    [resumeData?.job_preferences]
+  )
 
   const startEditing = useCallback(
     (starterTemplateId = null) => {
@@ -139,6 +146,7 @@ export default function StudentProfile() {
         education: serverEducation,
         experience: serverExperience,
         summary: serverSummary,
+        job_preferences: serverJobPreferences,
       })
       setEditSnapshot(snapshot)
       const starter = starterTemplateId
@@ -153,6 +161,7 @@ export default function StudentProfile() {
           ? starter.experience.map((item) => ({ ...item }))
           : serverExperience.map((item) => ({ ...item })),
         summary: starter ? starter.summary : serverSummary,
+        job_preferences: normalizeJobPreferences(serverJobPreferences),
       })
       setEditing(true)
     },
@@ -162,6 +171,7 @@ export default function StudentProfile() {
       serverEducation,
       serverExperience,
       serverSummary,
+      serverJobPreferences,
     ]
   )
 
@@ -169,12 +179,13 @@ export default function StudentProfile() {
     if (!editing) {
       startEditing(starter.id)
     } else {
-      setDraftSections({
+      setDraftSections((prev) => ({
         skills: [...starter.skills],
         education: starter.education.map((item) => ({ ...item })),
         experience: starter.experience.map((item) => ({ ...item })),
         summary: starter.summary,
-      })
+        job_preferences: prev?.job_preferences ?? normalizeJobPreferences(serverJobPreferences),
+      }))
     }
     toast.success(`Loaded "${starter.label}" starter template — customize and save your profile.`)
   }
@@ -342,6 +353,7 @@ export default function StudentProfile() {
 
   const isResumeHash = location.hash === '#resume'
   const isSecurityHash = location.hash === '#security'
+  const isJobPreferencesHash = location.hash === '#job-preferences'
   const showBackToDashboard = isResumeHash || location.state?.from === '/student/dashboard'
 
   useEffect(() => {
@@ -350,9 +362,16 @@ export default function StudentProfile() {
   }, [location.hash, location.key])
 
   useEffect(() => {
-    if ((!isResumeHash && !isSecurityHash) || loading || scrolledForHashRef.current) return
-    if (isResumeHash && loadingResumeData) return
-    const targetSection = document.getElementById(isSecurityHash ? 'security' : 'resume')
+    const hashTargetId = isResumeHash
+      ? 'resume'
+      : isSecurityHash
+        ? 'security'
+        : isJobPreferencesHash
+          ? 'job-preferences'
+          : null
+    if (!hashTargetId || loading || scrolledForHashRef.current) return
+    if (!isSecurityHash && loadingResumeData) return
+    const targetSection = document.getElementById(hashTargetId)
     if (!targetSection) return
     scrolledForHashRef.current = true
     const prefersReducedMotion =
@@ -365,7 +384,7 @@ export default function StudentProfile() {
         block: 'start',
       })
     }
-  }, [isResumeHash, isSecurityHash, loading, loadingResumeData])
+  }, [isResumeHash, isSecurityHash, isJobPreferencesHash, loading, loadingResumeData])
 
   useEffect(() => {
     if (
@@ -397,6 +416,10 @@ export default function StudentProfile() {
     editing && draftSections && draftSections.summary !== undefined
       ? draftSections.summary
       : serverSummary
+  const activeJobPreferences =
+    editing && draftSections?.job_preferences
+      ? draftSections.job_preferences
+      : serverJobPreferences
 
   const dirtySections = useMemo(() => {
     if (!editing || !editSnapshot) return []
@@ -406,6 +429,7 @@ export default function StudentProfile() {
         phone: profile.phone,
         location: profile.location,
       },
+      job_preferences: activeJobPreferences,
       skills: activeSkills,
       education: activeEducation,
       experience: activeExperience,
@@ -417,6 +441,7 @@ export default function StudentProfile() {
     profile.full_name,
     profile.phone,
     profile.location,
+    activeJobPreferences,
     activeSkills,
     activeEducation,
     activeExperience,
@@ -461,6 +486,14 @@ export default function StudentProfile() {
         name: submitted.full_name,
         phone: submitted.phone,
         location: submitted.location,
+      },
+      job_preferences: {
+        target_roles: activeJobPreferences.target_roles,
+        preferred_locations: activeJobPreferences.preferred_locations,
+        work_types: activeJobPreferences.work_types,
+        experience_tiers: activeJobPreferences.experience_tiers,
+        visa_sponsorship: Boolean(activeJobPreferences.visa_sponsorship),
+        min_salary: activeJobPreferences.min_salary.trim() || null,
       },
       skills: activeSkills,
       education: activeEducation,
@@ -648,6 +681,7 @@ export default function StudentProfile() {
         education: serverEducation.map((item) => ({ ...item })),
         experience: serverExperience.map((item) => ({ ...item })),
         summary: serverSummary,
+        job_preferences: normalizeJobPreferences(serverJobPreferences),
       }
       return {
         ...base,
@@ -806,6 +840,14 @@ export default function StudentProfile() {
               editing={editing}
               onChange={(field, value) =>
                 overview.setProfile((prev) => ({ ...prev, [field]: value }))
+              }
+            />
+
+            <JobPreferencesSection
+              preferences={activeJobPreferences}
+              editing={editing}
+              onChange={(nextPrefs) =>
+                updateDraftSection('job_preferences', () => normalizeJobPreferences(nextPrefs))
               }
             />
 
@@ -984,46 +1026,54 @@ export default function StudentProfile() {
         onClose={() => setPendingTemplate(null)}
       />
 
-      <ResumeUploadModal
-        isOpen={showUploadModal}
-        onClose={closeUploadModal}
-        hasProfile={hasParsedResume}
-        refreshResume={refreshResume}
-        refreshRecommendations={refreshRecommendations}
-        onLibraryUpdated={refreshLibraryAfterUpload}
-        onUploadComplete={handleUploadComplete}
-        currentParseUpdatedAt={resumeData?.parse_updated_at ?? null}
-        fileInputId="resume-file"
-        showLocationField={false}
-        title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
-      />
+      {showUploadModal && (
+        <Suspense fallback={null}>
+          <ResumeUploadModal
+            isOpen={showUploadModal}
+            onClose={closeUploadModal}
+            hasProfile={hasParsedResume}
+            refreshResume={refreshResume}
+            refreshRecommendations={refreshRecommendations}
+            onLibraryUpdated={refreshLibraryAfterUpload}
+            onUploadComplete={handleUploadComplete}
+            currentParseUpdatedAt={resumeData?.parse_updated_at ?? null}
+            fileInputId="resume-file"
+            showLocationField={false}
+            title={hasParsedResume ? 'Add Resume to Library' : 'Upload Resume'}
+          />
+        </Suspense>
+      )}
 
-      <ResumeBuilderModal
-        isOpen={showBuilderModal}
-        onClose={() => setShowBuilderModal(false)}
-        profileSummary={activeSummary}
-        profileSkills={activeSkills}
-        profileExperience={activeExperience}
-        profileProjects={serverProjects}
-        profileEducation={activeEducation}
-        profileCertifications={serverCertifications}
-        defaultLabel={
-          selectedJobId
-            ? (() => {
-                const rec = recommendations.find(
-                  (r) => String(r.job?.id || r.job_id) === String(selectedJobId)
-                )
-                const title = rec?.job?.title || rec?.title
-                return title ? `${title} Tailored Resume` : 'Tailored ATS Resume'
-              })()
-            : 'Classic ATS Resume'
-        }
-        generating={resumeLibrary.generating}
-        atCap={resumeLibrary.resumes.length >= resumeLibrary.maxResumes}
-        maxResumes={resumeLibrary.maxResumes}
-        onPreview={resumeLibrary.previewResume}
-        onGenerate={handleGenerateResume}
-      />
+      {showBuilderModal && (
+        <Suspense fallback={null}>
+          <ResumeBuilderModal
+            isOpen={showBuilderModal}
+            onClose={() => setShowBuilderModal(false)}
+            profileSummary={activeSummary}
+            profileSkills={activeSkills}
+            profileExperience={activeExperience}
+            profileProjects={serverProjects}
+            profileEducation={activeEducation}
+            profileCertifications={serverCertifications}
+            defaultLabel={
+              selectedJobId
+                ? (() => {
+                    const rec = recommendations.find(
+                      (r) => String(r.job?.id || r.job_id) === String(selectedJobId)
+                    )
+                    const title = rec?.job?.title || rec?.title
+                    return title ? `${title} Tailored Resume` : 'Tailored ATS Resume'
+                  })()
+                : 'Classic ATS Resume'
+            }
+            generating={resumeLibrary.generating}
+            atCap={resumeLibrary.resumes.length >= resumeLibrary.maxResumes}
+            maxResumes={resumeLibrary.maxResumes}
+            onPreview={resumeLibrary.previewResume}
+            onGenerate={handleGenerateResume}
+          />
+        </Suspense>
+      )}
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>

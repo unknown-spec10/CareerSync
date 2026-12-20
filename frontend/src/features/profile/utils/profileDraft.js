@@ -3,6 +3,59 @@ const normalizeString = (value) => (value == null ? '' : String(value))
 const normalizeSkillList = (skills) =>
   Array.isArray(skills) ? skills.map((item) => normalizeString(item)) : []
 
+const normalizeCleanStringList = (items) =>
+  Array.isArray(items)
+    ? items.map((item) => normalizeString(item).trim()).filter(Boolean)
+    : []
+
+export const EMPTY_JOB_PREFERENCES = {
+  target_roles: [],
+  preferred_locations: [],
+  work_types: [],
+  experience_tiers: [],
+  visa_sponsorship: false,
+  min_salary: '',
+}
+
+export function normalizeJobPreferences(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_JOB_PREFERENCES }
+  }
+  return {
+    target_roles: normalizeCleanStringList(raw.target_roles),
+    preferred_locations: normalizeCleanStringList(raw.preferred_locations),
+    work_types: normalizeCleanStringList(raw.work_types).map((v) => v.toLowerCase()),
+    experience_tiers: normalizeCleanStringList(raw.experience_tiers).map((v) => v.toLowerCase()),
+    visa_sponsorship: Boolean(raw.visa_sponsorship),
+    min_salary: normalizeString(raw.min_salary),
+  }
+}
+
+export function hasAnyJobPreferences(raw) {
+  const prefs = normalizeJobPreferences(raw)
+  return (
+    prefs.target_roles.length > 0 ||
+    prefs.preferred_locations.length > 0 ||
+    prefs.work_types.length > 0 ||
+    prefs.experience_tiers.length > 0 ||
+    prefs.visa_sponsorship ||
+    prefs.min_salary.trim().length > 0
+  )
+}
+
+const areJobPreferencesEqual = (left, right) => {
+  const a = normalizeJobPreferences(left)
+  const b = normalizeJobPreferences(right)
+  return (
+    areSkillListsEqual(a.target_roles, b.target_roles) &&
+    areSkillListsEqual(a.preferred_locations, b.preferred_locations) &&
+    areSkillListsEqual(a.work_types, b.work_types) &&
+    areSkillListsEqual(a.experience_tiers, b.experience_tiers) &&
+    a.visa_sponsorship === b.visa_sponsorship &&
+    a.min_salary.trim() === b.min_salary.trim()
+  )
+}
+
 const normalizeRecordList = (records) =>
   Array.isArray(records) ? records.map((item) => (item && typeof item === 'object' ? { ...item } : {})) : []
 
@@ -42,13 +95,17 @@ const areRecordListsEqual = (left, right) => {
  * Capture an immutable snapshot of all editable profile sections when edit mode
  * begins so dirty-state detection and Cancel restoration share one baseline.
  */
-export function buildProfileEditSnapshot(profile, { skills, education, experience, summary }) {
+export function buildProfileEditSnapshot(
+  profile,
+  { skills, education, experience, summary, job_preferences }
+) {
   return {
     personal: {
       full_name: normalizeString(profile?.full_name),
       phone: normalizeString(profile?.phone),
       location: normalizeString(profile?.location),
     },
+    job_preferences: normalizeJobPreferences(job_preferences),
     skills: normalizeSkillList(skills),
     education: normalizeRecordList(education),
     experience: normalizeRecordList(experience),
@@ -73,6 +130,10 @@ export function getModifiedProfileSections(snapshot, current) {
     normalizeString(snapPersonal.location) !== normalizeString(currPersonal.location)
   ) {
     modified.push('Personal Information')
+  }
+
+  if (!areJobPreferencesEqual(snapshot.job_preferences, current.job_preferences)) {
+    modified.push('Job Preferences')
   }
 
   if (!areRecordListsEqual(snapshot.education, current.education)) {

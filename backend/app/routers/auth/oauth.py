@@ -21,6 +21,7 @@ from ...api_deps import get_db
 from ...auth import create_access_token, get_current_user, has_password
 from ...config import settings
 from ...core.time import utcnow
+from ...db import User
 from ..deps import get_user_or_404, rate_limit
 from .refusals import CodedRefusalRoute, refuse_login
 
@@ -620,7 +621,7 @@ def google_exchange(
 @router.post("/api/auth/google/link/start")
 def google_link_start(
     request: Request,
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Start an authenticated Google account-linking OAuth flow.
 
@@ -668,7 +669,7 @@ def google_link_start(
 def google_unlink(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
-    current_user=Depends(get_current_user),
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """Unlink Google sign-in from the current account.
 
@@ -685,8 +686,8 @@ def google_unlink(
         )
 
     if getattr(user, "login_subject", None) is not None:
-        setattr(user, "login_subject", None)
-    setattr(user, "login_method", "password")
+        user.login_subject = None
+    user.login_method = "password"
     db.commit()
 
     return {

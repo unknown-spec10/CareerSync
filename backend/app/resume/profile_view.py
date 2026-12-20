@@ -125,6 +125,93 @@ def skills(record: Any) -> list[str]:
     return names
 
 
+def default_job_preferences() -> dict[str, Any]:
+    """Empty job preferences payload with canonical keys."""
+    return {
+        "target_roles": [],
+        "preferred_locations": [],
+        "work_types": [],
+        "experience_tiers": [],
+        "visa_sponsorship": False,
+        "min_salary": None,
+    }
+
+
+def _clean_str_list(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in values:
+        text = str(item or "").strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+    return out
+
+
+def job_preferences(record: Any) -> dict[str, Any]:
+    """Structured job preferences from an Applicant row or dict, with legacy fallback."""
+    prefs = default_job_preferences()
+    if record is None:
+        return prefs
+
+    raw_prefs = (
+        record.get("job_preferences")
+        if isinstance(record, dict)
+        else getattr(record, "job_preferences", None)
+    )
+    has_structured = isinstance(raw_prefs, dict)
+    if has_structured:
+        prefs["target_roles"] = _clean_str_list(raw_prefs.get("target_roles"))
+        prefs["preferred_locations"] = _clean_str_list(raw_prefs.get("preferred_locations"))
+        prefs["work_types"] = [w.lower() for w in _clean_str_list(raw_prefs.get("work_types"))]
+        prefs["experience_tiers"] = [
+            t.lower() for t in _clean_str_list(raw_prefs.get("experience_tiers"))
+        ]
+        prefs["visa_sponsorship"] = bool(raw_prefs.get("visa_sponsorship"))
+        raw_salary = raw_prefs.get("min_salary")
+        if isinstance(raw_salary, str) and raw_salary.strip():
+            prefs["min_salary"] = raw_salary.strip()
+        elif isinstance(raw_salary, (int, float)):
+            prefs["min_salary"] = str(raw_salary)
+
+    if not has_structured:
+        legacy_locs = (
+            record.get("preferred_locations")
+            if isinstance(record, dict)
+            else getattr(record, "preferred_locations", None)
+        )
+        prefs["preferred_locations"] = _clean_str_list(legacy_locs)
+
+    return prefs
+
+
+def preferred_locations(record: Any) -> list[str]:
+    """Explicitly saved preferred locations (empty when none configured)."""
+    return list(job_preferences(record)["preferred_locations"])
+
+
+def target_roles(record: Any) -> list[str]:
+    """Explicitly saved target roles (empty when none configured)."""
+    return list(job_preferences(record)["target_roles"])
+
+
+def work_types(record: Any) -> list[str]:
+    """Explicitly saved work arrangements (remote, hybrid, on-site)."""
+    return list(job_preferences(record)["work_types"])
+
+
+def experience_tiers(record: Any) -> list[str]:
+    """Explicitly saved experience tiers (intern, fresher, early_career, experienced)."""
+    return list(job_preferences(record)["experience_tiers"])
+
+
+def visa_sponsorship(record: Any) -> bool:
+    """Whether the candidate requires employer-sponsored work authorization."""
+    return bool(job_preferences(record)["visa_sponsorship"])
+
+
 def location(record: Any) -> str | None:
     """Where the candidate is: ``personal.location``, else the applicant row's city/state."""
     value = personal(record).get("location")
@@ -178,6 +265,14 @@ def target_role(record: Any) -> str:
     interpolated into a prompt by any consumer of this accessor.
     """
     normalized = normalized_of(record)
+    explicit_roles = target_roles(record)
+    if explicit_roles:
+        for role in explicit_roles:
+            resolved = resolve_role(role)
+            if resolved != DEFAULT_ROLE:
+                return resolved
+        return DEFAULT_ROLE
+
     candidates: list[str] = []
 
     explicit = normalized.get("target_role")
@@ -313,13 +408,19 @@ def experience_level(record: Any, now: datetime.date | None = None) -> str:
 def summary_fields(record: Any) -> dict[str, Any]:
     """Convenience bundle for prompt builders and the retrieval/ranking gates."""
     parsed_personal = personal(record)
+    prefs = job_preferences(record)
     return {
         "name": str(parsed_personal.get("name") or ""),
         "target_role": target_role(record),
+        "target_roles": list(prefs["target_roles"]),
         "experience_years": years_experience(record),
         "effective_experience_years": effective_experience_years(record),
         "experience_level": experience_level(record),
+        "experience_tiers": list(prefs["experience_tiers"]),
         "location": location(record),
+        "preferred_locations": list(prefs["preferred_locations"]),
+        "work_types": list(prefs["work_types"]),
+        "visa_sponsorship": bool(prefs["visa_sponsorship"]),
         "skills": skills(record),
         "experience_items": experience(record),
         "projects": project_names(record),

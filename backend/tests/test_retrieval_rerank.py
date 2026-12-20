@@ -450,11 +450,11 @@ def test_attach_explanations_fills_every_entry_and_buys_only_the_top_n(monkeypat
     batch_calls = []
     single_calls = []
 
-    def fake_batch(applicant, items, db=None):
+    def fake_batch(applicant, items):
         batch_calls.append([job.id for job, _ in items])
         return {job.id: ("LLM sentence", "opencode") for job, _ in items}
 
-    def fake_single(applicant, job, breakdown, db=None):
+    def fake_single(applicant, job, breakdown):
         single_calls.append(job.id)
         return "LLM sentence", "opencode"
 

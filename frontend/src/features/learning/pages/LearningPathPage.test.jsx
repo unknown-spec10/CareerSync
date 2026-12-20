@@ -577,11 +577,11 @@ describe('LearningPathPage — honest media CTA contract', () => {
     renderPath('12')
     await screen.findByRole('heading', { name: 'DSA & System Design Learning Path' })
 
-    const dateInput = screen.getByLabelText(/target completion date/i)
+    const dateInput = screen.getByLabelText(/target date/i)
     await user.clear(dateInput)
     await user.type(dateInput, '2027-01-18')
 
-    const hoursInput = screen.getByLabelText(/weekly study hours/i)
+    const hoursInput = screen.getByLabelText(/weekly study/i)
     await user.clear(hoursInput)
     await user.type(hoursInput, '4')
 
@@ -640,7 +640,7 @@ describe('LearningPathPage — honest media CTA contract', () => {
         responseType: 'blob',
       })
       expect(createObjectURL).toHaveBeenCalledTimes(1)
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics')
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-ics'))
       expect(await screen.findByText('Calendar Exported')).toBeInTheDocument()
     } finally {
       window.URL.createObjectURL = origCreate
@@ -731,12 +731,264 @@ describe('LearningPathPage — honest media CTA contract', () => {
     renderPath('12')
     await screen.findByRole('heading', { name: 'DSA Path' })
 
-    const dateInput = screen.getByLabelText(/target completion date/i)
+    const dateInput = screen.getByLabelText(/target date/i)
     const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
     await user.type(dateInput, yesterday)
     await user.click(screen.getByRole('button', { name: /save pace/i }))
 
     expect(api.patch).not.toHaveBeenCalled()
+    expect(dateInput).toHaveAttribute('aria-invalid', 'true')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/target completion date cannot be in the past/i)
+    expect(dateInput).toHaveAttribute('aria-describedby', alert.id)
+    expect(dateInput).toHaveFocus()
+
+    // Editing the field clears its inline error
+    await user.clear(dateInput)
+    await user.type(dateInput, '2027-01-18')
+    expect(dateInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('announces loading state with role="status", sr-only text, and aria-hidden spinner', () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}))
+    renderPath('12')
+
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent('Loading learning path...')
+    const spinner = status.querySelector('.animate-spin')
+    expect(spinner).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('groups Study Days toggles inside a labelled role="group" and exposes Weekly Study unit hint', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'in_progress',
+        progress_percentage: 0,
+        completed_items: [],
+        topics_outline: [{ week: 'Week 1', skill_focus: 'Cache', action: 'Read' }],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+      },
+    })
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'DSA Path' })
+
+    const group = screen.getByRole('group', { name: /study days/i })
+    expect(group.querySelectorAll('button[aria-pressed]')).toHaveLength(7)
+
+    const hoursInput = screen.getByLabelText(/weekly study/i)
+    const hintId = hoursInput.getAttribute('aria-describedby')
+    expect(hintId).toBeTruthy()
+    expect(document.getElementById(hintId)).toHaveTextContent('hrs/wk')
+  })
+
+  it('reports inline aria-invalid error and focuses Weekly Study on out-of-range hours', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'in_progress',
+        progress_percentage: 0,
+        completed_items: [],
+        topics_outline: [{ week: 'Week 1', skill_focus: 'Cache', action: 'Read' }],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+      },
+    })
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'DSA Path' })
+
+    const hoursInput = screen.getByLabelText(/weekly study/i)
+    await user.type(hoursInput, '99')
+    await user.click(screen.getByRole('button', { name: /save pace/i }))
+
+    expect(api.patch).not.toHaveBeenCalled()
+    expect(hoursInput).toHaveAttribute('aria-invalid', 'true')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/weekly study hours must be a whole number between 1 and 60/i)
+    expect(hoursInput.getAttribute('aria-describedby')).toContain(alert.id)
+    expect(hoursInput).toHaveFocus()
+
+    await user.clear(hoursInput)
+    await user.type(hoursInput, '5')
+    expect(hoursInput).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows inline error for empty title and restores focus to edit button on cancel and save', async () => {
+    const user = userEvent.setup()
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'Original Path',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+    api.patch.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'Updated Path',
+        status: 'active',
+        progress_percentage: 0,
+        completed_items: [],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        topics_outline: [],
+        skill_gaps: {},
+      },
+    })
+
+    renderPath('12')
+    await screen.findByRole('heading', { name: 'Original Path' })
+
+    // Open editor, submit empty title -> inline error + focus stays on input
+    await user.click(screen.getByRole('button', { name: /edit learning path title/i }))
+    const titleInput = screen.getByRole('textbox', { name: /learning path title/i })
+    await user.clear(titleInput)
+    await user.click(screen.getByRole('button', { name: /^save$/i }))
+
+    expect(api.patch).not.toHaveBeenCalled()
+    expect(titleInput).toHaveAttribute('aria-invalid', 'true')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(/title cannot be empty/i)
+    expect(titleInput).toHaveAttribute('aria-describedby', alert.id)
+    expect(titleInput).toHaveFocus()
+
+    // Cancel via Escape restores focus to Edit learning path title button
+    await user.keyboard('{Escape}')
+    const editBtnAfterCancel = screen.getByRole('button', { name: /edit learning path title/i })
+    expect(editBtnAfterCancel).toHaveFocus()
+
+    // Re-open, type valid title, save -> restores focus to Edit learning path title button
+    await user.click(editBtnAfterCancel)
+    const reopenedInput = screen.getByRole('textbox', { name: /learning path title/i })
+    await user.clear(reopenedInput)
+    await user.type(reopenedInput, 'Updated Path')
+    await user.click(screen.getByRole('button', { name: /^save$/i }))
+
+    await screen.findByRole('heading', { name: 'Updated Path' })
+    expect(screen.getByRole('button', { name: /edit learning path title/i })).toHaveFocus()
+  })
+
+  it('announces .ics calendar export in a persistent LiveRegion and re-announces on repeat export', async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => 'blob:mock-ics')
+    const revokeObjectURL = vi.fn()
+    const origCreate = window.URL.createObjectURL
+    const origRevoke = window.URL.revokeObjectURL
+    window.URL.createObjectURL = createObjectURL
+    window.URL.revokeObjectURL = revokeObjectURL
+
+    api.get
+      .mockResolvedValueOnce({
+        data: {
+          id: 12,
+          title: 'System Design Track',
+          status: 'active',
+          progress_percentage: 0,
+          completed_items: [],
+          topics_outline: [{ week: 'Week 1', skill_focus: 'Caching', action: 'Study LRU.' }],
+          recommended_courses: [],
+          recommended_projects: [],
+          practice_problems: [],
+          skill_gaps: {},
+        },
+      })
+      .mockResolvedValueOnce({
+        data: new Blob(['BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'], { type: 'text/calendar' }),
+      })
+      .mockResolvedValueOnce({
+        data: new Blob(['BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'], { type: 'text/calendar' }),
+      })
+
+    try {
+      renderPath('12')
+      await screen.findByRole('heading', { name: 'System Design Track' })
+
+      const liveRegion = screen.getAllByRole('status').find((el) => el.getAttribute('aria-live') === 'polite')
+      expect(liveRegion).toBeInTheDocument()
+      expect(liveRegion).toHaveTextContent('')
+
+      const exportBtn = screen.getByRole('button', { name: /export calendar \(\.ics\)/i })
+      await user.click(exportBtn)
+      await waitFor(() => {
+        expect(liveRegion).toHaveTextContent('Calendar exported as .ics file.')
+      })
+
+      // Second export clears and re-announces cleanly
+      await user.click(screen.getByRole('button', { name: /calendar exported|export calendar/i }))
+      await waitFor(() => {
+        expect(createObjectURL).toHaveBeenCalledTimes(2)
+        expect(liveRegion).toHaveTextContent('Calendar exported as .ics file.')
+      })
+    } finally {
+      window.URL.createObjectURL = origCreate
+      window.URL.revokeObjectURL = origRevoke
+    }
+  })
+
+  it('scrolls to and focuses the next unchecked step checkbox after Return to Next Step closes the modal', async () => {
+    const user = userEvent.setup()
+    const scrollIntoView = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+
+    api.get.mockResolvedValueOnce({
+      data: {
+        id: 12,
+        title: 'DSA Path',
+        status: 'in_progress',
+        progress_percentage: 50,
+        completed_items: ['milestone:0'],
+        topics_outline: [
+          { week: 'Week 1', skill_focus: 'Rate Limiter', action: 'Done.' },
+          { week: 'Week 2', skill_focus: 'LRU Cache', action: 'Pending.' },
+        ],
+        recommended_courses: [],
+        recommended_projects: [],
+        practice_problems: [],
+        skill_gaps: {},
+      },
+    })
+
+    try {
+      renderPath('12')
+      await screen.findByRole('heading', { name: 'DSA Path' })
+
+      await user.click(screen.getByRole('button', { name: /mark finished/i }))
+      expect(await screen.findByText(/finish learning path early\?/i)).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: /return to next step/i }))
+
+      await waitFor(() => {
+        expect(screen.queryByText(/finish learning path early\?/i)).not.toBeInTheDocument()
+      })
+
+      const nextCheckbox = screen.getByRole('checkbox', { name: /mark step 02 lru cache as completed/i })
+      expect(nextCheckbox).toHaveFocus()
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
   })
 
   it('opens a confirmation modal when Mark Finished is clicked with unchecked items remaining', async () => {

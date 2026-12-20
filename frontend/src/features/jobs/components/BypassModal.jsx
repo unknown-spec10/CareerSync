@@ -1,58 +1,14 @@
-import React, { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
 import {
-  AlertTriangle,
   Zap,
   Coins,
   Loader2
 } from 'lucide-react'
 import Modal from '../../../shared/components/Modal'
-import Heading from '../../../shared/components/Heading'
-import StatusBanner from '../../../shared/components/StatusBanner'
-
-// Cooldown countdown shared by the header refresh button and the bypass modal.
-export const CooldownTimer = React.memo(({ expiresAt, onCooldownEnd, className }) => {
-  const [timeLeft, setTimeLeft] = useState('')
-
-  useEffect(() => {
-    if (!expiresAt) {
-      setTimeLeft('')
-      return undefined
-    }
-
-    const calculateTimeLeft = () => {
-      const difference = +new Date(expiresAt) - +new Date()
-      if (difference <= 0) {
-        setTimeLeft('')
-        if (onCooldownEnd) {
-          onCooldownEnd()
-        }
-        return
-      }
-
-      const hours = Math.floor(difference / (1000 * 60 * 60))
-      const minutes = Math.floor((difference / 1000 / 60) % 60)
-      const seconds = Math.floor((difference / 1000) % 60)
-
-      setTimeLeft(
-        `${hours}h ${minutes.toString().padStart(2, '0')}m ${seconds.toString().padStart(2, '0')}s`
-      )
-    }
-
-    calculateTimeLeft()
-    const interval = setInterval(calculateTimeLeft, 1000)
-    return () => clearInterval(interval)
-  }, [expiresAt, onCooldownEnd])
-
-  if (!timeLeft) return <span className={className}>calculating...</span>
-
-  return (
-    <span className={className}>
-      {timeLeft}
-    </span>
-  )
-})
-CooldownTimer.displayName = 'CooldownTimer'
+import { CooldownTimer } from './CooldownTimer'
+import ErrorNotice from '../../../shared/components/ErrorNotice'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
+import { loadCredits } from '../../../shared/api/queries'
+import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 
 // Cooldown bypass confirmation modal. Controlled entirely via props; the
 // native <dialog> supplies the top layer, focus containment and Esc/light
@@ -67,8 +23,81 @@ export default function BypassModal({
   recalcLoading,
   onConfirmBypass,
   error = '',
-  isCreditError = false
+  isCreditError = false,
+  creditError = null,
 }) {
+  const { data: cachedCredits } = useCachedQuery(CACHE_KEYS.credits, loadCredits, {
+    enabled: false,
+  })
+
+  const isPremium = Boolean(cachedCredits?.is_premium)
+  const nextRefillAt = cachedCredits?.next_refill_at ?? null
+  const dailyResetAt = cachedCredits?.daily_reset_at ?? null
+  const creditsUsedToday =
+    typeof cachedCredits?.usage_today?.credits === 'number'
+      ? cachedCredits.usage_today.credits
+      : null
+  const maxDailyCredits =
+    typeof cachedCredits?.limits?.max_daily_credits === 'number' &&
+    cachedCredits.limits.max_daily_credits > 0
+      ? cachedCredits.limits.max_daily_credits
+      : null
+  const isDailyCappedPreflight =
+    creditsUsedToday !== null &&
+    maxDailyCredits !== null &&
+    creditsUsedToday + bypassCost > maxDailyCredits
+  const isLowBalancePreflight =
+    creditsBalance !== null && creditsBalance < bypassCost
+
+  const resolvedPostError = creditError
+    ? {
+        ...creditError,
+        isPremium: creditError.isPremium || isPremium,
+        canUpgradeToResolve:
+          creditError.reason === 'daily_limit_reached' || creditError.isPremium || isPremium
+            ? false
+            : creditError.canUpgradeToResolve,
+        nextRefillAt: creditError.nextRefillAt || nextRefillAt,
+        dailyResetAt: creditError.dailyResetAt || dailyResetAt,
+      }
+    : isCreditError && error
+      ? {
+          status: 402,
+          message: error,
+          reason: /daily (?:usage )?limit reached/i.test(error)
+            ? 'daily_limit_reached'
+            : 'insufficient_credits',
+          isPremium,
+          canUpgradeToResolve: !isPremium && !/daily (?:usage )?limit reached/i.test(error),
+          nextRefillAt,
+          dailyResetAt,
+        }
+      : null
+
+  const preflightError = isDailyCappedPreflight
+    ? {
+        status: 402,
+        reason: 'daily_limit_reached',
+        isPremium,
+        canUpgradeToResolve: false,
+        dailyResetAt,
+        nextRefillAt,
+        creditsUsedToday,
+        maxDailyCredits,
+        remainingToday: Math.max(0, maxDailyCredits - creditsUsedToday),
+      }
+    : isLowBalancePreflight
+      ? {
+          status: 402,
+          reason: 'insufficient_credits',
+          message: `You need at least ${bypassCost} credits to refresh early. Wait for your free refresh or weekly credit refill.`,
+          isPremium,
+          canUpgradeToResolve: !isPremium,
+          nextRefillAt,
+          dailyResetAt,
+        }
+      : null
+
   return (
     <Modal
       isOpen={open}
@@ -86,7 +115,7 @@ export default function BypassModal({
           </button>
           <button
             type="button"
-            disabled={recalcLoading || (creditsBalance !== null && creditsBalance < bypassCost)}
+            disabled={recalcLoading || isLowBalancePreflight || isDailyCappedPreflight}
             onClick={onConfirmBypass}
             aria-busy={recalcLoading}
             className="app-btn-primary flex-1 text-sm"
@@ -148,45 +177,23 @@ export default function BypassModal({
         {/* A failed paid refresh is reported here, inside the top-layer dialog.
             A toast raised behind a native <dialog> is invisible and expires
             before the user dismisses it. */}
-        {error && (
-          <div role="alert" className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="text-caption font-semibold text-error-ink">{error}</p>
-              {isCreditError && (
-                <Link
-                  to="/dashboard/upgrade"
-                  onClick={onClose}
-                  className="app-btn-secondary app-btn-sm mt-2 inline-flex"
-                >
-                  See plans
-                </Link>
-              )}
-            </div>
-          </div>
-        )}
+        {resolvedPostError ? (
+          <CreditLimitNotice error={resolvedPostError} onActionClick={onClose} />
+        ) : error ? (
+          <ErrorNotice message={error} />
+        ) : null}
 
-        {creditsBalance !== null && creditsBalance < bypassCost && (
-          <StatusBanner
-            tone="error"
-            unstyled
-            className="p-3 bg-error/10 border border-error/20 rounded-card flex items-start gap-2.5"
-          >
-            <AlertTriangle className="w-5 h-5 text-error-ink mt-0.5 shrink-0" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <Heading level={3} className="text-caption font-bold text-error-ink">Insufficient Credits</Heading>
-              <p className="text-[11px] text-ink-muted mt-0.5 leading-normal">
-                You need at least {bypassCost} credits to refresh early. Wait for your free refresh or weekly credit refill.
-              </p>
-              <Link
-                to="/dashboard/upgrade"
-                onClick={onClose}
-                className="app-btn-secondary app-btn-sm mt-2 inline-flex"
-              >
-                See plans
-              </Link>
-            </div>
-          </StatusBanner>
+        {!resolvedPostError && preflightError && (
+          <CreditLimitNotice
+            error={preflightError}
+            title={
+              preflightError.reason === 'daily_limit_reached'
+                ? 'Daily usage limit reached'
+                : 'Insufficient Credits'
+            }
+            titleLevel={3}
+            onActionClick={onClose}
+          />
         )}
       </div>
     </Modal>

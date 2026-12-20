@@ -1,38 +1,23 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
+import CreditLimitNotice from '../../../shared/components/CreditLimitNotice'
 import { invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
-import { getApiError } from '../../../shared/utils/apiError'
+import { getApiError, parseCreditError } from '../../../shared/utils/apiError'
 import Debrief from '../components/Debrief'
 import Evaluating from '../components/Evaluating'
 
 export default function InterviewResultsPage() {
   const { sessionId } = useParams()
+  const location = useLocation()
   const navigate = useNavigate()
+  const routeMode = typeof location.state?.mode === 'string' ? location.state.mode : null
   const [debrief, setDebrief] = useState(null)
-  const [title, setTitle] = useState('Live interview')
-  const [historyProblemId, setHistoryProblemId] = useState('')
   const [learningBusy, setLearningBusy] = useState(false)
   const [learningError, setLearningError] = useState('')
-  const [learningCreditError, setLearningCreditError] = useState(false)
+  const [learningCreditError, setLearningCreditError] = useState(null)
   const [learningPathId, setLearningPathId] = useState(null)
-
-  useEffect(() => {
-    let alive = true
-    void api
-      .get('/api/live-interview/history')
-      .then(({ data }) => {
-        if (!alive || !Array.isArray(data)) return
-        const row = data.find((r) => r.session_id === sessionId)
-        if (row?.problem_title) setTitle(row.problem_title)
-        if (row?.problem_id) setHistoryProblemId(row.problem_id)
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [sessionId])
 
   // If this session already paid for a path, say so up front: the CTA renders
   // "Open" instead of inviting a second (doomed) generation. Read-only probe —
@@ -52,25 +37,31 @@ export default function InterviewResultsPage() {
 
   const onReady = useCallback((d) => setDebrief(d), [])
 
+  const sessionMode = routeMode || null
+
   const createLearningPath = async () => {
     setLearningBusy(true)
     setLearningError('')
-    setLearningCreditError(false)
+    setLearningCreditError(null)
     try {
       const { data } = await api.post(`/api/interview/generate-learning-path/${sessionId}`)
       invalidate(CACHE_KEYS.credits)
       if (data?.path_id) setLearningPathId(data.path_id)
     } catch (err) {
-      const status = err?.response?.status ?? err?.status ?? null
-      setLearningCreditError(status === 402)
-      setLearningError(getApiError(err, 'Could not create your learning path yet.'))
+      const parsedCreditError = parseCreditError(err, 'Could not create your learning path yet.')
+      setLearningCreditError(parsedCreditError)
+      setLearningError(
+        parsedCreditError
+          ? parsedCreditError.message
+          : getApiError(err, 'Could not create your learning path yet.')
+      )
     } finally {
       setLearningBusy(false)
     }
   }
 
   if (!debrief) {
-    return <Evaluating sid={sessionId} onReady={onReady} />
+    return <Evaluating sid={sessionId} mode={sessionMode} onReady={onReady} />
   }
 
   // All debrief actions live in one header row: Download and AI Guru as
@@ -100,19 +91,17 @@ export default function InterviewResultsPage() {
           <span className="text-caption tabular-nums text-ink-subtle">10 credits</span>
         </div>
       )}
-      {learningError && (
-        <ErrorNotice
-          className="w-full"
-          message={learningError}
-          action={learningCreditError ? { to: '/dashboard/upgrade', label: 'See plans' } : undefined}
-        />
-      )}
+      {learningCreditError ? (
+        <CreditLimitNotice className="w-full" error={learningCreditError} />
+      ) : learningError ? (
+        <ErrorNotice className="w-full" message={learningError} />
+      ) : null}
     </>
   )
 
-  const resolvedTitle = debrief.problem?.title || title
+  const resolvedTitle = debrief.problem?.title || 'Live interview'
   const resolvedMode = debrief.mode || debrief.problem?.mode || 'coding'
-  const problemId = debrief.problem?.id || historyProblemId
+  const problemId = debrief.problem?.id || ''
 
   const handleRetry = problemId
     ? () => {

@@ -1,8 +1,8 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useState, useMemo, useRef, useCallback } from 'react'
 import {
   Briefcase, Calendar, CheckCircle, XCircle,
   Send, PartyPopper, ChevronRight, BrainCircuit,
-  Zap, User, TrendingUp, Search, Plus, Trash2, Bookmark
+  Zap, User, TrendingUp, Search, Plus, Bookmark
 } from 'lucide-react'
 import api from '../../../shared/api/api'
 import { Link, useNavigate } from 'react-router-dom'
@@ -11,13 +11,8 @@ import { ToastContainer } from '../../../shared/components/Toast'
 import EmptyState from '../../../shared/components/EmptyState'
 import ErrorNotice from '../../../shared/components/ErrorNotice'
 import ConfirmDialog from '../../../shared/components/ConfirmDialog'
-import CoverLetterComposer from '../../../shared/components/CoverLetterComposer'
-import LiveRegion from '../../../shared/components/LiveRegion'
-import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
-import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
-import { focusFirstInvalidField } from '../../../shared/utils/formA11y'
 import { useCachedQuery, invalidate, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import { loadApplications } from '../../../shared/api/queries'
 import ApplicationTracker, {
@@ -25,14 +20,12 @@ import ApplicationTracker, {
   groupApplicationsByLane,
   mapStatusToColumn,
 } from '../components/ApplicationTracker'
-import ApplicationFormFields from '../components/ApplicationFormFields'
+import AddExternalJobModal from '../components/AddExternalJobModal'
+import ApplicationDetailsModal from '../components/ApplicationDetailsModal'
 import CalendarExportActions from '../components/CalendarExportActions'
 import {
   isInterviewInPast,
   parseInterviewTimestamp,
-  serializeInterviewDateTime,
-  toDateInputValue,
-  toTimeInputValue,
 } from '../../../shared/utils/calendarExport'
 
 const SOURCE_FILTERS = [
@@ -41,34 +34,14 @@ const SOURCE_FILTERS = [
   { id: 'external', label: 'External' },
 ]
 
-const EMPTY_EXTERNAL_FORM = {
-  external_title: '',
-  external_company: '',
-  status: 'applied',
-  interview_date: '',
-  interview_time: '',
-  salary_range: '',
-  external_url: '',
-  student_notes: '',
-  cover_letter: '',
-}
-
-function validateExternalUrl(value) {
-  const trimmed = String(value || '').trim()
-  if (!trimmed) return ''
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return 'Enter a full http(s) URL (for example https://company.com/careers).'
-    }
-    return ''
-  } catch {
-    return 'Enter a full http(s) URL (for example https://company.com/careers).'
-  }
-}
-
 export default function MyApplicationsPage() {
-  const toast = useToast()
+  const {
+    toasts,
+    removeToast,
+    success: showSuccess,
+    error: showError,
+    info: showInfo,
+  } = useToast()
   const navigate = useNavigate()
   // The board is one of five consumers of the shared applications read. It
   // keeps its own derived data (lanes, activity, summary) and its own error
@@ -108,31 +81,9 @@ export default function MyApplicationsPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState('all')
 
-  // Add External Job modal state.
+  // Modal open targets & delete external application confirmation dialog state.
   const [addModalOpen, setAddModalOpen] = useState(false)
-  const [externalForm, setExternalForm] = useState(EMPTY_EXTERNAL_FORM)
-  const [externalFieldErrors, setExternalFieldErrors] = useState({})
-  const [externalSubmitError, setExternalSubmitError] = useState('')
-  const [creatingExternal, setCreatingExternal] = useState(false)
-  const [externalCoverGenerating, setExternalCoverGenerating] = useState(false)
-  const [addCloseBlockedMessage, setAddCloseBlockedMessage] = useState('')
-  const extTitleRef = useRef(null)
-  const extCompanyRef = useRef(null)
-  const extUrlRef = useRef(null)
-
-  // Application Details & Notes modal state.
   const [detailTarget, setDetailTarget] = useState(null)
-  const [detailForm, setDetailForm] = useState(EMPTY_EXTERNAL_FORM)
-  const [detailFieldErrors, setDetailFieldErrors] = useState({})
-  const [detailCloseBlockedMessage, setDetailCloseBlockedMessage] = useState('')
-  const [detailSubmitError, setDetailSubmitError] = useState('')
-  const [savingDetails, setSavingDetails] = useState(false)
-  const [detailCoverGenerating, setDetailCoverGenerating] = useState(false)
-  const detailTitleRef = useRef(null)
-  const detailCompanyRef = useRef(null)
-  const detailUrlRef = useRef(null)
-
-  // Delete external application confirmation dialog state.
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleteError, setDeleteError] = useState('')
   const [deletingExternal, setDeletingExternal] = useState(false)
@@ -219,10 +170,44 @@ export default function MyApplicationsPage() {
       .slice(0, 3)
   }, [grouped])
 
-  function handlePrepareAI(app) {
-    toast.info(`Opening AI Coach to prepare for ${app.job_title || 'your interview'}...`)
+  const handlePrepareAI = useCallback((app) => {
+    showInfo(`Opening AI Coach to prepare for ${app.job_title || 'your interview'}...`)
     navigate(app.job_id ? `/dashboard/interview?job=${app.job_id}` : '/dashboard/interview')
-  }
+  }, [showInfo, navigate])
+
+  const handleOfferDecision = useCallback((app, status) => {
+    setOfferDecisionTarget({ app, status })
+  }, [])
+
+  const handleUpdateStatus = useCallback(async (appId, newStatus) => {
+    if (pendingStatusRef.current.has(appId)) return
+    pendingStatusRef.current.add(appId)
+    setPendingStatusIds(new Set(pendingStatusRef.current))
+    try {
+      const target = applications.find((item) => item.application_id === appId)
+      const isCanonicalExternal =
+        target?.source_type === 'external' && target?.job_id != null
+      if (isCanonicalExternal) {
+        await api.patch(`/api/jobs/${target.job_id}/application`, { status: newStatus })
+      } else {
+        // The route declares `status: str = Body(...)`, i.e. a bare JSON string.
+        // Sending `{ status: ... }` answered 422 and silently broke Accept/Decline.
+        await api.patch(`/api/student/applications/${appId}/status`, newStatus)
+      }
+      showSuccess(`Application status updated successfully.`)
+      // The board is not the only reader: the layout bell, the job board's
+      // Applied badges and the dashboard stats render the same entry. Drop it
+      // and re-read once, so every consumer sees the new status.
+      invalidate(CACHE_KEYS.applications)
+      await refetchApplications()
+    } catch (err) {
+      console.error(err)
+      showError(getApiError(err, 'Failed to update status. Please try again.'))
+    } finally {
+      pendingStatusRef.current.delete(appId)
+      setPendingStatusIds(new Set(pendingStatusRef.current))
+    }
+  }, [applications, showSuccess, showError, refetchApplications])
 
   const handleConfirmWithdraw = async () => {
     if (!withdrawTarget) return
@@ -242,261 +227,46 @@ export default function MyApplicationsPage() {
     }
   }
 
-  const handleStageChange = (app, nextStatus) => {
+  const handleStageChange = useCallback((app, nextStatus) => {
     if (nextStatus === 'withdrawn') {
       setWithdrawTarget(app)
       return
     }
     handleUpdateStatus(app.application_id, nextStatus)
-  }
+  }, [handleUpdateStatus])
 
-  const handleUpdateStatus = async (appId, newStatus) => {
-    if (pendingStatusRef.current.has(appId)) return
-    pendingStatusRef.current.add(appId)
-    setPendingStatusIds(new Set(pendingStatusRef.current))
-    try {
-      const target = applications.find((item) => item.application_id === appId)
-      const isCanonicalExternal =
-        target?.source_type === 'external' && target?.job_id != null
-      if (isCanonicalExternal) {
-        await api.patch(`/api/jobs/${target.job_id}/application`, { status: newStatus })
-      } else {
-        // The route declares `status: str = Body(...)`, i.e. a bare JSON string.
-        // Sending `{ status: ... }` answered 422 and silently broke Accept/Decline.
-        await api.patch(`/api/student/applications/${appId}/status`, newStatus)
-      }
-      toast.success(`Application status updated successfully.`)
-      // The board is not the only reader: the layout bell, the job board's
-      // Applied badges and the dashboard stats render the same entry. Drop it
-      // and re-read once, so every consumer sees the new status.
-      invalidate(CACHE_KEYS.applications)
-      await refetchApplications()
-    } catch (err) {
-      console.error(err)
-      toast.error(getApiError(err, 'Failed to update status. Please try again.'))
-    } finally {
-      pendingStatusRef.current.delete(appId)
-      setPendingStatusIds(new Set(pendingStatusRef.current))
-    }
-  }
-
-  const handleOpenAddModal = () => {
-    setExternalForm(EMPTY_EXTERNAL_FORM)
-    setExternalFieldErrors({})
-    setExternalSubmitError('')
+  const handleOpenAddModal = useCallback(() => {
     setAddModalOpen(true)
-  }
+  }, [])
 
-  const handleCloseAddModal = () => {
-    if (creatingExternal) {
-      setAddCloseBlockedMessage('Submission in progress. Closing is paused until it finishes.')
-      return
-    }
-    if (externalCoverGenerating) {
-      setAddCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
-      return
-    }
+  const handleCloseAddModal = useCallback(() => {
     setAddModalOpen(false)
-    setExternalFieldErrors({})
-    setExternalSubmitError('')
-    setAddCloseBlockedMessage('')
-  }
+  }, [])
 
-  const handleExternalFieldChange = (field, value) => {
-    setExternalForm((prev) => ({
-      ...prev,
-      [field]: value,
-      ...(field === 'interview_date' && !value ? { interview_time: '' } : {}),
-    }))
-    if (externalFieldErrors[field]) {
-      setExternalFieldErrors((prev) => ({ ...prev, [field]: '' }))
-    }
-    if (externalSubmitError) setExternalSubmitError('')
-  }
+  const handleExternalCreated = useCallback(async () => {
+    showSuccess('External job application added.')
+    invalidate(CACHE_KEYS.applications)
+    await refetchApplications()
+  }, [showSuccess, refetchApplications])
 
-  const handleDetailFieldChange = (field, value) => {
-    setDetailForm((prev) => ({
-      ...prev,
-      [field]: value,
-      ...(field === 'interview_date' && !value ? { interview_time: '' } : {}),
-    }))
-    if (detailFieldErrors[field]) {
-      setDetailFieldErrors((prev) => ({ ...prev, [field]: '' }))
-    }
-    if (detailSubmitError) setDetailSubmitError('')
-  }
-
-  const handleCreateExternal = async (e) => {
-    e.preventDefault()
-    if (creatingExternal || externalCoverGenerating) return
-    const title = externalForm.external_title.trim()
-    const company = externalForm.external_company.trim()
-    const nextErrors = {}
-    if (!title) nextErrors.external_title = 'Please enter a job title.'
-    if (!company) nextErrors.external_company = 'Please enter a company name.'
-    const urlError = validateExternalUrl(externalForm.external_url)
-    if (urlError) nextErrors.external_url = urlError
-    if (Object.keys(nextErrors).length > 0) {
-      setExternalFieldErrors(nextErrors)
-      setExternalSubmitError('')
-      focusFirstInvalidField(
-        {
-          external_title: extTitleRef,
-          external_company: extCompanyRef,
-          external_url: extUrlRef,
-        },
-        nextErrors
-      )
-      return
-    }
-
-    setExternalFieldErrors({})
-    setExternalSubmitError('')
-    setAddCloseBlockedMessage('')
-    setCreatingExternal(true)
-    try {
-      await api.post('/api/student/applications/external', {
-        external_title: title,
-        external_company: company,
-        status: externalForm.status || 'applied',
-        interview_date: serializeInterviewDateTime(
-          externalForm.interview_date,
-          externalForm.interview_time
-        ),
-        salary_range: externalForm.salary_range.trim() || null,
-        external_url: externalForm.external_url.trim() || null,
-        student_notes: externalForm.student_notes.trim() || null,
-        cover_letter: externalForm.cover_letter.trim() || null,
-      })
-      toast.success('External job application added.')
-      setAddModalOpen(false)
-      setExternalForm(EMPTY_EXTERNAL_FORM)
-      setExternalFieldErrors({})
-      setExternalSubmitError('')
-      invalidate(CACHE_KEYS.applications)
-      await refetchApplications()
-    } catch (err) {
-      console.error(err)
-      setExternalSubmitError(
-        getApiError(err, 'Failed to add external application. Please try again.')
-      )
-    } finally {
-      setCreatingExternal(false)
-    }
-  }
-
-  const handleOpenDetails = (app) => {
-    const normalized = String(app.status || 'applied').toLowerCase()
-    const mappedStatus =
-      normalized === 'interview'
-        ? 'interviewing'
-        : normalized === 'reviewing'
-          ? 'under_review'
-          : normalized
-    setDetailFieldErrors({})
-    setDetailSubmitError('')
+  const handleOpenDetails = useCallback((app) => {
     setDetailTarget(app)
-    setDetailForm({
-      external_title: app.job_title || app.title || '',
-      external_company: app.company || app.company_name || '',
-      status: mappedStatus,
-      interview_date: toDateInputValue(app.interview_date),
-      interview_time: toTimeInputValue(app.interview_date),
-      salary_range: app.salary_range || '',
-      external_url: app.external_url || '',
-      student_notes: app.student_notes || '',
-      cover_letter: app.cover_letter || '',
-    })
-  }
+  }, [])
 
-  const handleCloseDetails = () => {
-    if (savingDetails) {
-      setDetailCloseBlockedMessage('Saving changes. Closing is paused until it finishes.')
-      return
-    }
-    if (deletingExternal) {
-      setDetailCloseBlockedMessage('Deleting application. Closing is paused until it finishes.')
-      return
-    }
-    if (detailCoverGenerating) {
-      setDetailCloseBlockedMessage('Cover letter draft in progress. Closing is paused until it finishes.')
-      return
-    }
+  const handleCloseDetails = useCallback(() => {
     setDetailTarget(null)
-    setDetailFieldErrors({})
-    setDetailSubmitError('')
-    setDetailCloseBlockedMessage('')
-  }
+  }, [])
 
-  const handleSaveDetails = async (e) => {
-    e.preventDefault()
-    if (!detailTarget || savingDetails || deletingExternal || detailCoverGenerating) return
-    const isExternal = Boolean(detailTarget.is_external || detailTarget.job_id == null)
+  const handleRequestDeleteExternal = useCallback((app) => {
+    setDeleteError('')
+    setDeleteTarget(app)
+  }, [])
 
-    const currentStatus = String(detailTarget.status || 'applied').toLowerCase()
-    const normalizedCurrentStatus =
-      currentStatus === 'interview'
-        ? 'interviewing'
-        : currentStatus === 'reviewing'
-          ? 'under_review'
-          : currentStatus
-    const payload = {
-      status: detailForm.status || normalizedCurrentStatus,
-      interview_date: serializeInterviewDateTime(
-        detailForm.interview_date,
-        detailForm.interview_time
-      ),
-      salary_range: detailForm.salary_range.trim() || null,
-      student_notes: detailForm.student_notes.trim() || null,
-    }
-    if (isExternal) {
-      const title = detailForm.external_title.trim()
-      const company = detailForm.external_company.trim()
-      const nextErrors = {}
-      if (!title) nextErrors.external_title = 'Please enter a job title.'
-      if (!company) nextErrors.external_company = 'Please enter a company name.'
-      const urlError = validateExternalUrl(detailForm.external_url)
-      if (urlError) nextErrors.external_url = urlError
-      if (Object.keys(nextErrors).length > 0) {
-        setDetailFieldErrors(nextErrors)
-        setDetailSubmitError('')
-        focusFirstInvalidField(
-          {
-            external_title: detailTitleRef,
-            external_company: detailCompanyRef,
-            external_url: detailUrlRef,
-          },
-          nextErrors
-        )
-        return
-      }
-      payload.external_title = title
-      payload.external_company = company
-      payload.external_url = detailForm.external_url.trim() || null
-    }
-    payload.cover_letter = detailForm.cover_letter.trim() || null
-
-    setDetailFieldErrors({})
-    setDetailSubmitError('')
-    setDetailCloseBlockedMessage('')
-    setSavingDetails(true)
-    try {
-      await api.patch(`/api/student/applications/${detailTarget.application_id}`, payload)
-      toast.success('Application details saved.')
-      setDetailTarget(null)
-      setDetailFieldErrors({})
-      setDetailSubmitError('')
-      invalidate(CACHE_KEYS.applications)
-      await refetchApplications()
-    } catch (err) {
-      console.error(err)
-      setDetailSubmitError(
-        getApiError(err, 'Failed to save application details. Please try again.')
-      )
-    } finally {
-      setSavingDetails(false)
-    }
-  }
+  const handleDetailsSaved = useCallback(async () => {
+    showSuccess('Application details saved.')
+    invalidate(CACHE_KEYS.applications)
+    await refetchApplications()
+  }, [showSuccess, refetchApplications])
 
   const handleConfirmDeleteExternal = async () => {
     if (!deleteTarget || deletingExternal) return
@@ -504,12 +274,10 @@ export default function MyApplicationsPage() {
     setDeletingExternal(true)
     try {
       await api.delete(`/api/student/applications/${deleteTarget.application_id}`)
-      toast.success('External application deleted.')
+      showSuccess('External application deleted.')
       setDeleteTarget(null)
       setDeleteError('')
       setDetailTarget(null)
-      setDetailFieldErrors({})
-      setDetailSubmitError('')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
@@ -522,54 +290,7 @@ export default function MyApplicationsPage() {
     }
   }
 
-  const detailIsExternal = Boolean(detailTarget && (detailTarget.is_external || detailTarget.job_id == null))
-  const detailNormalizedStatus = String(detailTarget?.status || 'applied').toLowerCase()
-  const detailIsTerminalForWithdraw = ['accepted', 'declined', 'rejected'].includes(detailNormalizedStatus)
-  const detailCalendarInterviewDate = serializeInterviewDateTime(
-    detailForm.interview_date,
-    detailForm.interview_time
-  )
-  const detailCalendarApplication =
-    detailTarget && detailCalendarInterviewDate
-      ? {
-          ...detailTarget,
-          job_title: detailIsExternal ? detailForm.external_title : detailTarget.job_title || detailTarget.title,
-          company: detailIsExternal ? detailForm.external_company : detailTarget.company || detailTarget.company_name,
-          interview_date: detailCalendarInterviewDate,
-          student_notes: detailForm.student_notes,
-          external_url: detailIsExternal ? detailForm.external_url : detailTarget.external_url,
-        }
-      : null
-
-  const addModalBusy = creatingExternal || externalCoverGenerating
-  const addCancelAction = useBusyAction(addModalBusy)
-  const addSubmitAction = useBusyAction(creatingExternal, { disabled: externalCoverGenerating })
-  const addModalLiveMessage =
-    (addModalBusy ? addCloseBlockedMessage : '') ||
-    (creatingExternal ? 'Adding external application…' : '')
-
-  const detailModalBusy = savingDetails || deletingExternal || detailCoverGenerating
-  const detailDeleteAction = useBusyAction(deletingExternal, {
-    disabled: savingDetails || detailCoverGenerating,
-  })
-  const detailCancelAction = useBusyAction(detailModalBusy)
-  const detailSaveAction = useBusyAction(savingDetails, {
-    disabled: deletingExternal || detailCoverGenerating,
-  })
-  const detailModalLiveMessage =
-    (detailModalBusy ? detailCloseBlockedMessage : '') ||
-    (savingDetails ? 'Saving application details…' : '')
-
-  // Clear blocked-close notices once the work that blocked closing finishes so
-  // a stale message is not re-announced when the modal is reopened.
-  useEffect(() => {
-    if (!addModalBusy) setAddCloseBlockedMessage('')
-  }, [addModalBusy])
-  useEffect(() => {
-    if (!detailModalBusy) setDetailCloseBlockedMessage('')
-  }, [detailModalBusy])
-
-  const handleExternalUpdate = async (app, newStatus, notes) => {
+  const handleExternalUpdate = useCallback(async (app, newStatus, notes) => {
     const appId = app.application_id
     if (pendingStatusRef.current.has(appId)) return
     pendingStatusRef.current.add(appId)
@@ -578,20 +299,28 @@ export default function MyApplicationsPage() {
       const payload = { status: newStatus }
       if (typeof notes === 'string') payload.notes = notes
       await api.patch(`/api/jobs/${app.job_id}/application`, payload)
-      toast.success('Application updated.')
+      showSuccess('Application updated.')
       invalidate(CACHE_KEYS.applications)
       await refetchApplications()
     } catch (err) {
-      toast.error(getApiError(err, 'Failed to update application. Please try again.'))
+      showError(getApiError(err, 'Failed to update application. Please try again.'))
     } finally {
       pendingStatusRef.current.delete(appId)
       setPendingStatusIds(new Set(pendingStatusRef.current))
     }
-  }
+  }, [showSuccess, showError, refetchApplications])
+
+  const handleExternalStatusChange = useCallback((app, status) => {
+    return handleExternalUpdate(app, status)
+  }, [handleExternalUpdate])
+
+  const handleSaveNotes = useCallback((app, notes) => {
+    return handleExternalUpdate(app, app.status, notes)
+  }, [handleExternalUpdate])
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body">
-      <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
+      <ToastContainer toasts={toasts} removeToast={removeToast} />
 
       <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Page Header & Compact Toolbar */}
@@ -692,12 +421,12 @@ export default function MyApplicationsPage() {
               applications={filteredApplications}
               loading={loading}
               pendingStatusIds={pendingStatusIds}
-              onOfferDecision={(app, status) => setOfferDecisionTarget({ app, status })}
+              onOfferDecision={handleOfferDecision}
               onWithdraw={setWithdrawTarget}
               onStageChange={handleStageChange}
               onOpenDetails={handleOpenDetails}
-              onExternalStatusChange={(app, status) => handleExternalUpdate(app, status)}
-              onSaveNotes={(app, notes) => handleExternalUpdate(app, app.status, notes)}
+              onExternalStatusChange={handleExternalStatusChange}
+              onSaveNotes={handleSaveNotes}
               onPrepareAI={handlePrepareAI}
             />
 
@@ -902,164 +631,20 @@ export default function MyApplicationsPage() {
       </div>
 
       {/* Add External Job Modal */}
-      <Modal
+      <AddExternalJobModal
         isOpen={addModalOpen}
         onClose={handleCloseAddModal}
-        title="Add External Job"
-        error={externalSubmitError}
-        size="md"
-        className="!max-w-[660px]"
-        closeOnOverlayClick={!addModalBusy}
-        footer={
-          <div className="flex items-center justify-end gap-3">
-            <button
-              type="button"
-              {...addCancelAction.getButtonProps({ onClick: handleCloseAddModal, onBlocked: handleCloseAddModal })}
-              className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="add-external-job-form"
-              {...addSubmitAction.getButtonProps()}
-              className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-            >
-              {creatingExternal ? 'Adding...' : 'Add Application'}
-            </button>
-          </div>
-        }
-      >
-        <LiveRegion message={addModalLiveMessage} />
-        <ApplicationFormFields
-          formId="add-external-job-form"
-          idPrefix="ext"
-          values={externalForm}
-          onFieldChange={handleExternalFieldChange}
-          fieldErrors={externalFieldErrors}
-          fieldRefs={{
-            external_title: extTitleRef,
-            external_company: extCompanyRef,
-            external_url: extUrlRef,
-          }}
-          noValidate
-          onSubmit={handleCreateExternal}
-          showExternalFields
-          placeholders={{
-            title: 'e.g. Software Engineer',
-            company: 'e.g. Stripe',
-            notes: 'Interview prep topics, recruiter contact, or key requirements...',
-          }}
-        >
-          <CoverLetterComposer
-            showJobDescriptionInput
-            jobTitle={externalForm.external_title}
-            companyName={externalForm.external_company}
-            value={externalForm.cover_letter}
-            onChange={(val) => setExternalForm((prev) => ({ ...prev, cover_letter: val }))}
-            disabled={creatingExternal || externalCoverGenerating}
-            onGeneratingChange={setExternalCoverGenerating}
-            rows={5}
-            helperText="Draft, refine, and copy your cover letter for the external career portal, then save it with this application."
-          />
-        </ApplicationFormFields>
-      </Modal>
+        onCreated={handleExternalCreated}
+      />
 
       {/* Application Details & Notes Modal */}
-      <Modal
-        isOpen={Boolean(detailTarget)}
+      <ApplicationDetailsModal
+        target={detailTarget}
+        deletingExternal={deletingExternal}
         onClose={handleCloseDetails}
-        title={`Application Details — ${detailTarget?.company || detailTarget?.job_title || 'Application'}`}
-        error={detailSubmitError}
-        size="md"
-        className="!max-w-[660px]"
-        closeOnOverlayClick={!detailModalBusy}
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              {detailIsExternal && (
-                <button
-                  type="button"
-                  {...detailDeleteAction.getButtonProps({
-                    onClick: () => {
-                      setDeleteError('')
-                      setDeleteTarget(detailTarget)
-                    },
-                  })}
-                  className="inline-flex items-center gap-1.5 rounded-card border border-error/40 px-3 py-2 text-caption font-medium text-error-ink transition-colors hover:bg-error/10 cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Delete
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                {...detailCancelAction.getButtonProps({ onClick: handleCloseDetails, onBlocked: handleCloseDetails })}
-                className="app-btn-secondary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="application-details-form"
-                {...detailSaveAction.getButtonProps()}
-                className="app-btn-primary app-btn-sm cursor-pointer aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-              >
-                {savingDetails ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
-          </div>
-        }
-      >
-        <LiveRegion message={detailModalLiveMessage} />
-        <ApplicationFormFields
-          formId="application-details-form"
-          idPrefix="detail"
-          values={detailForm}
-          onFieldChange={handleDetailFieldChange}
-          fieldErrors={detailFieldErrors}
-          fieldRefs={{
-            external_title: detailTitleRef,
-            external_company: detailCompanyRef,
-            external_url: detailUrlRef,
-          }}
-          noValidate
-          onSubmit={handleSaveDetails}
-          showExternalFields={detailIsExternal}
-          readOnlyStatus={detailNormalizedStatus}
-          disableWithdrawn={detailIsTerminalForWithdraw}
-          placeholders={{
-            notes: 'Focus areas, interview feedback, or follow-up tasks...',
-          }}
-        >
-          {detailCalendarApplication && (
-            <div className="rounded-card border border-hairline bg-surface-sunken px-3 py-2.5">
-              <CalendarExportActions application={detailCalendarApplication} />
-            </div>
-          )}
-          <CoverLetterComposer
-            jobId={detailIsExternal ? null : detailTarget?.job_id ?? null}
-            showJobDescriptionInput={detailIsExternal}
-            jobTitle={detailForm.external_title}
-            companyName={detailForm.external_company}
-            value={detailForm.cover_letter}
-            onChange={(val) => {
-              setDetailForm((prev) => ({ ...prev, cover_letter: val }))
-              if (detailSubmitError) setDetailSubmitError('')
-            }}
-            disabled={savingDetails || deletingExternal || detailCoverGenerating}
-            onGeneratingChange={setDetailCoverGenerating}
-            rows={5}
-            helperText={
-              detailIsExternal
-                ? 'Draft, refine, and copy your cover letter for the external career portal, then save it with this application.'
-                : 'Draft or refine your cover letter and save it with this application.'
-            }
-          />
-        </ApplicationFormFields>
-      </Modal>
+        onRequestDelete={handleRequestDeleteExternal}
+        onSaved={handleDetailsSaved}
+      />
 
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}

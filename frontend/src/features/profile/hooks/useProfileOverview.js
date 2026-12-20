@@ -68,7 +68,7 @@ export { hasParsedResumeData } from '../../../shared/utils/resumeData'
  * integer. A stale payload that still carries a number under `applicant_id` is
  * ignored rather than sent in the opaque slot.
  */
-export const profileApplicantKey = (resumeData) =>
+const profileApplicantKey = (resumeData) =>
   typeof resumeData?.applicant_id === 'string' ? resumeData.applicant_id : null
 
 /**

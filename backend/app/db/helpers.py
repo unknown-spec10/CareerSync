@@ -2,7 +2,7 @@ import logging
 import os
 from collections.abc import Iterable
 
-from sqlalchemy import create_engine, exists, func, or_, select
+from sqlalchemy import and_, create_engine, exists, func, or_, select
 from sqlalchemy.engine import URL as SA_URL
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -430,29 +430,38 @@ def primary_active_resume_for_applicant(db: Session, applicant_id: int) -> Uploa
     return db.scalars(_active_resumes_stmt(applicant_id).limit(1)).first()
 
 
-def active_job_criteria(now):
+def active_job_criteria(now, external_joined: bool = False):
     """Return SQLAlchemy filter clauses for publicly visible jobs.
 
     Internal listings are visible when approved/unexpired. External listings get
-    one extra source-aware gate: they must be flagged India-eligible on their
-    ``external_job_sources`` row. It is expressed as an EXISTS so callers that do
-    not join the external table never drop internal jobs or duplicate rows.
+    one extra source-aware gate: they must be active and flagged India-eligible
+    on their ``external_job_sources`` row. By default this is expressed as a
+    correlated EXISTS so callers that do not join ``external_job_sources`` never
+    drop internal jobs or duplicate rows. Callers that already outer-join
+    ``ExternalJobSource`` on ``ExternalJobSource.job_id == Job.id`` can pass
+    ``external_joined=True`` to evaluate the predicate directly on the joined
+    row without a duplicate per-row lookup.
     """
+    external_clause = (
+        and_(
+            ExternalJobSource.is_active.is_(True),
+            ExternalJobSource.is_india_eligible.is_(True),
+        )
+        if external_joined
+        else exists(
+            select(ExternalJobSource.job_id)
+            .where(
+                ExternalJobSource.job_id == Job.id,
+                ExternalJobSource.is_active.is_(True),
+                ExternalJobSource.is_india_eligible.is_(True),
+            )
+            .correlate(Job)
+        )
+    )
     return [
         Job.status == "approved",
         ((Job.expires_at.is_(None)) | (Job.expires_at > now)),
-        or_(
-            Job.source_type == "internal",
-            exists(
-                select(ExternalJobSource.job_id)
-                .where(
-                    ExternalJobSource.job_id == Job.id,
-                    ExternalJobSource.is_active.is_(True),
-                    ExternalJobSource.is_india_eligible.is_(True),
-                )
-                .correlate(Job)
-            ),
-        ),
+        or_(Job.source_type == "internal", external_clause),
     ]
 
 

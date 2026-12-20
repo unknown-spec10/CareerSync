@@ -123,7 +123,7 @@ def classify_experience_tier(title: str, description_text: str) -> str:
     return "unknown"
 
 
-def extract_min_experience_years(title: str, description_text: str, tier: str) -> float:
+def extract_min_experience_years(description_text: str, tier: str) -> float:
     """Read an explicit minimum year requirement, then fall back to the tier.
 
     Ranges use their lower bound ("1-3 years" -> 1) and senior classifications

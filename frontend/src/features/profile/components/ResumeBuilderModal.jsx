@@ -13,12 +13,14 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react'
-import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 import Disclosure, { DisclosurePanel, DisclosureTrigger } from '../../../shared/components/Disclosure'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import RadioCardGroup, { RadioCard } from '../../../shared/components/RadioCardGroup'
 import Tabs, { Tab, TabList, TabPanel } from '../../../shared/components/Tabs'
+import { requestResumePreview } from '../hooks/useResumeLibrary'
+import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { PDF_TEMPLATES, RESUME_SECTION_META, isStarterTemplateSummary } from '../utils/resumeTemplates'
 import {
   buildResumePayload,
@@ -45,26 +47,119 @@ function formatEducationTitle(item) {
   return [institution, degree].filter(Boolean).join(' - ') || 'Education Entry'
 }
 
-async function defaultPreviewRequest(payload) {
-  try {
-    const response = await api.post('/api/student/resumes/preview', payload, {
-      responseType: 'blob',
-      invalidateCache: false,
-    })
-    const rawCount =
-      response?.headers?.['x-resume-page-count'] ??
-      response?.headers?.['X-Resume-Page-Count'] ??
-      null
-    const parsedCount = rawCount != null ? Number.parseInt(String(rawCount), 10) : NaN
-    const pageCount = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : null
-    const blob =
-      response?.data instanceof Blob
-        ? response.data
-        : new Blob([response?.data || ''], { type: 'application/pdf' })
-    return { ok: true, blob, pageCount }
-  } catch (err) {
-    return { ok: false, error: getApiError(err, 'Could not render PDF preview.') }
+
+function TailoringItemList({
+  items,
+  emptyLabel,
+  disabled,
+  onToggle,
+  onMove,
+  getTitle,
+  getMoveLabel,
+  getStatusLabel,
+  getCheckboxAriaLabel,
+  renderHeader,
+  renderExpandedBody,
+}) {
+  if (items.length === 0) {
+    return <p className="p-4 text-caption text-ink-muted">{emptyLabel}</p>
   }
+
+  return (
+    <div className="divide-y divide-hairline">
+      {items.map((item, idx) => {
+        const titleText = getTitle ? getTitle(item, idx) : ''
+        const moveLabel = getMoveLabel ? getMoveLabel(item, idx, titleText) : titleText
+        const statusLabel = getStatusLabel ? getStatusLabel(item, idx, titleText) : moveLabel
+        const moveUpDisabled = disabled || idx === 0
+        const moveDownDisabled = disabled || idx === items.length - 1
+        const rowBgClass = item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
+
+        const checkbox = (
+          <input
+            type="checkbox"
+            checked={item.included}
+            aria-label={getCheckboxAriaLabel?.(item, idx)}
+            onChange={(e) => onToggle(idx, e.target.checked)}
+            disabled={disabled}
+            className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
+          />
+        )
+
+        const header = renderHeader ? (
+          renderHeader(item, idx, { checkbox, titleText })
+        ) : (
+          <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
+            {checkbox}
+            <span
+              className={`truncate text-caption ${
+                item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
+              }`}
+            >
+              {titleText}
+            </span>
+          </label>
+        )
+
+        const reorderControls = (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={(event) => {
+                if (moveUpDisabled) {
+                  event.preventDefault()
+                  return
+                }
+                onMove(idx, -1, statusLabel)
+              }}
+              aria-disabled={moveUpDisabled ? 'true' : undefined}
+              aria-label={`Move ${moveLabel} up`}
+              className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+            >
+              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                if (moveDownDisabled) {
+                  event.preventDefault()
+                  return
+                }
+                onMove(idx, 1, statusLabel)
+              }}
+              aria-disabled={moveDownDisabled ? 'true' : undefined}
+              aria-label={`Move ${moveLabel} down`}
+              className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+            >
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )
+
+        if (!renderExpandedBody) {
+          return (
+            <div
+              key={item._id}
+              className={`flex items-center justify-between gap-2 p-3.5 transition-colors ${rowBgClass}`}
+            >
+              {header}
+              {reorderControls}
+            </div>
+          )
+        }
+
+        return (
+          <div key={item._id} className={`p-3.5 transition-colors ${rowBgClass}`}>
+            <div className="flex items-center justify-between gap-2">
+              {header}
+              {reorderControls}
+            </div>
+            {item.included && renderExpandedBody(item, idx, titleText)}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 export default function ResumeBuilderModal({
@@ -110,11 +205,44 @@ export default function ResumeBuilderModal({
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [previewDirty, setPreviewDirty] = useState(false)
+  const [liveStatusMessage, setLiveStatusMessage] = useState('')
 
   const initialTailoringRef = useRef(tailoring)
   const previewUrlRef = useRef('')
+  const previewDirtyRef = useRef(false)
   const previewRequestSeqRef = useRef(0)
   const prevOpenRef = useRef(false)
+  const bulletInputRefs = useRef(new Map())
+  const addBulletButtonRefs = useRef(new Map())
+  const pendingBulletFocusRef = useRef(null)
+
+  const setBulletInputRef = useCallback((entryKey, bulletIdx) => (el) => {
+    const key = `${entryKey}:${bulletIdx}`
+    if (el) {
+      bulletInputRefs.current.set(key, el)
+    } else {
+      bulletInputRefs.current.delete(key)
+    }
+  }, [])
+
+  const setAddBulletButtonRef = useCallback((entryKey) => (el) => {
+    if (el) {
+      addBulletButtonRefs.current.set(entryKey, el)
+    } else {
+      addBulletButtonRefs.current.delete(entryKey)
+    }
+  }, [])
+
+  useEffect(() => {
+    const target = pendingBulletFocusRef.current
+    if (!target) return
+    pendingBulletFocusRef.current = null
+    if (target.type === 'bullet') {
+      bulletInputRefs.current.get(`${target.entryKey}:${target.bulletIdx}`)?.focus()
+    } else if (target.type === 'add') {
+      addBulletButtonRefs.current.get(target.entryKey)?.focus()
+    }
+  }, [tailoring])
 
   const revokePreviewUrl = useCallback(() => {
     if (previewUrlRef.current) {
@@ -133,11 +261,14 @@ export default function ResumeBuilderModal({
     if (!isOpen) {
       if (wasOpen) {
         previewRequestSeqRef.current += 1
+        pendingBulletFocusRef.current = null
         revokePreviewUrl()
         setPreviewPageCount(null)
         setPreviewError('')
         setPreviewLoading(false)
+        previewDirtyRef.current = false
         setPreviewDirty(false)
+        setLiveStatusMessage('')
       }
       return
     }
@@ -153,6 +284,7 @@ export default function ResumeBuilderModal({
         template: 'classic',
       })
       initialTailoringRef.current = initial
+      pendingBulletFocusRef.current = null
       setActiveTab('tailor')
       setTemplate('classic')
       setLabel(defaultLabel || 'Classic ATS Resume')
@@ -169,7 +301,9 @@ export default function ResumeBuilderModal({
       setPreviewPageCount(null)
       setPreviewError('')
       setPreviewLoading(false)
+      previewDirtyRef.current = false
       setPreviewDirty(false)
+      setLiveStatusMessage('')
     }
   }, [
     isOpen,
@@ -203,18 +337,42 @@ export default function ResumeBuilderModal({
   const latestPayloadRef = useRef(currentPayload)
   latestPayloadRef.current = currentPayload
 
-  const markPreviewDirty = useCallback(() => {
-    if (previewUrlRef.current) {
+  const markPreviewDirty = useCallback((announce = true) => {
+    if (previewUrlRef.current && !previewDirtyRef.current) {
+      previewDirtyRef.current = true
       setPreviewDirty(true)
+      if (announce) {
+        setLiveStatusMessage('Changes made since last preview. Refresh preview to update.')
+      }
+      return true
     }
+    return false
   }, [])
 
   const updateTailoring = useCallback(
-    (updater) => {
+    (updater, { statusMessage = '' } = {}) => {
       setTailoring((prev) => (typeof updater === 'function' ? updater(prev) : updater))
-      markPreviewDirty()
+      const becameDirty = markPreviewDirty(!statusMessage)
+      if (statusMessage) {
+        setLiveStatusMessage(
+          becameDirty ? `${statusMessage} Changes made since last preview.` : statusMessage
+        )
+      }
     },
     [markPreviewDirty]
+  )
+
+
+  const toggleListItem = useCallback(
+    (stateKey, idx, checked) => {
+      updateTailoring((prev) => ({
+        ...prev,
+        [stateKey]: prev[stateKey].map((entry, i) =>
+          i === idx ? { ...entry, included: checked } : entry
+        ),
+      }))
+    },
+    [updateTailoring]
   )
 
   const handleTemplateSelect = (nextTemplateId) => {
@@ -237,9 +395,10 @@ export default function ResumeBuilderModal({
     const requestedPayload = currentPayload
     setPreviewLoading(true)
     setPreviewError('')
+    setLiveStatusMessage('Rendering dry-run PDF preview…')
 
     try {
-      const previewFn = onPreview || defaultPreviewRequest
+      const previewFn = onPreview || requestResumePreview
       const result = await previewFn(requestedPayload)
 
       if (reqId !== previewRequestSeqRef.current) return
@@ -249,25 +408,47 @@ export default function ResumeBuilderModal({
           URL.revokeObjectURL(previewUrlRef.current)
         }
         const nextUrl = URL.createObjectURL(result.blob)
+        const nextPageCount = result.pageCount ?? null
+        const nextPageCountLabel =
+          nextPageCount != null
+            ? `${nextPageCount} ${nextPageCount === 1 ? 'page' : 'pages'}`
+            : null
+        const isStale = requestedPayload !== latestPayloadRef.current
         previewUrlRef.current = nextUrl
         setPreviewUrl(nextUrl)
-        setPreviewPageCount(result.pageCount ?? null)
+        setPreviewPageCount(nextPageCount)
         // If the user edited while this preview was rendering, the URL is
         // already stale: keep the dirty marker instead of clearing it.
-        setPreviewDirty(requestedPayload !== latestPayloadRef.current)
+        previewDirtyRef.current = isStale
+        setPreviewDirty(isStale)
         setPreviewError('')
+        if (isStale) {
+          setLiveStatusMessage(
+            nextPageCountLabel
+              ? `PDF preview ready: ${nextPageCountLabel}. Changes made since last preview.`
+              : 'PDF preview ready. Changes made since last preview.'
+          )
+        } else {
+          setLiveStatusMessage(
+            nextPageCountLabel ? `PDF preview ready: ${nextPageCountLabel}.` : 'PDF preview ready.'
+          )
+        }
       } else {
         setPreviewError(result?.error || 'Could not render PDF preview.')
+        setLiveStatusMessage('')
       }
     } catch (err) {
       if (reqId !== previewRequestSeqRef.current) return
       setPreviewError(getApiError(err, 'Could not render PDF preview.'))
+      setLiveStatusMessage('')
     } finally {
       if (reqId === previewRequestSeqRef.current) {
         setPreviewLoading(false)
       }
     }
   }, [currentPayload, generating, onPreview])
+
+  const previewAction = useBusyAction(previewLoading, { disabled: generating })
 
   const handlePreviewAction = () => {
     setActiveTab('preview')
@@ -294,12 +475,34 @@ export default function ResumeBuilderModal({
     }
   }
 
-  const moveSection = (index, delta) => {
-    updateTailoring((prev) => ({
-      ...prev,
-      sectionOrder: moveArrayItem(prev.sectionOrder, index, delta),
-      sectionOrderCustomized: true,
-    }))
+  const moveSection = (index, delta, sectionLabel) => {
+    const nextIdx = index + delta
+    if (generating || nextIdx < 0 || nextIdx >= tailoring.sectionOrder.length) return
+    const total = tailoring.sectionOrder.length
+    updateTailoring(
+      (prev) => ({
+        ...prev,
+        sectionOrder: moveArrayItem(prev.sectionOrder, index, delta),
+        sectionOrderCustomized: true,
+      }),
+      {
+        statusMessage: `Moved ${sectionLabel} section to position ${nextIdx + 1} of ${total}.`,
+      }
+    )
+  }
+
+  const moveListItem = (stateKey, index, delta, total, itemLabel) => {
+    const nextIdx = index + delta
+    if (generating || nextIdx < 0 || nextIdx >= total) return
+    updateTailoring(
+      (prev) => ({
+        ...prev,
+        [stateKey]: moveArrayItem(prev[stateKey], index, delta),
+      }),
+      {
+        statusMessage: `Moved ${itemLabel} to position ${nextIdx + 1} of ${total}.`,
+      }
+    )
   }
 
   const toggleSectionExpanded = (sectionKey, nextOpen) => {
@@ -405,346 +608,198 @@ export default function ResumeBuilderModal({
           ? 'No experience entries in your master profile yet.'
           : 'No projects in your master profile yet.'
 
-      if (items.length === 0) {
-        return <p className="p-4 text-caption text-ink-muted">{emptyLabel}</p>
-      }
-
       return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => {
-            const titleText = titleFn(item.raw)
+        <TailoringItemList
+          items={items}
+          emptyLabel={emptyLabel}
+          disabled={generating}
+          getTitle={(item) => titleFn(item.raw)}
+          onToggle={(idx, checked) => toggleListItem(stateKey, idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem(stateKey, idx, delta, items.length, label)
+          }
+          renderExpandedBody={(item, idx, titleText) => {
+            const entryKey = `${stateKey}:${item._id}`
             return (
-              <div
-                key={item._id}
-                className={`p-3.5 transition-colors ${
-                  item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
+              <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3 space-y-2">
+                {item.bullets.map((bullet, bulletIdx) => (
+                  <div key={bulletIdx} className="flex items-center gap-1.5">
                     <input
-                      type="checkbox"
-                      checked={item.included}
-                      onChange={(e) => {
-                        const checked = e.target.checked
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: prev[stateKey].map((entry, i) =>
-                            i === idx ? { ...entry, included: checked } : entry
-                          ),
-                        }))
-                      }}
-                      disabled={generating}
-                      className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                    />
-                    <span
-                      className={`truncate text-caption ${
-                        item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
-                      }`}
-                    >
-                      {titleText}
-                    </span>
-                  </label>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: moveArrayItem(prev[stateKey], idx, -1),
-                        }))
-                      }
-                      disabled={generating || idx === 0}
-                      aria-label={`Move ${titleText} up`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: moveArrayItem(prev[stateKey], idx, 1),
-                        }))
-                      }
-                      disabled={generating || idx === items.length - 1}
-                      aria-label={`Move ${titleText} down`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {item.included && (
-                  <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3 space-y-2">
-                    {item.bullets.map((bullet, bulletIdx) => (
-                      <div key={bulletIdx} className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={bullet}
-                          aria-label={`${titleText} bullet ${bulletIdx + 1}`}
-                          onChange={(e) => {
-                            const nextVal = e.target.value
-                            updateTailoring((prev) => ({
-                              ...prev,
-                              [stateKey]: prev[stateKey].map((entry, i) =>
-                                i === idx
-                                  ? {
-                                      ...entry,
-                                      bullets: entry.bullets.map((b, bi) =>
-                                        bi === bulletIdx ? nextVal : b
-                                      ),
-                                    }
-                                  : entry
-                              ),
-                            }))
-                          }}
-                          disabled={generating}
-                          placeholder="Describe your impact with measurable outcomes..."
-                          className="app-input w-full py-1.5 text-caption"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateTailoring((prev) => ({
-                              ...prev,
-                              [stateKey]: prev[stateKey].map((entry, i) =>
-                                i === idx
-                                  ? {
-                                      ...entry,
-                                      bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
-                                    }
-                                  : entry
-                              ),
-                            }))
-                          }
-                          disabled={generating}
-                          aria-label={`Remove bullet ${bulletIdx + 1} from ${titleText}`}
-                          className="rounded p-1.5 text-ink-muted transition-colors hover:bg-error/10 hover:text-error-ink disabled:opacity-40"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: prev[stateKey].map((entry, i) =>
-                            i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
-                          ),
-                        }))
-                      }
-                      disabled={generating}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400 disabled:opacity-40"
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>Add bullet</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )
-    }
-
-    if (sectionKey === 'education') {
-      const items = tailoring.educationItems
-      if (items.length === 0) {
-        return (
-          <p className="p-4 text-caption text-ink-muted">
-            No education entries in your master profile yet.
-          </p>
-        )
-      }
-
-      return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => {
-            const titleText = formatEducationTitle(item.raw)
-            return (
-              <div
-                key={item._id}
-                className={`p-3.5 transition-colors ${
-                  item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={item.included}
-                      onChange={(e) => {
-                        const checked = e.target.checked
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: prev.educationItems.map((entry, i) =>
-                            i === idx ? { ...entry, included: checked } : entry
-                          ),
-                        }))
-                      }}
-                      disabled={generating}
-                      className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                    />
-                    <span
-                      className={`truncate text-caption ${
-                        item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
-                      }`}
-                    >
-                      {titleText}
-                    </span>
-                  </label>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: moveArrayItem(prev.educationItems, idx, -1),
-                        }))
-                      }
-                      disabled={generating || idx === 0}
-                      aria-label={`Move ${titleText} up`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: moveArrayItem(prev.educationItems, idx, 1),
-                        }))
-                      }
-                      disabled={generating || idx === items.length - 1}
-                      aria-label={`Move ${titleText} down`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-                {item.included && (
-                  <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3">
-                    <input
+                      ref={setBulletInputRef(entryKey, bulletIdx)}
                       type="text"
-                      value={item.description}
-                      aria-label={`${titleText} notes`}
+                      value={bullet}
+                      aria-label={`${titleText} bullet ${bulletIdx + 1}`}
                       onChange={(e) => {
                         const nextVal = e.target.value
                         updateTailoring((prev) => ({
                           ...prev,
-                          educationItems: prev.educationItems.map((entry, i) =>
-                            i === idx ? { ...entry, description: nextVal } : entry
+                          [stateKey]: prev[stateKey].map((entry, i) =>
+                            i === idx
+                              ? {
+                                  ...entry,
+                                  bullets: entry.bullets.map((b, bi) =>
+                                    bi === bulletIdx ? nextVal : b
+                                  ),
+                                }
+                              : entry
                           ),
                         }))
                       }}
                       disabled={generating}
-                      placeholder="Optional coursework, honors, or activities..."
+                      placeholder="Describe your impact with measurable outcomes..."
                       className="app-input w-full py-1.5 text-caption"
                     />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (generating) return
+                        const remainingLength = item.bullets.length - 1
+                        pendingBulletFocusRef.current =
+                          remainingLength > 0
+                            ? {
+                                type: 'bullet',
+                                entryKey,
+                                bulletIdx: Math.min(bulletIdx, remainingLength - 1),
+                              }
+                            : { type: 'add', entryKey }
+                        const remainingLabel =
+                          remainingLength === 0
+                            ? 'No bullets remaining.'
+                            : `${remainingLength} ${remainingLength === 1 ? 'bullet' : 'bullets'} remaining.`
+                        updateTailoring(
+                          (prev) => ({
+                            ...prev,
+                            [stateKey]: prev[stateKey].map((entry, i) =>
+                              i === idx
+                                ? {
+                                    ...entry,
+                                    bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
+                                  }
+                                : entry
+                            ),
+                          }),
+                          {
+                            statusMessage: `Removed bullet ${bulletIdx + 1} from ${titleText}. ${remainingLabel}`,
+                          }
+                        )
+                      }}
+                      disabled={generating}
+                      aria-label={`Remove bullet ${bulletIdx + 1} from ${titleText}`}
+                      className="rounded p-1.5 text-ink-muted transition-colors hover:bg-error/10 hover:text-error-ink disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
-                )}
+                ))}
+                <button
+                  ref={setAddBulletButtonRef(entryKey)}
+                  type="button"
+                  onClick={() => {
+                    if (generating) return
+                    const nextBulletIdx = item.bullets.length
+                    pendingBulletFocusRef.current = {
+                      type: 'bullet',
+                      entryKey,
+                      bulletIdx: nextBulletIdx,
+                    }
+                    updateTailoring(
+                      (prev) => ({
+                        ...prev,
+                        [stateKey]: prev[stateKey].map((entry, i) =>
+                          i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
+                        ),
+                      }),
+                      {
+                        statusMessage: `Added bullet ${nextBulletIdx + 1} to ${titleText}.`,
+                      }
+                    )
+                  }}
+                  disabled={generating}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400 disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>Add bullet</span>
+                </button>
               </div>
             )
-          })}
-        </div>
+          }}
+        />
+      )
+    }
+
+    if (sectionKey === 'education') {
+      return (
+        <TailoringItemList
+          items={tailoring.educationItems}
+          emptyLabel="No education entries in your master profile yet."
+          disabled={generating}
+          getTitle={(item) => formatEducationTitle(item.raw)}
+          onToggle={(idx, checked) => toggleListItem('educationItems', idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem('educationItems', idx, delta, tailoring.educationItems.length, label)
+          }
+          renderExpandedBody={(item, idx, titleText) => (
+            <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3">
+              <input
+                type="text"
+                value={item.description}
+                aria-label={`${titleText} notes`}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  updateTailoring((prev) => ({
+                    ...prev,
+                    educationItems: prev.educationItems.map((entry, i) =>
+                      i === idx ? { ...entry, description: nextVal } : entry
+                    ),
+                  }))
+                }}
+                disabled={generating}
+                placeholder="Optional coursework, honors, or activities..."
+                className="app-input w-full py-1.5 text-caption"
+              />
+            </div>
+          )}
+        />
       )
     }
 
     if (sectionKey === 'certifications') {
-      const items = tailoring.certificationItems
-      if (items.length === 0) {
-        return (
-          <p className="p-4 text-caption text-ink-muted">
-            No certifications in your master profile yet.
-          </p>
-        )
-      }
-
       return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => (
-            <div
-              key={item._id}
-              className={`flex items-center justify-between gap-2 p-3.5 transition-colors ${
-                item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-              }`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={item.included}
-                  aria-label={`Include certification ${item.text || idx + 1}`}
-                  onChange={(e) => {
-                    const checked = e.target.checked
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: prev.certificationItems.map((entry, i) =>
-                        i === idx ? { ...entry, included: checked } : entry
-                      ),
-                    }))
-                  }}
-                  disabled={generating}
-                  className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                />
-                <input
-                  type="text"
-                  value={item.text}
-                  aria-label={`Certification ${idx + 1}`}
-                  onChange={(e) => {
-                    const nextVal = e.target.value
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: prev.certificationItems.map((entry, i) =>
-                        i === idx ? { ...entry, text: nextVal } : entry
-                      ),
-                    }))
-                  }}
-                  disabled={generating || !item.included}
-                  className="app-input w-full py-1.5 text-caption disabled:opacity-60"
-                />
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: moveArrayItem(prev.certificationItems, idx, -1),
-                    }))
-                  }
-                  disabled={generating || idx === 0}
-                  aria-label={`Move certification ${idx + 1} up`}
-                  className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: moveArrayItem(prev.certificationItems, idx, 1),
-                    }))
-                  }
-                  disabled={generating || idx === items.length - 1}
-                  aria-label={`Move certification ${idx + 1} down`}
-                  className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
+        <TailoringItemList
+          items={tailoring.certificationItems}
+          emptyLabel="No certifications in your master profile yet."
+          disabled={generating}
+          getMoveLabel={(_, idx) => `certification ${idx + 1}`}
+          getStatusLabel={(item, idx) =>
+            String(item.text || '').trim() || `Certification ${idx + 1}`
+          }
+          getCheckboxAriaLabel={(item, idx) => `Include certification ${item.text || idx + 1}`}
+          onToggle={(idx, checked) => toggleListItem('certificationItems', idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem('certificationItems', idx, delta, tailoring.certificationItems.length, label)
+          }
+          renderHeader={(item, idx, { checkbox }) => (
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              {checkbox}
+              <input
+                type="text"
+                value={item.text}
+                aria-label={`Certification ${idx + 1}`}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  updateTailoring((prev) => ({
+                    ...prev,
+                    certificationItems: prev.certificationItems.map((entry, i) =>
+                      i === idx ? { ...entry, text: nextVal } : entry
+                    ),
+                  }))
+                }}
+                disabled={generating || !item.included}
+                className="app-input w-full py-1.5 text-caption disabled:opacity-60"
+              />
             </div>
-          ))}
-        </div>
+          )}
+        />
       )
     }
 
@@ -781,10 +836,8 @@ export default function ResumeBuilderModal({
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={handlePreviewAction}
-              disabled={generating || previewLoading}
-              aria-busy={previewLoading}
-              className="app-btn-secondary inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-50"
+              {...previewAction.getButtonProps({ onClick: handlePreviewAction })}
+              className="app-btn-secondary inline-flex items-center gap-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
             >
               {previewLoading ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -811,6 +864,8 @@ export default function ResumeBuilderModal({
         </div>
       }
     >
+      <LiveRegion message={liveStatusMessage} />
+
       <p className="mb-4 text-caption text-ink-muted">
         Tailor sections for this export without changing your master profile.
       </p>
@@ -1002,26 +1057,45 @@ export default function ResumeBuilderModal({
                               </span>
                             )}
                             <div className="flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => moveSection(sectionIdx, -1)}
-                                disabled={generating || sectionIdx === 0}
-                                aria-label={`Move ${meta.label} section up`}
-                                className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => moveSection(sectionIdx, 1)}
-                                disabled={
+                              {(() => {
+                                const moveUpDisabled = generating || sectionIdx === 0
+                                const moveDownDisabled =
                                   generating || sectionIdx === tailoring.sectionOrder.length - 1
-                                }
-                                aria-label={`Move ${meta.label} section down`}
-                                className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
-                              >
-                                <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        if (moveUpDisabled) {
+                                          event.preventDefault()
+                                          return
+                                        }
+                                        moveSection(sectionIdx, -1, meta.label)
+                                      }}
+                                      aria-disabled={moveUpDisabled ? 'true' : undefined}
+                                      aria-label={`Move ${meta.label} section up`}
+                                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        if (moveDownDisabled) {
+                                          event.preventDefault()
+                                          return
+                                        }
+                                        moveSection(sectionIdx, 1, meta.label)
+                                      }}
+                                      aria-disabled={moveDownDisabled ? 'true' : undefined}
+                                      aria-label={`Move ${meta.label} section down`}
+                                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  </>
+                                )
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -1077,9 +1151,8 @@ export default function ResumeBuilderModal({
 
               <button
                 type="button"
-                onClick={runPreview}
-                disabled={previewLoading || generating}
-                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-50"
+                {...previewAction.getButtonProps({ onClick: runPreview })}
+                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${previewLoading ? 'animate-spin' : ''}`}
@@ -1100,10 +1173,7 @@ export default function ResumeBuilderModal({
             )}
 
             {previewLoading ? (
-              <div
-                role="status"
-                className="flex h-[460px] flex-col items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken text-caption text-ink-muted"
-              >
+              <div className="flex h-[460px] flex-col items-center justify-center gap-2 rounded-card border border-hairline bg-surface-sunken text-caption text-ink-muted">
                 <Loader2 className="h-6 w-6 animate-spin text-primary-600" aria-hidden="true" />
                 <span>Rendering dry-run PDF preview…</span>
               </div>

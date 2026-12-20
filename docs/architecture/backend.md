@@ -156,7 +156,7 @@ repeated here because this page is the composition root's contract.
 | A job is public only when `status='approved'` and `expires_at IS NULL OR expires_at > now` | Use `active_job_criteria` in `backend/app/db/helpers.py`; a hand-written predicate has to repeat the `expires_at IS NULL` branch. |
 | Credits: check eligibility, then either `charge_for_success()` (work persisted first) or `charge_for_attempt()` (charge first, refund on exception) | The two helpers exist because "never deliver unpaid work" and "never charge for failed work" pull in opposite orders. Calling `spend_credits()` directly is how an early spend leaks credits, and a failing refund is logged and the charge stands. |
 | Parsing never calls an LLM or the network | It is the one feature that must work without a provider key. Nothing enforces this today, so it stays a review rule. |
-| Admin routes require `require_role("admin")` | All 11 admin routes gate on it. The account exists only when `ADMIN_EMAIL` and `ADMIN_PASSWORD` seed it. |
+| Admin routes require `require_role("admin")` | All 18 admin routes gate on it. The account exists only when `ADMIN_EMAIL` and `ADMIN_PASSWORD` seed it. |
 | One instance only | SQLite lives in `/tmp` and `--max-instances=1` is a correctness constraint: the HTTP limiter, the LLM daily counter and the TF-IDF corpus are per-process, so a second instance is wrong rather than slow. |
 | Nothing runs after the response | Cloud Run throttles CPU once the response is sent. Work happens inside the request or in an offline script: the demo parses inline, and live-interview debrief grading runs inline inside the `GET /api/live-interview/{id}/debrief` poll that drives it. |
 

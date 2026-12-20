@@ -344,14 +344,14 @@ def update_profile(
     user = get_user_or_404(db, current_user.id)
 
     if name is not None:
-        setattr(user, "name", clean_profile_text(name, max_length=200))
+        user.name = clean_profile_text(name, max_length=200)
     if phone is not None:
-        setattr(user, "phone", clean_profile_text(phone, max_length=20) or None)
+        user.phone = clean_profile_text(phone, max_length=20) or None
 
     if location is not None:
         applicant = latest_applicant_for_user(db, current_user.id)
         if applicant is not None:
-            setattr(applicant, "location_city", clean_profile_text(location, max_length=100))
+            applicant.location_city = clean_profile_text(location, max_length=100)
 
     db.commit()
 
@@ -370,7 +370,7 @@ def deactivate_account(
     if not getattr(user, "is_active", True):
         return {"status": "success", "message": "Account already deactivated"}
 
-    setattr(user, "is_active", False)
+    user.is_active = False
     db.commit()
 
     return {"status": "success", "message": "Account deactivated successfully"}
@@ -608,7 +608,7 @@ async def upload_profile_picture(
         # then failed; a storage delete error after the commit is only a leak
         # of an unreferenced object, so it is a warning, not a failed request.
         storage_client.upload_fileobj(file.file, new_avatar_key, is_public=True)
-        setattr(user, "profile_picture_url", new_avatar_key)
+        user.profile_picture_url = new_avatar_key
         db.commit()
         return user.id, old_key
 
@@ -667,7 +667,7 @@ def delete_profile_picture(
                 type(exc).__name__,
             )
 
-    setattr(user, "profile_picture_url", None)
+    user.profile_picture_url = None
     db.commit()
 
     return {"status": "success", "message": "Profile picture deleted successfully"}

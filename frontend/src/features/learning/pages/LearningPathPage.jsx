@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useId } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import {
@@ -18,9 +18,12 @@ import {
 } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
 import { ToastContainer } from '../../../shared/components/Toast'
+import FormField from '../../../shared/components/FormField'
+import LiveRegion from '../../../shared/components/LiveRegion'
 import Modal from '../../../shared/components/Modal'
 import Heading from '../../../shared/components/Heading'
 import { getApiError } from '../../../shared/utils/apiError'
+import { downloadBlob } from '../../../shared/utils/downloadBlob'
 import {
   STUDY_DAY_OPTIONS,
   buildLearningPathItems,
@@ -48,14 +51,20 @@ const LearningPathPage = () => {
   const [pendingItems, setPendingItems] = useState(() => new Set())
   const [isEditingTitle, setIsEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
+  const [titleError, setTitleError] = useState('')
   const [savingTitle, setSavingTitle] = useState(false)
   const [targetDateDraft, setTargetDateDraft] = useState('')
+  const [targetDateError, setTargetDateError] = useState('')
   const [weeklyHoursDraft, setWeeklyHoursDraft] = useState('')
+  const [weeklyHoursError, setWeeklyHoursError] = useState('')
   const [studyDaysDraft, setStudyDaysDraft] = useState([])
   const [savingSchedule, setSavingSchedule] = useState(false)
   const [exportingCalendar, setExportingCalendar] = useState(false)
   const [calendarExported, setCalendarExported] = useState(false)
+  const [exportStatusMessage, setExportStatusMessage] = useState('')
   const [showFinishModal, setShowFinishModal] = useState(false)
+
+  const studyDaysLabelId = useId()
 
   // Refs guard against duplicate in-flight mutations before disabled state renders.
   const completingRef = useRef(false)
@@ -63,13 +72,22 @@ const LearningPathPage = () => {
   const savingTitleRef = useRef(false)
   const savingScheduleRef = useRef(false)
   const exportingCalendarRef = useRef(false)
+  const exportTimerRef = useRef(null)
+  const titleInputRef = useRef(null)
+  const editTitleButtonRef = useRef(null)
+  const shouldRestoreEditTitleFocusRef = useRef(false)
+  const targetDateInputRef = useRef(null)
+  const weeklyHoursInputRef = useRef(null)
+  const pendingFocusStepKeyRef = useRef(null)
   const toast = useToast()
 
   const syncScheduleDrafts = useCallback((data) => {
     setTargetDateDraft(data?.target_completion_date || '')
+    setTargetDateError('')
     setWeeklyHoursDraft(
       data?.weekly_study_hours != null ? String(data.weekly_study_hours) : ''
     )
+    setWeeklyHoursError('')
     setStudyDaysDraft(
       Array.isArray(data?.preferred_study_days) ? data.preferred_study_days : []
     )
@@ -99,6 +117,45 @@ const LearningPathPage = () => {
     fetchLearningPath()
   }, [fetchLearningPath])
 
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current) {
+        window.clearTimeout(exportTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isEditingTitle && shouldRestoreEditTitleFocusRef.current) {
+      shouldRestoreEditTitleFocusRef.current = false
+      editTitleButtonRef.current?.focus()
+    }
+  }, [isEditingTitle])
+
+  useEffect(() => {
+    if (showFinishModal || !pendingFocusStepKeyRef.current) return
+    const stepKey = pendingFocusStepKeyRef.current
+    pendingFocusStepKeyRef.current = null
+    const stepEl = Array.from(document.querySelectorAll('[data-step-key]')).find(
+      (el) => el.getAttribute('data-step-key') === stepKey
+    )
+    if (!stepEl) return
+    if (typeof stepEl.scrollIntoView === 'function') {
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      stepEl.scrollIntoView({
+        behavior: reduceMotion ? 'auto' : 'smooth',
+        block: 'center',
+      })
+    }
+    const checkbox = stepEl.querySelector('input[type="checkbox"]')
+    if (checkbox && typeof checkbox.focus === 'function') {
+      checkbox.focus()
+    }
+  }, [showFinishModal])
+
   const handleMarkCompleted = async () => {
     if (completingRef.current) return
     completingRef.current = true
@@ -127,21 +184,34 @@ const LearningPathPage = () => {
     e.preventDefault()
     if (savingScheduleRef.current) return
 
+    let nextDateError = ''
     const todayIso = new Date().toISOString().slice(0, 10)
     if (targetDateDraft && targetDateDraft < todayIso) {
-      toast.error('Target completion date cannot be in the past.')
-      return
+      nextDateError = 'Target completion date cannot be in the past.'
     }
 
+    let nextHoursError = ''
     const hoursTrimmed = weeklyHoursDraft.trim()
     let parsedHours = null
     if (hoursTrimmed) {
       const parsed = Number(hoursTrimmed)
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 60) {
-        toast.error('Weekly study hours must be a whole number between 1 and 60.')
-        return
+        nextHoursError = 'Weekly study hours must be a whole number between 1 and 60.'
+      } else {
+        parsedHours = parsed
       }
-      parsedHours = parsed
+    }
+
+    setTargetDateError(nextDateError)
+    setWeeklyHoursError(nextHoursError)
+
+    if (nextDateError) {
+      targetDateInputRef.current?.focus()
+      return
+    }
+    if (nextHoursError) {
+      weeklyHoursInputRef.current?.focus()
+      return
     }
 
     savingScheduleRef.current = true
@@ -168,6 +238,11 @@ const LearningPathPage = () => {
     if (exportingCalendarRef.current) return
     exportingCalendarRef.current = true
     setExportingCalendar(true)
+    if (exportTimerRef.current) {
+      window.clearTimeout(exportTimerRef.current)
+      exportTimerRef.current = null
+    }
+    setExportStatusMessage('')
     try {
       const response = await api.get(`/api/learning-paths/${pathId}/calendar.ics`, {
         responseType: 'blob',
@@ -176,16 +251,13 @@ const LearningPathPage = () => {
         response.data instanceof Blob
           ? response.data
           : new Blob([response.data], { type: 'text/calendar;charset=utf-8' })
-      const url = window.URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = `careersync-learning-path-${pathId}.ics`
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      window.URL.revokeObjectURL(url)
+      downloadBlob(blob, `careersync-learning-path-${pathId}.ics`)
       setCalendarExported(true)
-      window.setTimeout(() => setCalendarExported(false), 2000)
+      setExportStatusMessage('Calendar exported as .ics file.')
+      exportTimerRef.current = window.setTimeout(() => {
+        setCalendarExported(false)
+        exportTimerRef.current = null
+      }, 2000)
     } catch (error) {
       console.error('Error exporting calendar:', error)
       toast.error(getApiError(error, 'Failed to export calendar file.'))
@@ -201,13 +273,16 @@ const LearningPathPage = () => {
       useSkillGaps: false,
     })
     setTitleDraft(currentTitle)
+    setTitleError('')
     setIsEditingTitle(true)
   }
 
   const cancelEditingTitle = () => {
     if (savingTitleRef.current) return
+    shouldRestoreEditTitleFocusRef.current = true
     setIsEditingTitle(false)
     setTitleDraft('')
+    setTitleError('')
   }
 
   const handleSaveTitle = async (e) => {
@@ -215,18 +290,22 @@ const LearningPathPage = () => {
     if (savingTitleRef.current) return
     const cleaned = titleDraft.replace(/\s+/g, ' ').trim()
     if (!cleaned) {
-      toast.error('Title cannot be empty.')
+      setTitleError('Title cannot be empty.')
+      titleInputRef.current?.focus()
       return
     }
     if (cleaned.length > 160) {
-      toast.error('Title must be 160 characters or fewer.')
+      setTitleError('Title must be 160 characters or fewer.')
+      titleInputRef.current?.focus()
       return
     }
 
+    setTitleError('')
     savingTitleRef.current = true
     setSavingTitle(true)
     try {
       const response = await api.patch(`/api/learning-paths/${pathId}`, { title: cleaned })
+      shouldRestoreEditTitleFocusRef.current = true
       setLearningPath(response.data)
       setIsEditingTitle(false)
       toast.success('Learning path title updated.')
@@ -241,8 +320,12 @@ const LearningPathPage = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"></div>
+      <div role="status" className="flex items-center justify-center min-h-screen">
+        <span className="sr-only">Loading learning path...</span>
+        <div
+          aria-hidden="true"
+          className="animate-spin rounded-pill h-16 w-16 border-b-2 border-primary-500"
+        ></div>
       </div>
     )
   }
@@ -362,12 +445,8 @@ const LearningPathPage = () => {
   }
 
   const handleReturnToNextStep = () => {
+    pendingFocusStepKeyRef.current = firstUncheckedKey || null
     setShowFinishModal(false)
-    if (!firstUncheckedKey) return
-    const el = document.querySelector(`[data-step-key="${firstUncheckedKey}"]`)
-    if (el && typeof el.scrollIntoView === 'function') {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
   }
 
   const handleToggleItem = async (item) => {
@@ -422,6 +501,7 @@ const LearningPathPage = () => {
 
   return (
     <div className="min-h-screen bg-canvas text-ink font-body py-10 px-4">
+      <LiveRegion message={exportStatusMessage} />
       <div className="max-w-4xl mx-auto">
         {/* Header */}
         <section className="mb-8">
@@ -436,11 +516,21 @@ const LearningPathPage = () => {
           <p className="eyebrow mb-1.5">Learning</p>
 
           {isEditingTitle ? (
-            <form onSubmit={handleSaveTitle} className="mb-2 flex flex-wrap items-center gap-2">
-              <input
+            <form
+              onSubmit={handleSaveTitle}
+              noValidate
+              className="mb-2 flex flex-wrap items-start gap-2"
+            >
+              <FormField
+                ref={titleInputRef}
                 type="text"
+                label="Learning path title"
+                srOnlyLabel
                 value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
+                onChange={(e) => {
+                  setTitleDraft(e.target.value)
+                  if (titleError) setTitleError('')
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.preventDefault()
@@ -448,16 +538,17 @@ const LearningPathPage = () => {
                   }
                 }}
                 maxLength={160}
-                aria-label="Learning path title"
                 disabled={savingTitle}
                 autoFocus
-                className="app-input h-10 max-w-lg flex-1"
+                error={titleError}
+                wrapperClassName="min-w-[200px] max-w-lg flex-1"
+                className="app-input h-10 w-full"
               />
               <button
                 type="submit"
                 disabled={savingTitle}
                 aria-busy={savingTitle}
-                className="app-btn-primary app-btn-sm"
+                className="app-btn-primary app-btn-sm mt-0.5"
               >
                 Save
               </button>
@@ -465,7 +556,7 @@ const LearningPathPage = () => {
                 type="button"
                 onClick={cancelEditingTitle}
                 disabled={savingTitle}
-                className="app-btn-secondary app-btn-sm inline-flex items-center gap-1"
+                className="app-btn-secondary app-btn-sm mt-0.5 inline-flex items-center gap-1"
               >
                 <X size={14} aria-hidden="true" />
                 Cancel
@@ -478,6 +569,7 @@ const LearningPathPage = () => {
                 <span>{displayTitle}</span>
               </h1>
               <button
+                ref={editTitleButtonRef}
                 type="button"
                 onClick={startEditingTitle}
                 aria-label="Edit learning path title"
@@ -537,41 +629,49 @@ const LearningPathPage = () => {
               {/* Compact Study Pacing Toolbar */}
               <form
                 onSubmit={handleSaveSchedule}
+                noValidate
                 className="mt-4 flex flex-col gap-3 border-t border-hairline pt-4"
               >
-                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2 text-caption font-medium text-ink-muted">
-                      <span className="whitespace-nowrap">Target Date</span>
-                      <input
-                        type="date"
-                        value={targetDateDraft}
-                        onChange={(e) => setTargetDateDraft(e.target.value)}
-                        aria-label="Target completion date"
-                        min={new Date().toISOString().slice(0, 10)}
-                        disabled={savingSchedule}
-                        className="app-input h-9 w-40 px-2.5 py-1 text-caption tabular-nums"
-                      />
-                    </label>
-                    <label className="flex items-center gap-2 text-caption font-medium text-ink-muted">
-                      <span className="whitespace-nowrap">Weekly Study</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={60}
-                        step={1}
-                        placeholder="4"
-                        value={weeklyHoursDraft}
-                        onChange={(e) => setWeeklyHoursDraft(e.target.value)}
-                        aria-label="Weekly study hours"
-                        disabled={savingSchedule}
-                        className="app-input h-9 w-20 px-2.5 py-1 text-caption tabular-nums"
-                      />
-                      <span className="whitespace-nowrap text-ink-subtle">hrs/wk</span>
-                    </label>
+                <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+                  <div className="flex flex-wrap items-start gap-4">
+                    <FormField
+                      ref={targetDateInputRef}
+                      type="date"
+                      label="Target Date"
+                      value={targetDateDraft}
+                      onChange={(e) => {
+                        setTargetDateDraft(e.target.value)
+                        if (targetDateError) setTargetDateError('')
+                      }}
+                      min={new Date().toISOString().slice(0, 10)}
+                      disabled={savingSchedule}
+                      error={targetDateError}
+                      labelClassName="mb-1 block whitespace-nowrap text-caption font-medium text-ink-muted"
+                      className="app-input h-9 w-40 px-2.5 py-1 text-caption tabular-nums"
+                    />
+                    <FormField
+                      ref={weeklyHoursInputRef}
+                      type="number"
+                      label="Weekly Study"
+                      min={1}
+                      max={60}
+                      step={1}
+                      placeholder="4"
+                      value={weeklyHoursDraft}
+                      onChange={(e) => {
+                        setWeeklyHoursDraft(e.target.value)
+                        if (weeklyHoursError) setWeeklyHoursError('')
+                      }}
+                      disabled={savingSchedule}
+                      hint="hrs/wk"
+                      hintClassName="mt-1 text-caption text-ink-subtle"
+                      error={weeklyHoursError}
+                      labelClassName="mb-1 block whitespace-nowrap text-caption font-medium text-ink-muted"
+                      className="app-input h-9 w-24 px-2.5 py-1 text-caption tabular-nums"
+                    />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 md:pt-5">
                     <button
                       type="submit"
                       disabled={savingSchedule}
@@ -593,8 +693,17 @@ const LearningPathPage = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-caption font-medium text-ink-muted">Study Days</span>
+                <div
+                  role="group"
+                  aria-labelledby={studyDaysLabelId}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <span
+                    id={studyDaysLabelId}
+                    className="mr-1 text-caption font-medium text-ink-muted"
+                  >
+                    Study Days
+                  </span>
                   {STUDY_DAY_OPTIONS.map((day) => {
                     const selected = studyDaysDraft.includes(day.id)
                     return (

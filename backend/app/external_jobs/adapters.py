@@ -13,7 +13,6 @@ from typing import Any
 
 import httpx
 
-from ..core.time import utcnow
 from .sanitize import html_to_text, is_valid_apply_url, sanitize_description
 
 logger = logging.getLogger(__name__)
@@ -351,6 +350,14 @@ async def _get_with_retry(
     return last_response
 
 
+def _decode_and_parse_response(ats_type: str, response: httpx.Response) -> list[NormalizedJob]:
+    try:
+        payload = response.json()
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise AdapterError("invalid JSON response") from exc
+    return _parse_payload(ats_type, payload)
+
+
 async def fetch_board(
     client: httpx.AsyncClient,
     ats_type: str,
@@ -375,11 +382,7 @@ async def fetch_board(
             response = eu_response
     if response.status_code != 200:
         raise AdapterError(f"HTTP {response.status_code}")
-    try:
-        payload = response.json()
-    except (ValueError, json.JSONDecodeError) as exc:
-        raise AdapterError("invalid JSON response") from exc
-    return _parse_payload(ats_type, payload)
+    return await asyncio.to_thread(_decode_and_parse_response, ats_type, response)
 
 
 async def fetch_board_safe(
@@ -415,7 +418,3 @@ def make_client() -> httpx.AsyncClient:
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     )
-
-
-def utcnow_naive() -> datetime.datetime:
-    return utcnow()

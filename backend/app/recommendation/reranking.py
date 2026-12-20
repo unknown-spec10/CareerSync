@@ -246,9 +246,9 @@ def attach_explanations(
     generated_by_job: dict[int, tuple[str | None, str | None]] = {}
     if len(uncached_top_items) == 1:
         job, breakdown = uncached_top_items[0]
-        generated_by_job[job.id] = generate_explanation(applicant, job, breakdown, db=db)
+        generated_by_job[job.id] = generate_explanation(applicant, job, breakdown)
     elif len(uncached_top_items) >= 2:
-        generated_by_job = generate_explanations_batch(applicant, uncached_top_items, db=db)
+        generated_by_job = generate_explanations_batch(applicant, uncached_top_items)
 
     for i, (
         entry,

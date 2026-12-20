@@ -7,7 +7,7 @@ import Heading from '../../../shared/components/Heading'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { useBusyAction } from '../../../shared/hooks/useBusyAction'
 import { getApiError } from '../../../shared/utils/apiError'
-import { LIVE_BASE } from '../utils/interviewConfig'
+import { LIVE_BASE, VALID_MODES } from '../utils/interviewConfig'
 
 // Inline grading inside GET /debrief can take up to ~2 provider calls
 // (120s each server-side); the axios default (60s) would abort the first
@@ -26,6 +26,41 @@ function isTerminalHttpStatus(status) {
     status < 500 &&
     !RETRYABLE_HTTP_STATUSES.has(status)
   )
+}
+
+function normalizeMode(value) {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return VALID_MODES.has(normalized) ? normalized : null
+}
+
+function getEvaluationCopy(mode) {
+  if (mode === 'coding') {
+    return {
+      pending: 'Evaluating session, code diffs, and AI collaboration...',
+      preservedWork: 'transcript and code',
+      preservedVerb: 'are',
+    }
+  }
+  if (mode === 'discussion') {
+    return {
+      pending: 'Evaluating your system design discussion, architecture notes, and whiteboard...',
+      preservedWork: 'transcript, notes, and whiteboard',
+      preservedVerb: 'are',
+    }
+  }
+  if (mode === 'behavioral') {
+    return {
+      pending: 'Evaluating your behavioral interview responses and STAR story notes...',
+      preservedWork: 'transcript and story notes',
+      preservedVerb: 'are',
+    }
+  }
+  return {
+    pending: 'Evaluating your interview session...',
+    preservedWork: 'interview session data',
+    preservedVerb: 'is',
+  }
 }
 
 function unavailableCopy(status, detail) {
@@ -79,8 +114,9 @@ function BackToLobbyLink({ variant = 'secondary' }) {
  * grade cannot stack overlapping polls. PENDING -> keep polling (bounded to
  * 180s); READY -> done; NOT_ENDED / ABANDONED / ERROR -> explicit recovery.
  */
-export default function Evaluating({ sid, onReady }) {
+export default function Evaluating({ sid, mode, onReady }) {
   const [phase, setPhase] = useState('pending')
+  const [polledMode, setPolledMode] = useState(null)
   const [sessionStatus, setSessionStatus] = useState(null)
   const [terminalStatus, setTerminalStatus] = useState(null)
   const [message, setMessage] = useState('')
@@ -94,6 +130,7 @@ export default function Evaluating({ sid, onReady }) {
 
   useEffect(() => {
     setPhase('pending')
+    setPolledMode(null)
     setSessionStatus(null)
     setTerminalStatus(null)
     setMessage('')
@@ -139,6 +176,8 @@ export default function Evaluating({ sid, onReady }) {
         })
         if (!alive) return
         setPollError('')
+        const responseMode = normalizeMode(data?.problem?.mode) || normalizeMode(data?.mode)
+        if (responseMode) setPolledMode(responseMode)
         if (data.status === 'READY') {
           onReady(data)
           return
@@ -207,6 +246,8 @@ export default function Evaluating({ sid, onReady }) {
     setPollEpoch((n) => n + 1)
   }
 
+  const resolvedMode = polledMode || normalizeMode(mode) || null
+  const evalCopy = getEvaluationCopy(resolvedMode)
   const isCreated = sessionStatus === 'created'
   const unavailableInfo = phase === 'unavailable' ? unavailableCopy(terminalStatus, message) : null
 
@@ -230,7 +271,7 @@ export default function Evaluating({ sid, onReady }) {
     if (phase === 'error') {
       return retrying
         ? 'Retrying evaluation.'
-        : `Evaluation failed. ${message} You can retry - your transcript and code are preserved.`
+        : `Evaluation failed. ${message} You can retry - your ${evalCopy.preservedWork} ${evalCopy.preservedVerb} preserved.`
     }
     return 'Status updated: checking evaluation progress.'
   })()
@@ -312,8 +353,9 @@ export default function Evaluating({ sid, onReady }) {
           Evaluation is taking longer than expected
         </Heading>
         <p className="font-body text-body text-ink-muted text-pretty">
-          We paused automatic checking after 3 minutes. Your transcript and code are safe - check
-          again now or come back from Interview Prep in a moment.
+          We paused automatic checking after 3 minutes. Your {evalCopy.preservedWork}{' '}
+          {evalCopy.preservedVerb} safe - check again now or come back from Interview Prep in a
+          moment.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-sm">
           <button type="button" onClick={onCheckAgain} className="app-btn-primary app-btn-sm">
@@ -338,7 +380,8 @@ export default function Evaluating({ sid, onReady }) {
           Evaluation failed
         </Heading>
         <p className="font-body text-body text-ink-muted text-pretty">
-          {message} You can retry - your transcript and code are preserved.
+          {message} You can retry - your {evalCopy.preservedWork} {evalCopy.preservedVerb}{' '}
+          preserved.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-sm">
           <button
@@ -370,7 +413,7 @@ export default function Evaluating({ sid, onReady }) {
             aria-hidden="true"
           />
           <p className="font-body text-body text-ink-muted text-pretty">
-            Evaluating session, code diffs, and AI collaboration...
+            {evalCopy.pending}
           </p>
           <BackToLobbyLink />
         </div>

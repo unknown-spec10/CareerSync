@@ -264,7 +264,7 @@ def _offline_employer_match_analysis(applicant, job) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None, str | None]:
+def generate_explanation(applicant, job, breakdown) -> tuple[str | None, str | None]:
     """Generate a recommendation explanation. The LLM is tried EXACTLY ONCE.
 
     Execution order (fail-fast, no retries) follows the MODEL_EXPLAIN_*
@@ -276,7 +276,6 @@ def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None
         applicant: SQLAlchemy Applicant ORM object.
         job:       SQLAlchemy Job ORM object.
         breakdown: Score breakdown dict from aggregator.
-        db:        SQLAlchemy Session, kept for the offline signature.
 
     Returns:
         (explanation_string, source_flag)
@@ -303,13 +302,11 @@ def generate_explanation(applicant, job, breakdown, db=None) -> tuple[str | None
 def generate_explanations_batch(
     applicant,
     items: list[tuple[object, dict]],
-    db=None,
 ) -> dict[int, tuple[str, str]]:
     """Generate explanations for multiple uncached jobs in one structured JSON LLM call.
 
     Falls back per job to ``_offline_explanation_with_embeddings`` whenever the
-    batched call fails, returns malformed JSON, or omits a ``job_id``. Never
-    reads ``db``.
+    batched call fails, returns malformed JSON, or omits a ``job_id``.
     """
     if not items:
         return {}
@@ -355,12 +352,11 @@ def generate_combined_match_explanations(
     applicant,
     job,
     breakdown,
-    db=None,
 ) -> dict[str, str]:
     """Generate candidate explanation and employer match analysis in one JSON LLM call.
 
     Falls back independently for candidate vs employer fields when the LLM call
-    fails or omits either section. Never reads ``db``.
+    fails or omits either section.
     """
     prompt = build_combined_match_prompt(applicant, job, breakdown)
     parsed: dict | None = None

@@ -43,7 +43,7 @@ export function computeOverallPercent(scored) {
   )
 }
 
-export function parseTimestampSeconds(ts) {
+function parseTimestampSeconds(ts) {
   if (typeof ts !== 'string') return null
   const parts = ts.trim().split(':').map((part) => Number(part))
   if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) {

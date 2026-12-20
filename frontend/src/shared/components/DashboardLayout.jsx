@@ -147,6 +147,7 @@ export default function DashboardLayout({ children }) {
   // `notifications` cache entry owned by `shared/api/queries.js`) with the
   // client-derived application/credit notices below.
   const [notifications, setNotifications] = useState([])
+  const [localReadAlertIds, setLocalReadAlertIds] = useState(() => new Set())
   const [hasNewNotifications, setHasNewNotifications] = useState(false)
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0)
   const [notificationStatusMessage, setNotificationStatusMessage] = useState('')
@@ -157,6 +158,10 @@ export default function DashboardLayout({ children }) {
   const userId = user?.id
   const userRole = user?.role
   const isStudent = userRole === 'student'
+
+  useEffect(() => {
+    setLocalReadAlertIds(new Set())
+  }, [userId])
 
   // Shared server state: the layout owns the wallet and the bell feed, and
   // every other consumer of a key renders the same entry instead of issuing its
@@ -406,16 +411,27 @@ export default function DashboardLayout({ children }) {
       body: alert.body,
       type: 'job_alert',
       action: 'job_alert',
-      isRead: Boolean(alert.is_read),
+      isRead: Boolean(alert.is_read) || localReadAlertIds.has(alert.id),
     }))
 
-    const list = [...alertList, ...derivedList]
     const fingerprint = notificationFingerprint(derivedList)
     notificationFingerprintRef.current = fingerprint
     const seenFingerprint = readSeenFingerprint(userId)
-    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|') : [])
-    const unreadDerivedCount = derivedList.filter((item) => !seenIds.has(item.id)).length
-    const unreadTotal = unreadDerivedCount + serverUnreadAlertsCount
+    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|').filter(Boolean) : [])
+    const derivedWithRead = derivedList.map((item) => ({
+      ...item,
+      isRead: seenIds.has(item.id),
+    }))
+    const list = [...alertList, ...derivedWithRead]
+    const unreadDerivedCount = derivedWithRead.filter((item) => !item.isRead).length
+    const locallyReadUnreadServerCount = serverJobAlerts.filter(
+      (alert) => !alert.is_read && localReadAlertIds.has(alert.id)
+    ).length
+    const effectiveServerUnreadCount = Math.max(
+      0,
+      serverUnreadAlertsCount - locallyReadUnreadServerCount
+    )
+    const unreadTotal = unreadDerivedCount + effectiveServerUnreadCount
 
     setNotifications(list)
     setHasNewNotifications(unreadTotal > 0)
@@ -432,12 +448,20 @@ export default function DashboardLayout({ children }) {
     applicationsList,
     serverJobAlerts,
     serverUnreadAlertsCount,
+    localReadAlertIds,
     reminderNow,
   ])
 
   const markNotificationsSeen = () => {
     if (notificationFingerprintRef.current) {
       writeSeenFingerprint(userId, notificationFingerprintRef.current)
+    }
+    if (serverJobAlerts.length > 0) {
+      setLocalReadAlertIds((prev) => {
+        const next = new Set(prev)
+        serverJobAlerts.forEach((alert) => next.add(alert.id))
+        return next
+      })
     }
     setHasNewNotifications(false)
     setUnreadNotificationCount(0)
@@ -448,7 +472,7 @@ export default function DashboardLayout({ children }) {
           invalidate(CACHE_KEYS.notifications)
         })
         .catch(() => {
-          // silent-ok: server read-all retries on next bell open or revalidation
+          // silent-ok: server read-all retries on next mark read or revalidation
         })
     }
   }
@@ -461,7 +485,6 @@ export default function DashboardLayout({ children }) {
   } = usePopover({
     id: 'notifications-panel',
     label: 'Notifications',
-    onOpen: markNotificationsSeen,
   })
 
   // Clear any previous status announcement when the panel opens so a repeated
@@ -481,7 +504,31 @@ export default function DashboardLayout({ children }) {
 
   const handleNotificationClick = (notif) => {
     closeNotificationsPanel({ restoreFocus: false })
+    if (!notif.isRead) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item))
+      )
+      const nextUnreadCount = Math.max(0, unreadNotificationCount - 1)
+      setUnreadNotificationCount(nextUnreadCount)
+      setHasNewNotifications(nextUnreadCount > 0)
+      if (notif.action !== 'job_alert') {
+        const currentSeen = readSeenFingerprint(userId)
+        const seenIds = new Set(currentSeen ? currentSeen.split('|').filter(Boolean) : [])
+        if (!seenIds.has(notif.id)) {
+          seenIds.add(notif.id)
+          writeSeenFingerprint(userId, Array.from(seenIds).join('|'))
+        }
+      }
+    }
     if (notif.action === 'job_alert') {
+      if (notif.alertId != null) {
+        setLocalReadAlertIds((prev) => {
+          if (prev.has(notif.alertId)) return prev
+          const next = new Set(prev)
+          next.add(notif.alertId)
+          return next
+        })
+      }
       if (!notif.isRead && notif.alertId) {
         api
           .post(`/api/student/notifications/${notif.alertId}/read`)
@@ -785,9 +832,10 @@ export default function DashboardLayout({ children }) {
             <div className="flex shrink-0 items-center gap-md">
               
               {/* Plan entry point. The demo has no checkout, so this must not
-                  promise a purchase, and a student already on Pro has nothing
-                  to upgrade to — the drawer's "Change plan" is their path. */}
-              {user?.role === 'student' && !credits?.is_premium && (
+                  promise a purchase, a student with no credit profile yet is
+                  guided to upload a resume first, and a student already on Pro
+                  has nothing to upgrade to — the drawer's "Change plan" is their path. */}
+              {user?.role === 'student' && Boolean(credits) && !credits.is_premium && (
                 <Link
                   to="/dashboard/upgrade"
                   className="hidden sm:inline-flex app-btn-primary app-btn-sm"
@@ -832,13 +880,16 @@ export default function DashboardLayout({ children }) {
                         <button
                           type="button"
                           onClick={() => {
-                            const hadNotifications = notifications.length > 0
-                            setNotifications([])
+                            const hasUnread =
+                              notifications.some((item) => !item.isRead) || hasNewNotifications
+                            setNotifications((prev) =>
+                              prev.map((item) => (item.isRead ? item : { ...item, isRead: true }))
+                            )
                             markNotificationsSeen()
                             announceNotificationStatus(
-                              hadNotifications
+                              hasUnread
                                 ? 'All notifications marked as read.'
-                                : 'Notifications are already cleared.'
+                                : 'All notifications are already read.'
                             )
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
@@ -852,21 +903,33 @@ export default function DashboardLayout({ children }) {
                       ) : (
                         <div className="space-y-1">
                           {notifications.map((notif) => {
-                            const dotColor = NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info
+                            const isRead = Boolean(notif.isRead)
+                            const dotColor = isRead
+                              ? 'bg-hairline-strong'
+                              : (NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info)
+                            const rowSurface = isRead
+                              ? 'bg-transparent hov-surface'
+                              : 'bg-primary-50/70 hover:bg-primary-50 dark:bg-primary-500/15 dark:hover:bg-primary-500/25'
+                            const titleTone = isRead
+                              ? 'font-normal text-ink-muted'
+                              : 'font-semibold text-ink'
 
                             return (
                               <button
                                 key={notif.id}
                                 type="button"
                                 onClick={() => handleNotificationClick(notif)}
-                                className="w-full text-left p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer group"
+                                className={`w-full text-left p-2 rounded-card flex items-start gap-sm transition-colors cursor-pointer group ${rowSurface}`}
                               >
+                                <span className="sr-only">
+                                  {isRead ? 'Read notification: ' : 'Unread notification: '}
+                                </span>
                                 <span
                                   aria-hidden="true"
                                   className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}
                                 />
                                 <span className="flex-1 min-w-0">
-                                  <span className="block font-body text-caption font-semibold text-ink truncate">{notif.title}</span>
+                                  <span className={`block font-body text-caption truncate ${titleTone}`}>{notif.title}</span>
                                   <span className="block text-[11px] text-ink-muted leading-tight mt-0.5">{notif.body}</span>
                                   {notif.time && (
                                     <span className="text-[9px] text-ink-subtle block mt-1">{notif.time}</span>
