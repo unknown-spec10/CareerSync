@@ -38,7 +38,6 @@ LONG_FUNCTION = 60  # statements-heavy function bodies start to hide structure
 HUGE_FUNCTION = 120
 DEEP_NESTING = 4
 HIGH_COMPLEXITY = 15  # approximate decision points
-HUGE_MODULE = 600
 DUP_WINDOW = 6  # identical consecutive normalised lines that count as a clone
 
 
@@ -467,7 +466,6 @@ API_CALL = re.compile(
     r"""(?:api|client|axios)\s*\.\s*(get|post|put|patch|delete)\(\s*[`'"]([^`'"]+)"""
 )
 ANY_FETCH = re.compile(r"""\bfetch\(\s*[`'"]([^`'"]+)""")
-IMPORT_ANY = re.compile(r"""^\s*import\s+.*?from\s+['"]([^'"]+)['"]""", re.MULTILINE)
 
 
 def analyse_frontend() -> dict:

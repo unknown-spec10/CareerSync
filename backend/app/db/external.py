@@ -19,8 +19,6 @@ from ..core.time import utcnow
 from .base import Base
 
 ATS_TYPES = ("greenhouse", "lever", "ashby")
-EXPERIENCE_TIERS = ("intern", "fresher", "early_career", "experienced", "unknown")
-WORKPLACE_TYPES = ("remote", "hybrid", "onsite", "unknown")
 
 
 class TrackedCompany(Base):
