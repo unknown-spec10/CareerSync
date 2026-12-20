@@ -49,7 +49,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 def _seed(db, *, credits: int = 0):
@@ -240,7 +240,10 @@ def test_zero_credit_student_without_a_path_still_gets_402(env):
     response = client.post(f"/api/interview/generate-learning-path/{env['session'].id}")
 
     assert response.status_code == 402, response.text
-    assert "credit" in response.json()["detail"].lower()
+    detail = response.json()["detail"]
+    assert isinstance(detail, dict)
+    assert "credit" in detail["message"].lower()
+    assert detail["reason"] == "insufficient_credits"
 
 
 def test_the_daily_cap_does_not_block_an_existing_path(env):

@@ -12,6 +12,7 @@ import threading
 from collections import OrderedDict
 from functools import lru_cache
 from time import time
+from typing import Any
 
 from fastapi import HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..config import IS_SUPABASE, MAX_FILE_SIZE_MB, resolve_storage_path, settings
 from ..core.time import utcnow
-from ..db import Applicant
+from ..db import Applicant, JobApplication
 
 logger = logging.getLogger(__name__)
 
@@ -502,3 +503,17 @@ def get_user_or_404(db: Session, user_id: int):
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
+
+
+def serialize_tracked_job_application(application: JobApplication) -> dict[str, Any]:
+    """Serialize a tracked student JobApplication into the canonical eight-key payload."""
+    return {
+        "id": application.id,
+        "application_id": application.id,
+        "job_id": application.job_id,
+        "status": application.status,
+        "notes": application.notes,
+        "clicked_at": application.clicked_at.isoformat() if application.clicked_at else None,
+        "applied_at": application.applied_at.isoformat() if application.applied_at else None,
+        "updated_at": application.updated_at.isoformat() if application.updated_at else None,
+    }

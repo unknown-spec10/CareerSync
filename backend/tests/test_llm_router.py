@@ -605,6 +605,320 @@ def test_stream_with_deltas_and_length_finish_reason_is_allowed(mock_post):
     ) == ["hi"]
 
 
+def _make_fake_async_stream_client(
+    *,
+    status_code: int = 200,
+    sse_lines: list[str] | None = None,
+    body_bytes: bytes = b"",
+    state: dict | None = None,
+):
+    """Build a fake httpx.AsyncClient class for OpenCodeAdapter.astream tests."""
+    lines = list(sse_lines or [])
+
+    class _FakeResp:
+        def __init__(self) -> None:
+            self.status_code = status_code
+
+        async def __aenter__(self):
+            if state is not None:
+                state["entered"] = True
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            if state is not None:
+                state["exited"] = True
+            return False
+
+        async def aread(self) -> bytes:
+            return body_bytes
+
+        async def aiter_lines(self):
+            for idx, line in enumerate(lines):
+                if state is not None:
+                    state["lines_read"] = idx + 1
+                yield line
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs) -> None:
+            self.is_closed = False
+
+        def stream(self, _method, _url, **_kwargs):
+            return _FakeResp()
+
+        async def aclose(self) -> None:
+            self.is_closed = True
+
+    return _FakeAsyncClient
+
+
+def test_astream_with_no_deltas_and_length_finish_reason_raises(monkeypatch, caplog):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    state: dict = {"entered": False, "exited": False}
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=200,
+            sse_lines=[
+                'data: {"choices":[{"delta":{},"finish_reason":"length"}],'
+                '"usage":{"completion_tokens":600,'
+                '"completion_tokens_details":{"reasoning_tokens":600}}}',
+                "data: [DONE]",
+            ],
+            state=state,
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    with caplog.at_level(logging.ERROR, logger="app.core.llm_router"):
+        with pytest.raises(RuntimeError, match="reasoning_tokens=600"):
+            asyncio.run(_run())
+    assert "finish_reason=length" in caplog.text
+    assert state["entered"] and state["exited"]
+
+
+def test_astream_empty_stream_without_length_raises_generic_error(monkeypatch):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=200,
+            sse_lines=[
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "data: [DONE]",
+            ],
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^Empty response candidates returned from OpenCode stream\.$",
+    ):
+        asyncio.run(_run())
+
+
+def test_astream_with_deltas_and_length_finish_reason_is_allowed(monkeypatch):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=200,
+            sse_lines=[
+                'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+                "data: [DONE]",
+            ],
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    assert asyncio.run(_run()) == ["hi"]
+
+
+@pytest.mark.parametrize("status_code", [400, 401, 403])
+def test_astream_client_errors_raise_adapter_client_error(monkeypatch, status_code):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import AdapterClientError, OpenCodeAdapter
+
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=status_code,
+            body_bytes=b"client error body",
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    with pytest.raises(
+        AdapterClientError,
+        match=rf"^OpenCode API status {status_code}: client error body$",
+    ):
+        asyncio.run(_run())
+
+
+def test_astream_server_error_raises_runtime_error(monkeypatch):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=502,
+            body_bytes=b"bad gateway",
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=600,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    with pytest.raises(RuntimeError, match=r"^OpenCode API status 502: bad gateway$"):
+        asyncio.run(_run())
+
+
+def test_stream_and_astream_ignore_trailing_lines_after_done_without_early_break(monkeypatch):
+    import asyncio
+
+    from app.core import llm_router as router_module
+    from app.core.llm_router import OpenCodeAdapter
+
+    sse_lines = [
+        _sse_chunk("hello"),
+        "data: [DONE]",
+        _sse_chunk("should-be-ignored"),
+        "data: trailing",
+    ]
+
+    sync_state = {"lines_read": 0}
+
+    class _CountingSyncResp(MockOpenAIResponse):
+        def iter_lines(self):
+            for idx, line in enumerate(sse_lines):
+                sync_state["lines_read"] = idx + 1
+                yield line
+
+    monkeypatch.setattr(
+        router_module.requests.Session,
+        "post",
+        lambda self, *a, **kw: _CountingSyncResp(200),
+    )
+    sync_adapter = OpenCodeAdapter()
+    assert list(
+        sync_adapter.stream(
+            messages=[{"role": "user", "content": "hi"}],
+            model="m",
+            temperature=0.2,
+            max_tokens=64,
+            timeout=30,
+        )
+    ) == ["hello"]
+    assert sync_state["lines_read"] == len(sse_lines)
+    sync_adapter.close()
+
+    async_state = {"lines_read": 0}
+    monkeypatch.setattr(
+        router_module.httpx,
+        "AsyncClient",
+        _make_fake_async_stream_client(
+            status_code=200,
+            sse_lines=sse_lines,
+            state=async_state,
+        ),
+    )
+
+    async def _run():
+        adapter = OpenCodeAdapter()
+        try:
+            return [
+                chunk
+                async for chunk in adapter.astream(
+                    messages=[{"role": "user", "content": "hi"}],
+                    model="m",
+                    temperature=0.2,
+                    max_tokens=64,
+                    timeout=30,
+                )
+            ]
+        finally:
+            await adapter.aclose()
+
+    assert asyncio.run(_run()) == ["hello"]
+    assert async_state["lines_read"] == len(sse_lines)
+
+
 # ---------------------------------------------------------------------------
 # Per-call extra_headers / reasoning_effort (live-interview seams, Phase 0)
 # ---------------------------------------------------------------------------

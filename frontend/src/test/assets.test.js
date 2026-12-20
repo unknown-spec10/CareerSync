@@ -25,18 +25,19 @@ const imageTags = (source) => source.match(/<img[\s\S]*?\/>/g) ?? []
 
 describe('vendor chunks outlive the application code', () => {
   const moduleId = (...parts) => path.join(process.cwd(), 'node_modules', ...parts)
+  const srcId = (...parts) => path.join(process.cwd(), 'src', ...parts)
 
-  it('is wired into the Vite build', () => {
+  it('is wired into the Vite build without experimentalMinChunkSize', () => {
     const config = read('vite.config.mjs')
     expect(config).toMatch(/manualChunks:\s*vendorChunkFor/)
-    // Merge tiny side-effect-free shared chunks (e.g. per-icon Lucide modules
-    // and small helpers) so lazy routes avoid micro-chunk request waterfalls.
-    const match = config.match(/experimentalMinChunkSize:\s*([\d_]+)/)
-    expect(match, 'vite.config.mjs must configure experimentalMinChunkSize').not.toBeNull()
-    expect(Number(match[1].replace(/_/g, ''))).toBeGreaterThanOrEqual(1024)
+    // experimentalMinChunkSize merges tiny shared modules into unrelated lazy
+    // chunks (Monaco grammars, Excalidraw helpers, VerifyCodePage, credits),
+    // polluting public routes on cold load.
+    expect(config).not.toMatch(/experimentalMinChunkSize/)
+    expect(config).not.toMatch(/manualPureFunctions/)
   })
 
-  it('splits React, React Router and axios into named vendor chunks', () => {
+  it('splits React, React Router, axios, and Lucide icons into named vendor chunks', () => {
     // Returning users keep these hashes across a deploy; a single entry chunk
     // would re-download them every time the app code changes.
     expect(vendorChunkFor(moduleId('react', 'index.js'))).toBe('vendor-react')
@@ -45,15 +46,38 @@ describe('vendor chunks outlive the application code', () => {
     expect(vendorChunkFor(moduleId('react-router-dom', 'dist', 'index.js'))).toBe('vendor-router')
     expect(vendorChunkFor(moduleId('@remix-run', 'router', 'dist', 'router.js'))).toBe('vendor-router')
     expect(vendorChunkFor(moduleId('axios', 'index.js'))).toBe('vendor-axios')
+    expect(vendorChunkFor(moduleId('lucide-react', 'dist', 'esm', 'icons', 'x.js'))).toBe('vendor-icons')
   })
 
-  it('leaves app code and per-icon Lucide chunks alone', () => {
-    expect(vendorChunkFor(path.resolve('src/app/App.jsx'))).toBeUndefined()
-    expect(vendorChunkFor(moduleId('lucide-react', 'dist', 'esm', 'icons', 'x.js'))).toBeUndefined()
-    // The entry imports MotionConfig from framer-motion, so a manual chunk of
-    // the package would make the whole runtime eager. It must stay in the
-    // shared `proxy` chunk that only the lazy pages import.
-    expect(vendorChunkFor(moduleId('framer-motion', 'dist', 'es', 'index.mjs'))).toBeUndefined()
+  it('groups shared public-facing UI primitives into shared-ui', () => {
+    expect(vendorChunkFor(srcId('shared', 'components', 'Modal.jsx'))).toBe('shared-ui')
+    expect(vendorChunkFor(srcId('shared', 'components', 'FormField.jsx'))).toBe('shared-ui')
+    expect(vendorChunkFor(srcId('shared', 'components', 'StatusBanner.jsx'))).toBe('shared-ui')
+    expect(vendorChunkFor(srcId('shared', 'components', 'Spinner.jsx'))).toBe('shared-ui')
+    expect(vendorChunkFor(srcId('shared', 'components', 'Toast.jsx'))).toBe('shared-ui')
+    expect(vendorChunkFor(srcId('shared', 'components', 'Heading.jsx'))).toBe('shared-ui')
+  })
+
+  it('keeps route shells, feature modals, Monaco, and Excalidraw out of manual chunks', () => {
+    expect(vendorChunkFor(srcId('app', 'App.jsx'))).toBeUndefined()
+    // Lazy route-group shells stay in their own lazy chunks.
+    expect(vendorChunkFor(srcId('shared', 'components', 'Navbar.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'Hero.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'Footer.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'DashboardLayout.jsx'))).toBeUndefined()
+    // Eager shell wrappers and feature drawers/modals stay out of shared-ui.
+    expect(vendorChunkFor(srcId('shared', 'components', 'ProtectedRoute.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'ErrorBoundary.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'LoadingTransition.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'CreditsDrawer.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'CoverLetterComposer.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'ResumeUploadModal.jsx'))).toBeUndefined()
+    expect(vendorChunkFor(srcId('shared', 'components', 'HelpSupportModal.jsx'))).toBeUndefined()
+    // Monaco and Excalidraw must stay behind lazy interview routes so Vite
+    // never injects site-wide modulepreload tags into index.html.
+    expect(vendorChunkFor(moduleId('monaco-editor', 'esm', 'vs', 'editor', 'editor.api.js'))).toBeUndefined()
+    expect(vendorChunkFor(moduleId('@monaco-editor', 'react', 'dist', 'index.mjs'))).toBeUndefined()
+    expect(vendorChunkFor(moduleId('@excalidraw', 'excalidraw', 'dist', 'prod', 'index.js'))).toBeUndefined()
   })
 })
 

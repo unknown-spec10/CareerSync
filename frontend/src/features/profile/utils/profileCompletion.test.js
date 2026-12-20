@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  calculateProfileCompletion,
   extractEducationCgpa,
   getProfileCompletionBreakdown,
 } from './profileCompletion'
@@ -42,7 +41,6 @@ describe('profileCompletion', () => {
   it('returns 0% and all section missing items for an empty profile', () => {
     const breakdown = getProfileCompletionBreakdown({})
     expect(breakdown.percentage).toBe(0)
-    expect(calculateProfileCompletion({})).toBe(0)
     expect(breakdown.missingItems.map((item) => item.anchor)).toEqual([
       '#personal',
       '#education',
@@ -65,10 +63,10 @@ describe('profileCompletion', () => {
       certifications: [{ name: 'AWS' }],
       jee_rank: '1200',
     }
-    expect(calculateProfileCompletion(withExtras)).toBe(100)
+    expect(getProfileCompletionBreakdown(withExtras).percentage).toBe(100)
 
     const withoutExtras = { ...fullProfile }
-    expect(calculateProfileCompletion(withoutExtras)).toBe(100)
+    expect(getProfileCompletionBreakdown(withoutExtras).percentage).toBe(100)
   })
 
   it('scores 82% and lists CGPA and remaining skills when CGPA is missing and 8 skills are present', () => {
@@ -106,7 +104,7 @@ describe('profileCompletion', () => {
       ...fullProfile,
       education: [{ institution: 'NIT', grade: '3.9 / 4.0' }],
     }
-    expect(calculateProfileCompletion(withGradeOnly)).toBe(100)
+    expect(getProfileCompletionBreakdown(withGradeOnly).percentage).toBe(100)
   })
 
   it('uses singular labels when 1 personal field, 1 skill, or 1 experience is missing', () => {

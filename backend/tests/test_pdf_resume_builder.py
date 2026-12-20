@@ -32,7 +32,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 def _build_linkedin_sample_pdf() -> bytes:
@@ -989,7 +989,7 @@ def test_concurrent_resume_generation_does_not_exhaust_bounded_pool(tmp_path, mo
         max_overflow=0,
         pool_timeout=1.5,
     )
-    BoundedSession = sessionmaker(autocommit=False, autoflush=False, bind=bounded_engine)
+    BoundedSession = sessionmaker(autoflush=False, bind=bounded_engine)
     Base.metadata.create_all(bind=bounded_engine)
 
     storage_root = tmp_path / "storage"

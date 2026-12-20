@@ -56,7 +56,7 @@ def env(monkeypatch):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    SessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = SessionLocal()
 
     user = User(

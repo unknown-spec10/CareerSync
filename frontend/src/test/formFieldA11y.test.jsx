@@ -386,9 +386,9 @@ describe('Shared FormField accessibility across all 11 refactored forms', () => 
     )
 
     await screen.findByText('Alice Doe')
-    await user.click(screen.getByRole('button', { name: /manage alice@example.com/i }))
+    await user.click(screen.getByRole('button', { name: /credits for alice@example.com/i }))
 
-    const drawer = await screen.findByRole('dialog', { name: /manage alice@example.com/i })
+    const drawer = await screen.findByRole('dialog', { name: /credits for alice@example.com/i })
     await waitFor(() => {
       expect(within(drawer).getByRole('button', { name: /apply adjustment/i })).toBeEnabled()
     })

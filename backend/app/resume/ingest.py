@@ -304,15 +304,6 @@ def _format_tables_text(tables: list[list[list[str | None]]]) -> str:
     return "\n".join(chunks)
 
 
-def _tables_text(page) -> tuple[str, int]:
-    """Extract tables for tabular resumes; returns (joined_text, table_count)."""
-    try:
-        tables = page.extract_tables() or []
-    except Exception:
-        return "", 0
-    return _format_tables_text(tables), len(tables)
-
-
 # ─────────────────────────────────────────────────────────────
 # Main entry point
 # ─────────────────────────────────────────────────────────────

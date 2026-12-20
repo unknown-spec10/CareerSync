@@ -40,7 +40,7 @@ How the system is built and why.
 | [architecture/overview.md](architecture/overview.md) | Deployment topology, layers, one-request trace, cross-cutting concerns |
 | [architecture/serverless-decisions.md](architecture/serverless-decisions.md) | The runtime's constraints and the decisions taken because of them — read before adding anything asynchronous |
 | [architecture/backend.md](architecture/backend.md) | Package map, composition root, routers, `core/` services, conventions |
-| [architecture/data-model.md](architecture/data-model.md) | The 37 tables and 0001-0017 migrations, how they group, key relationships, ID rules |
+| [architecture/data-model.md](architecture/data-model.md) | The 37 tables and 0001-0019 migrations, how they group, key relationships, ID rules |
 | [architecture/resume-pipeline.md](architecture/resume-pipeline.md) | The offline rule-based parser: ingest → OCR → segment → extract → parse |
 | [architecture/recommendations.md](architecture/recommendations.md) | Retrieval → ranking → reranking → persistence, weights, purposes |
 | [architecture/interview.md](architecture/interview.md) | Live session lifecycle (coding, discussion, behavioral STAR), deterministic machine, SSE turns/copilot, curated reference solutions and poll-driven debrief |

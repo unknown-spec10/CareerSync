@@ -365,6 +365,10 @@ class SavedSearch(Base):
     q: Mapped[str | None] = mapped_column(String(200), nullable=True)
     location: Mapped[str | None] = mapped_column(String(120), nullable=True)
     work_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    experience_tiers: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    company_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("employers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     sort: Mapped[str | None] = mapped_column(String(32), nullable=True, default="recent")
     alerts_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
@@ -375,6 +379,7 @@ class SavedSearch(Base):
     )
 
     user: Mapped[User | None] = relationship("User")
+    company: Mapped[Employer | None] = relationship("Employer")
 
     __table_args__ = (Index("ix_saved_searches_alerts_enabled", "alerts_enabled", "user_id"),)
 

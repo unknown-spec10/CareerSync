@@ -45,7 +45,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 OWNER_STUDENT_ID = 1  # student who owns applicant A
 OTHER_STUDENT_ID = 2  # unrelated student

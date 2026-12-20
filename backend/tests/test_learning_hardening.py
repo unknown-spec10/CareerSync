@@ -56,7 +56,7 @@ def env():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    factory = sessionmaker(autoflush=False, bind=engine)
     db = factory()
 
     tag = uuid.uuid4().hex[:8]

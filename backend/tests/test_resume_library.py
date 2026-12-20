@@ -42,7 +42,7 @@ def env(tmp_path, monkeypatch):
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    SessionLocal = sessionmaker(autoflush=False, bind=engine)
     db = SessionLocal()
 
     for user in (STUDENT_A, STUDENT_B):

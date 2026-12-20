@@ -78,7 +78,7 @@ def async_live_env(monkeypatch):
         f"sqlite:///{db_path.as_posix()}",
         connect_args={"check_same_thread": False, "timeout": 30},
     )
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)
 
     db = TestingSessionLocal()
@@ -459,7 +459,7 @@ async def test_agenerate_chat_completion_stream_enforces_breaker_acquire_budget_
         connect_args={"check_same_thread": False, "timeout": 10},
     )
     Base.metadata.create_all(engine)
-    BudgetSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    BudgetSession = sessionmaker(autoflush=False, bind=engine)
 
     try:
         _isolate_router(monkeypatch, budget_session=BudgetSession)

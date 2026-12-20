@@ -52,7 +52,7 @@ engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+TestingSessionLocal = sessionmaker(autoflush=False, bind=engine)
 
 
 @pytest.fixture()
@@ -252,7 +252,10 @@ def test_bypass_reports_402_when_the_balance_is_too_low(db):
         _call_route(db, applicant, user)
 
     assert raised.value.status_code == 402
-    assert raised.value.detail.startswith("Insufficient credits. Need 5, have 3.")
+    assert isinstance(raised.value.detail, dict)
+    assert raised.value.detail["message"].startswith("Insufficient credits. Need 5, have 3.")
+    assert raised.value.detail["reason"] == "insufficient_credits"
+    assert raised.value.detail["can_upgrade_to_resolve"] is True
     db.expire_all()
     assert account.current_credits == 3
     assert _ledger(db, account) == []

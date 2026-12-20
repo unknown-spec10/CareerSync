@@ -26,8 +26,20 @@ export const getAdminUsers = async ({ skip = 0, limit = 20, search = '' } = {}) 
   return response.data
 }
 
+export const getAdminUserDetail = async (userId) => {
+  const response = await api.get(`/api/admin/users/${userId}`)
+  return response.data
+}
+
 export const updateAdminUser = async (userId, payload) => {
   const response = await api.patch(`/api/admin/users/${userId}`, payload)
+  return response.data
+}
+
+export const verifyAdminEmployer = async (employerId, isVerified) => {
+  const response = await api.patch(`/api/admin/employers/${employerId}/verify`, {
+    is_verified: isVerified,
+  })
   return response.data
 }
 
