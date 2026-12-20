@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -102,6 +102,111 @@ describe('unified external jobs board', () => {
         url === '/api/jobs' && config?.params?.tier === 'fresher'
       )
       expect(call).toBeTruthy()
+      expect(call[1].params.include_facets).toBe(false)
     })
+  })
+
+  it('sends include_facets=false on Load More, tier, company_id, and sort while preserving company facets, and include_facets=true on scope changes', async () => {
+    let intersectionCallback = null
+    const originalIntersectionObserver = window.IntersectionObserver
+    window.IntersectionObserver = class {
+      constructor(cb) {
+        intersectionCallback = cb
+      }
+      observe() {}
+      disconnect() {}
+    }
+
+    const secondPageJob = {
+      ...externalJob,
+      id: 56,
+      title: 'Backend Engineer',
+      company: 'BetaCorp',
+    }
+    const initialCompanies = [
+      { id: 9, name: 'Acme', count: 14 },
+      { id: 10, name: 'BetaCorp', count: 6 },
+    ]
+    const filteredCompanies = [{ id: 10, name: 'BetaCorp', count: 3 }]
+
+    api.get.mockImplementation((url, config) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') {
+        return Promise.reject({ response: { status: 404, data: { detail: 'No applicant' } } })
+      }
+      if (url === '/api/student/profile') return Promise.resolve({ data: { skills: [], personal_info: {} } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/jobs') {
+        const params = config?.params || {}
+        const jobs = params.page === 2 ? [secondPageJob] : [externalJob]
+        const payload = {
+          jobs,
+          total: 20,
+          page: params.page || 1,
+          page_size: params.page_size || 12,
+        }
+        if (params.include_facets) {
+          payload.facets = {
+            companies: params.work_type ? filteredCompanies : initialCompanies,
+            experience_tiers: {},
+          }
+        }
+        return Promise.resolve({ data: payload })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    const getJobsCalls = () => api.get.mock.calls.filter(([url]) => url === '/api/jobs')
+
+    try {
+      render(<MemoryRouter><JobsPage /></MemoryRouter>)
+      await screen.findByText('SDE Intern')
+
+      // 1. Initial load requests facets and populates the company dropdown.
+      expect(getJobsCalls()[0][1].params.include_facets).toBe(true)
+      const companySelect = screen.getByLabelText('Company filter')
+      expect(screen.getByRole('option', { name: 'Acme (14)' })).toBeInTheDocument()
+      expect(screen.getByRole('option', { name: 'BetaCorp (6)' })).toBeInTheDocument()
+
+      // 2. Paginating to page 2 sends include_facets=false and preserves company options.
+      expect(intersectionCallback).toBeTypeOf('function')
+      act(() => {
+        intersectionCallback([{ isIntersecting: true }])
+      })
+      await screen.findByText('Backend Engineer')
+      const loadMoreCall = getJobsCalls().find(([, cfg]) => cfg?.params?.page === 2)
+      expect(loadMoreCall[1].params.include_facets).toBe(false)
+      expect(screen.getByRole('option', { name: 'Acme (14)' })).toBeInTheDocument()
+
+      // 3. Selecting a company sends include_facets=false and preserves company options.
+      await userEvent.selectOptions(companySelect, '9')
+      await waitFor(() => {
+        const companyCall = getJobsCalls().find(([, cfg]) => cfg?.params?.company_id === '9')
+        expect(companyCall).toBeTruthy()
+        expect(companyCall[1].params.include_facets).toBe(false)
+      })
+      expect(screen.getByRole('option', { name: 'Acme (14)' })).toBeInTheDocument()
+
+      // 4. Changing sort sends include_facets=false and preserves company options.
+      await userEvent.selectOptions(screen.getByLabelText('Sort jobs'), 'title')
+      await waitFor(() => {
+        const sortCall = getJobsCalls().find(([, cfg]) => cfg?.params?.sort === 'title')
+        expect(sortCall).toBeTruthy()
+        expect(sortCall[1].params.include_facets).toBe(false)
+      })
+      expect(screen.getByRole('option', { name: 'Acme (14)' })).toBeInTheDocument()
+
+      // 5. Changing a facet scope filter (work_type) sends include_facets=true and refreshes companies.
+      await userEvent.selectOptions(screen.getByLabelText('Work type filter'), 'remote')
+      await waitFor(() => {
+        const scopeCall = getJobsCalls().find(([, cfg]) => cfg?.params?.work_type === 'remote')
+        expect(scopeCall).toBeTruthy()
+        expect(scopeCall[1].params.include_facets).toBe(true)
+      })
+      expect(await screen.findByRole('option', { name: 'BetaCorp (3)' })).toBeInTheDocument()
+      expect(screen.queryByRole('option', { name: 'Acme (14)' })).not.toBeInTheDocument()
+    } finally {
+      window.IntersectionObserver = originalIntersectionObserver
+    }
   })
 })

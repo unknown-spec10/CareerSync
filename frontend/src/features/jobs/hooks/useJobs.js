@@ -2,6 +2,15 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import api from '../../../shared/api/api'
 import { getApiError } from '../../../shared/utils/apiError'
 
+function getFacetScopeKey(filters) {
+  return JSON.stringify([
+    filters?.q || '',
+    filters?.location || '',
+    filters?.work_type || '',
+    filters?.workplace || '',
+  ])
+}
+
 // Paginated unified job listings (internal + external). Server-side search and
 // filters; the same hook serves anonymous visitors, no-resume students, and the
 // score-layered catalog for students with a resume.
@@ -17,10 +26,13 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
   const requestIdRef = useRef(0)
   const prevFiltersRef = useRef(debouncedFilters)
   const prevEnabledRef = useRef(enabled)
+  const loadedFacetScopeRef = useRef(null)
 
   const runFetch = useCallback(async (targetPage, filters, isStale = () => false) => {
     const requestId = ++requestIdRef.current
     const stale = () => isStale() || requestId !== requestIdRef.current
+    const facetScopeKey = getFacetScopeKey(filters)
+    const includeFacets = loadedFacetScopeRef.current !== facetScopeKey
 
     try {
       setLoading(true)
@@ -36,6 +48,7 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
         tier: Array.isArray(filters.tier) && filters.tier.length ? filters.tier.join(',') : undefined,
         company_id: filters.company_id || undefined,
         sort: filters.sort === 'relevance' ? 'recent' : filters.sort,
+        include_facets: includeFacets,
       }
       const response = await api.get('/api/jobs', { params })
 
@@ -44,7 +57,12 @@ export function useJobs({ enabled, debouncedFilters, page, setPage, pageSize }) 
       const newJobs = response.data?.jobs || []
       const nextTotal = Number(response.data?.total || 0)
       setTotal(nextTotal)
-      setFacets(response.data?.facets || { companies: [], experience_tiers: {} })
+      if (includeFacets) {
+        loadedFacetScopeRef.current = facetScopeKey
+      }
+      if (response.data?.facets) {
+        setFacets(response.data.facets)
+      }
 
       if (targetPage === 1) {
         setJobs(newJobs)

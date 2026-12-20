@@ -308,23 +308,25 @@ def get_jobs(
     company_id: Annotated[int | None, Query(ge=1)] = None,
     skills: Annotated[str | None, Query(max_length=500)] = None,
     sort: str | None = "recent",
+    include_facets: Annotated[bool, Query()] = True,
+    include_tier_facets: Annotated[bool, Query()] = False,
     current_user: Annotated[User | None, Depends(get_current_user_optional)] = None,
 ):
     """Unified active jobs board (internal and external) with server-side filters.
 
     ``skip``/``limit`` remain supported for older clients; ``page``/``page_size``
     drive the unified board. Every response is shaped once with optional student
-    application status and lightweight company/tier facets.
+    application status and optional lightweight company facets (``include_facets``).
     """
     now = utcnow()
-    filters = list(active_job_criteria(now))
     q = (q or "").strip() or None
     location = (location or "").strip() or None
     work_type = (work_type or "").strip() or None
 
+    scope_filters: list[Any] = []
     if q:
         search_pattern = f"%{escape_like(q)}%"
-        filters.append(
+        scope_filters.append(
             or_(
                 *build_job_filter_clauses(q=q),
                 cast(ExternalJobSource.locations, String).ilike(search_pattern, escape="\\"),
@@ -333,7 +335,7 @@ def get_jobs(
 
     if location:
         loc_pattern = f"%{escape_like(location)}%"
-        filters.append(
+        scope_filters.append(
             or_(
                 *build_job_filter_clauses(location=location),
                 cast(ExternalJobSource.locations, String).ilike(loc_pattern, escape="\\"),
@@ -342,16 +344,18 @@ def get_jobs(
 
     normalized_workplace = _normalize_workplace_filter(workplace)
     if work_type:
-        filters.extend(build_job_filter_clauses(work_type=work_type))
+        scope_filters.extend(build_job_filter_clauses(work_type=work_type))
     if normalized_workplace:
-        filters.append(Job.work_type == normalized_workplace)
+        scope_filters.append(Job.work_type == normalized_workplace)
+
+    shared_filters = list(scope_filters)
 
     tier_values = _parse_tier_filters(tier)
     if tier_values:
-        filters.append(Job.experience_tier.in_(tier_values))
+        shared_filters.append(Job.experience_tier.in_(tier_values))
 
     if company_id is not None:
-        filters.append(Job.employer_id == company_id)
+        shared_filters.append(Job.employer_id == company_id)
 
     if skills:
         skill_list = list(dict.fromkeys(s.strip().lower() for s in skills.split(",") if s.strip()))
@@ -361,7 +365,7 @@ def get_jobs(
                 detail=f"At most {MAX_SKILL_FILTERS} skill filters are allowed",
             )
         for s in skill_list:
-            filters.append(
+            shared_filters.append(
                 cast(Job.required_skills, String).ilike(f"%{escape_like(s)}%", escape="\\")
             )
 
@@ -384,13 +388,18 @@ def get_jobs(
     order_clause = sort_orders.get(sort or "", sort_orders["recent"])
 
     needs_search_joins = bool(q or location)
+    count_filters = [
+        *active_job_criteria(now, external_joined=needs_search_joins),
+        *shared_filters,
+    ]
     count_stmt = select(func.count()).select_from(Job)
     if needs_search_joins:
         count_stmt = count_stmt.outerjoin(Employer, Job.employer_id == Employer.id).outerjoin(
             ExternalJobSource, ExternalJobSource.job_id == Job.id
         )
-    total_count = db.scalar(count_stmt.where(*filters)) or 0
+    total_count = db.scalar(count_stmt.where(*count_filters)) or 0
 
+    row_filters = [*active_job_criteria(now, external_joined=True), *shared_filters]
     rows = db.execute(
         select(
             Job.id,
@@ -414,7 +423,7 @@ def get_jobs(
         )
         .outerjoin(Employer, Job.employer_id == Employer.id)
         .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(*filters)
+        .where(*row_filters)
         .order_by(order_clause, desc(Job.id))
         .offset(offset)
         .limit(effective_limit)
@@ -450,33 +459,14 @@ def get_jobs(
         "page": effective_page,
         "page_size": effective_page_size,
     }
-    if page is None and page_size is None:
+    if not include_facets or (page is None and page_size is None):
         return response
 
     # Lightweight facets over the same search/location/workplace scope (not
     # narrowed by the company/tier facets themselves). Returned for the unified
-    # page-based contract; legacy skip/limit callers keep the compact payload.
-    facet_filters = list(active_job_criteria(now))
-    if q:
-        search_pattern = f"%{escape_like(q)}%"
-        facet_filters.append(
-            or_(
-                *build_job_filter_clauses(q=q),
-                cast(ExternalJobSource.locations, String).ilike(search_pattern, escape="\\"),
-            )
-        )
-    if location:
-        loc_pattern = f"%{escape_like(location)}%"
-        facet_filters.append(
-            or_(
-                *build_job_filter_clauses(location=location),
-                cast(ExternalJobSource.locations, String).ilike(loc_pattern, escape="\\"),
-            )
-        )
-    if work_type:
-        facet_filters.extend(build_job_filter_clauses(work_type=work_type))
-    if normalized_workplace:
-        facet_filters.append(Job.work_type == normalized_workplace)
+    # page-based contract; legacy skip/limit callers and include_facets=false
+    # requests skip facet GROUP BY queries and omit the facets key.
+    facet_filters = [*active_job_criteria(now, external_joined=True), *scope_filters]
 
     company_rows = db.execute(
         select(Job.employer_id, Employer.company_name, func.count(Job.id))
@@ -488,20 +478,25 @@ def get_jobs(
         .order_by(desc(func.count(Job.id)), Employer.company_name.asc())
         .limit(50)
     ).all()
-    tier_rows = db.execute(
-        select(Job.experience_tier, func.count(Job.id))
-        .select_from(Job)
-        .outerjoin(Employer, Job.employer_id == Employer.id)
-        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
-        .where(*facet_filters)
-        .group_by(Job.experience_tier)
-    ).all()
+
+    experience_tiers: dict[str, int] = {}
+    if include_tier_facets:
+        tier_stmt = (
+            select(Job.experience_tier, func.count(Job.id))
+            .select_from(Job)
+            .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+        )
+        if needs_search_joins:
+            tier_stmt = tier_stmt.outerjoin(Employer, Job.employer_id == Employer.id)
+        tier_rows = db.execute(tier_stmt.where(*facet_filters).group_by(Job.experience_tier)).all()
+        experience_tiers = {tier_name: count for tier_name, count in tier_rows}
+
     response["facets"] = {
         "companies": [
             {"id": employer_id, "name": name or "Unknown", "count": count}
             for employer_id, name, count in company_rows
         ],
-        "experience_tiers": {tier_name: count for tier_name, count in tier_rows},
+        "experience_tiers": experience_tiers,
     }
     return response
 
