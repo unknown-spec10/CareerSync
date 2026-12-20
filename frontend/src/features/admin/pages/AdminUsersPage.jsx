@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   Check,
+  Globe,
   Search,
+  Shield,
+  ShieldOff,
   UserCheck,
   UserX,
   Users,
@@ -33,8 +38,10 @@ import secureStorage from '../../../shared/utils/secureStorage'
 import {
   adjustAdminCredits,
   getAdminCreditTransactions,
+  getAdminUserDetail,
   getAdminUsers,
   updateAdminUser,
+  verifyAdminEmployer,
 } from '../api/adminApi'
 
 const PAGE_SIZE = PAGINATION.DEFAULT_PAGE_SIZE
@@ -42,6 +49,40 @@ const TRANSACTION_LIMIT = 100
 
 const errorBannerClass =
   'mb-4 flex items-start gap-3 rounded-card border border-error/25 bg-error/10 p-4 text-caption text-error-ink'
+
+function getRoleAction(role) {
+  if (role === 'student') {
+    return { label: 'Credits', icon: Wallet }
+  }
+  if (role === 'employer') {
+    return { label: 'Company', icon: Building2 }
+  }
+  return { label: 'Account', icon: Shield }
+}
+
+function parseSafeWebsite(website) {
+  if (!website || typeof website !== 'string') return null
+  const trimmed = website.trim()
+  if (!trimmed) return null
+  if (/^https?:\/\//i.test(trimmed)) {
+    return {
+      href: trimmed,
+      label: trimmed.replace(/^https?:\/\//i, '').replace(/\/+$/, ''),
+    }
+  }
+  if (!/\s/.test(trimmed) && !trimmed.includes(':') && trimmed.includes('.')) {
+    return {
+      href: `https://${trimmed}`,
+      label: trimmed.replace(/\/+$/, ''),
+    }
+  }
+  return { href: null, label: trimmed }
+}
+
+function formatLocation(city, state) {
+  const parts = [city, state].map((p) => (p ? String(p).trim() : '')).filter(Boolean)
+  return parts.length > 0 ? parts.join(', ') : ''
+}
 
 function UserDrawerHeader({ drawerUser, onClose }) {
   const headerRef = useRef(null)
@@ -60,7 +101,7 @@ function UserDrawerHeader({ drawerUser, onClose }) {
           {drawerUser.name || drawerUser.email}
         </h2>
         <p className="mt-0.5 truncate text-[11px] text-ink-muted">
-          {drawerUser.email} · {drawerUser.role}
+          {drawerUser.email} · <span className="capitalize">{drawerUser.role}</span>
         </p>
       </div>
       <button
@@ -95,6 +136,9 @@ export default function AdminUsersPage() {
   const [drawerTransactions, setDrawerTransactions] = useState([])
   const [drawerApplicantId, setDrawerApplicantId] = useState(null)
   const [drawerBalance, setDrawerBalance] = useState(null)
+  const [drawerEmployer, setDrawerEmployer] = useState(null)
+  const [verifyingEmployer, setVerifyingEmployer] = useState(false)
+  const [verifyError, setVerifyError] = useState('')
   const [drawerLoading, setDrawerLoading] = useState(false)
   const [drawerError, setDrawerError] = useState('')
   const [adjustAmount, setAdjustAmount] = useState('')
@@ -164,6 +208,9 @@ export default function AdminUsersPage() {
   const closeDrawer = useCallback(() => {
     drawerRequestRef.current += 1
     setDrawerUser(null)
+    setDrawerEmployer(null)
+    setVerifyingEmployer(false)
+    setVerifyError('')
     setLastAdjustment(null)
     setDrawerError('')
     setAdjustError('')
@@ -179,30 +226,96 @@ export default function AdminUsersPage() {
     setDrawerTransactions([])
     setDrawerApplicantId(applicantId)
     setDrawerBalance(null)
+    setDrawerEmployer(null)
+    setVerifyingEmployer(false)
+    setVerifyError('')
     setDrawerError('')
     setAdjustError('')
     setAdjustFieldErrors({})
     setLastAdjustment(null)
     setAdjustAmount('')
     setAdjustReason('')
-    setDrawerLoading(true)
 
+    if (user.role === 'student') {
+      setDrawerLoading(true)
+      try {
+        const data = await getAdminCreditTransactions(
+          applicantId != null
+            ? { applicantId, limit: TRANSACTION_LIMIT }
+            : { userId: user.id, limit: TRANSACTION_LIMIT }
+        )
+        if (requestId !== drawerRequestRef.current) return
+        const transactions = data?.transactions || []
+        setDrawerTransactions(transactions)
+        setDrawerBalance(data?.current_credits ?? transactions[0]?.balance_after ?? null)
+      } catch (err) {
+        if (requestId !== drawerRequestRef.current) return
+        // The drawer renders this inline: do not also toast it.
+        setDrawerError(getApiError(err, 'Unable to load this user’s credit history'))
+      } finally {
+        if (requestId === drawerRequestRef.current) setDrawerLoading(false)
+      }
+      return
+    }
+
+    if (user.role === 'employer') {
+      setDrawerLoading(true)
+      try {
+        const data = await getAdminUserDetail(user.id)
+        if (requestId !== drawerRequestRef.current) return
+        setDrawerEmployer(data?.employer ?? null)
+        if (data) {
+          setDrawerUser((prev) =>
+            prev && prev.id === user.id
+              ? {
+                  ...prev,
+                  name: data.name ?? prev.name,
+                  email: data.email ?? prev.email,
+                  is_active: data.is_active ?? prev.is_active,
+                  is_verified: data.is_verified ?? prev.is_verified,
+                  created_at: data.created_at ?? prev.created_at,
+                }
+              : prev
+          )
+        }
+      } catch (err) {
+        if (requestId !== drawerRequestRef.current) return
+        // The drawer renders this inline: do not also toast it.
+        setDrawerError(getApiError(err, 'Unable to load employer profile details'))
+      } finally {
+        if (requestId === drawerRequestRef.current) setDrawerLoading(false)
+      }
+      return
+    }
+
+    setDrawerLoading(false)
+  }
+
+  const handleToggleEmployerVerify = async () => {
+    if (!drawerEmployer || verifyingEmployer) return
+    const nextVerified = !drawerEmployer.is_verified
+    setVerifyingEmployer(true)
+    setVerifyError('')
     try {
-      const data = await getAdminCreditTransactions(
-        applicantId != null
-          ? { applicantId, limit: TRANSACTION_LIMIT }
-          : { userId: user.id, limit: TRANSACTION_LIMIT }
+      const updated = await verifyAdminEmployer(drawerEmployer.id, nextVerified)
+      setDrawerEmployer((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...updated,
+              is_verified: Boolean(updated?.is_verified ?? nextVerified),
+            }
+          : prev
       )
-      if (requestId !== drawerRequestRef.current) return
-      const transactions = data?.transactions || []
-      setDrawerTransactions(transactions)
-      setDrawerBalance(data?.current_credits ?? transactions[0]?.balance_after ?? null)
+      showSuccess(
+        `${drawerEmployer.company_name} ${nextVerified ? 'verified' : 'verification revoked'}.`
+      )
     } catch (err) {
-      if (requestId !== drawerRequestRef.current) return
-      // The drawer renders this inline: do not also toast it.
-      setDrawerError(getApiError(err, 'Unable to load this user’s credit history'))
+      // A toast is deferred while the native drawer <dialog> is open, so show
+      // employer verification errors inline inside the drawer.
+      setVerifyError(getApiError(err, 'Unable to update employer verification'))
     } finally {
-      if (requestId === drawerRequestRef.current) setDrawerLoading(false)
+      setVerifyingEmployer(false)
     }
   }
 
@@ -268,12 +381,18 @@ export default function AdminUsersPage() {
   }
 
   const adjustDisabled = !drawerApplicantId || adjusting
+  const drawerRoleAction = drawerUser ? getRoleAction(drawerUser.role) : null
+  const employerWebsite = parseSafeWebsite(drawerEmployer?.website)
+  const employerLocation = formatLocation(
+    drawerEmployer?.location_city,
+    drawerEmployer?.location_state
+  )
 
   return (
     <div className="pb-8">
       <AdminPageHeader
         title="Users"
-        description="Search accounts, review access, and apply auditable credit adjustments."
+        description="Search accounts, review access, and manage role-specific details."
       />
 
       <div className="surface-card mb-4 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -341,10 +460,14 @@ export default function AdminUsersPage() {
                 {users.map((user) => {
                   const isSelf = currentUser?.id === user.id
                   const cannotSelfDeactivate = isSelf && user.is_active
+                  const { label: actionLabel, icon: ActionIcon } = getRoleAction(user.role)
+                  const isDrawerSelected = drawerUser?.id === user.id
                   return (
                     <tr
                       key={user.id}
-                      className="border-b border-hairline transition-colors hover:bg-surface-sunken"
+                      className={`border-b border-hairline transition-colors hover:bg-surface-sunken ${
+                        isDrawerSelected ? 'bg-primary-500/5' : ''
+                      }`}
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
@@ -375,11 +498,11 @@ export default function AdminUsersPage() {
                           <button
                             type="button"
                             onClick={() => openDrawer(user)}
-                            aria-label={`Manage ${user.email}`}
+                            aria-label={`${actionLabel} for ${user.email}`}
                             className="app-btn-secondary app-btn-sm inline-flex items-center gap-1.5"
                           >
-                            <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-                            Manage
+                            <ActionIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            {actionLabel}
                           </button>
                           <button
                             type="button"
@@ -451,15 +574,20 @@ export default function AdminUsersPage() {
       <Drawer
         isOpen={Boolean(drawerUser)}
         onClose={closeDrawer}
-        title={drawerUser ? `Manage ${drawerUser.email}` : undefined}
+        title={
+          drawerUser && drawerRoleAction
+            ? `${drawerRoleAction.label} for ${drawerUser.email}`
+            : undefined
+        }
       >
         {drawerUser && (
           <ScrollableRegion
             label="User account details"
             className="flex h-full min-h-0 flex-col overflow-y-auto"
           >
-              <UserDrawerHeader drawerUser={drawerUser} onClose={closeDrawer} />
+            <UserDrawerHeader drawerUser={drawerUser} onClose={closeDrawer} />
 
+            {drawerUser.role === 'student' ? (
               <div className="space-y-6 px-5 py-5">
                 <section>
                   <div className="mb-2 flex items-center justify-between">
@@ -506,8 +634,8 @@ export default function AdminUsersPage() {
                     <>
                       {!drawerApplicantId && (
                         <div className="mt-4 rounded-card border border-warning/25 bg-warning/10 p-3 text-[11px] text-warning-ink">
-                          No applicant profile was found for this user, so an applicant id cannot be resolved.
-                          Credit adjustments require a linked applicant profile.
+                          This student has not finished setting up their profile yet. Credit
+                          adjustments will be available once profile setup is complete.
                         </div>
                       )}
                       {adjustError && (
@@ -517,7 +645,11 @@ export default function AdminUsersPage() {
                         </div>
                       )}
                       <form onSubmit={handleAdjustCredits} noValidate className="mt-4 space-y-3">
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div
+                          className={`grid grid-cols-1 gap-3 ${
+                            drawerApplicantId ? 'sm:grid-cols-2' : ''
+                          }`}
+                        >
                           <FormField
                             ref={adjustAmountRef}
                             id="adjust-amount"
@@ -540,16 +672,18 @@ export default function AdminUsersPage() {
                             error={adjustFieldErrors.amount}
                             className="app-input w-full disabled:cursor-not-allowed disabled:opacity-60"
                           />
-                          <FormField
-                            id="adjust-applicant"
-                            label="Applicant"
-                            labelClassName="mb-1 block text-caption font-semibold text-ink"
-                            type="text"
-                            value={drawerApplicantId ? `#${drawerApplicantId}` : 'Not resolved'}
-                            readOnly
-                            aria-label="Applicant id"
-                            className="app-input w-full opacity-70"
-                          />
+                          {drawerApplicantId && (
+                            <FormField
+                              id="adjust-applicant"
+                              label="Applicant"
+                              labelClassName="mb-1 block text-caption font-semibold text-ink"
+                              type="text"
+                              value={`#${drawerApplicantId}`}
+                              readOnly
+                              aria-label="Applicant id"
+                              className="app-input w-full opacity-70"
+                            />
+                          )}
                         </div>
                         <FormField
                           ref={adjustReasonRef}
@@ -641,6 +775,213 @@ export default function AdminUsersPage() {
                   )}
                 </section>
               </div>
+            ) : drawerUser.role === 'employer' ? (
+              <div className="space-y-6 px-5 py-5">
+                <section>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-body font-bold text-ink">
+                      Company profile
+                    </h3>
+                    <AdminStatusBadge status={drawerUser.is_active ? 'active' : 'inactive'} />
+                  </div>
+
+                  {drawerLoading ? (
+                    <p className="rounded-card border border-hairline bg-surface-sunken p-4 text-caption text-ink-muted">
+                      Loading company profile…
+                    </p>
+                  ) : drawerError ? (
+                    <div className={errorBannerClass} role="alert">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{drawerError}</span>
+                    </div>
+                  ) : !drawerEmployer ? (
+                    <p className="rounded-card border border-hairline bg-surface-sunken p-4 text-caption text-ink-muted">
+                      This employer account has not set up a company profile yet.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="space-y-3 rounded-card border border-hairline bg-surface-sunken p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-ink">
+                              {drawerEmployer.company_name}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-ink-muted">
+                              {employerLocation || 'Location not specified'}
+                            </p>
+                          </div>
+                          <AdminStatusBadge
+                            status={drawerEmployer.is_verified ? 'verified' : 'unverified'}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5 border-t border-hairline pt-2.5 text-caption">
+                          <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+                          {employerWebsite ? (
+                            employerWebsite.href ? (
+                              <a
+                                href={employerWebsite.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="truncate font-medium text-primary hover:underline"
+                              >
+                                {employerWebsite.label}
+                              </a>
+                            ) : (
+                              <span className="truncate text-ink-muted">
+                                {employerWebsite.label}
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-ink-muted">No website listed</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {verifyError && (
+                        <div className={`mt-4 ${errorBannerClass}`} role="alert">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{verifyError}</span>
+                        </div>
+                      )}
+
+                      <div className="mt-4">
+                        <button
+                          type="button"
+                          onClick={handleToggleEmployerVerify}
+                          disabled={verifyingEmployer}
+                          aria-busy={verifyingEmployer}
+                          className={`${
+                            drawerEmployer.is_verified ? 'app-btn-secondary' : 'app-btn-primary'
+                          } app-btn-sm inline-flex w-full items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                          {verifyingEmployer ? (
+                            <Spinner className="h-4 w-4" />
+                          ) : drawerEmployer.is_verified ? (
+                            <ShieldOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>
+                            {drawerEmployer.is_verified ? 'Revoke verification' : 'Verify employer'}
+                          </span>
+                        </button>
+                        <p className="mt-2 text-center text-[11px] text-ink-muted">
+                          Verification status is recorded in the admin audit log.
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </section>
+
+                <section className="border-t border-hairline pt-5">
+                  <h3 className="mb-3 text-body font-bold text-ink">
+                    Job listings
+                  </h3>
+                  <div
+                    data-testid="employer-job-counts"
+                    className="rounded-card border border-hairline bg-surface-raised p-4"
+                  >
+                    <div className="grid grid-cols-3 divide-x divide-hairline text-center">
+                      <div className="px-2">
+                        <p className="text-[11px] text-ink-muted">Pending</p>
+                        <p
+                          data-testid="employer-jobs-pending"
+                          className="mt-0.5 font-display text-title text-ink"
+                        >
+                          {drawerEmployer?.job_counts?.pending ?? 0}
+                        </p>
+                      </div>
+                      <div className="px-2">
+                        <p className="text-[11px] text-ink-muted">Approved</p>
+                        <p
+                          data-testid="employer-jobs-approved"
+                          className="mt-0.5 font-display text-title text-ink"
+                        >
+                          {drawerEmployer?.job_counts?.approved ?? 0}
+                        </p>
+                      </div>
+                      <div className="px-2">
+                        <p className="text-[11px] text-ink-muted">Total</p>
+                        <p
+                          data-testid="employer-jobs-total"
+                          className="mt-0.5 font-display text-title text-ink"
+                        >
+                          {drawerEmployer?.job_counts?.total ?? 0}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <Link
+                    to="/admin/jobs"
+                    className="app-btn-secondary app-btn-sm mt-3 inline-flex w-full items-center justify-center"
+                  >
+                    Review listings in Jobs
+                  </Link>
+                </section>
+
+                <section className="border-t border-hairline pt-5">
+                  <h3 className="mb-3 text-body font-bold text-ink">
+                    Account details
+                  </h3>
+                  <dl className="space-y-2.5 text-caption">
+                    <div className="flex items-center justify-between py-0.5">
+                      <dt className="text-ink-muted">Email verified</dt>
+                      <dd className="font-medium text-ink">
+                        {drawerUser.is_verified ? 'Yes' : 'No'}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between py-0.5">
+                      <dt className="text-ink-muted">Joined</dt>
+                      <dd className="font-medium text-ink">
+                        {formatDate(drawerUser.created_at)}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              </div>
+            ) : (
+              <div className="space-y-6 px-5 py-5">
+                <section>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-body font-bold text-ink">
+                      Account summary
+                    </h3>
+                    <AdminStatusBadge status={drawerUser.is_active ? 'active' : 'inactive'} />
+                  </div>
+                  <div className="rounded-card border border-hairline bg-surface-sunken p-4">
+                    <dl className="space-y-2.5 text-caption">
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <dt className="text-ink-muted">Email</dt>
+                        <dd className="truncate font-medium text-ink">{drawerUser.email}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <dt className="text-ink-muted">Role</dt>
+                        <dd className="font-medium capitalize text-ink">{drawerUser.role}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <dt className="text-ink-muted">Status</dt>
+                        <dd className="font-medium text-ink">
+                          {drawerUser.is_active ? 'Active' : 'Inactive'}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <dt className="text-ink-muted">Email verified</dt>
+                        <dd className="font-medium text-ink">
+                          {drawerUser.is_verified ? 'Yes' : 'No'}
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 py-0.5">
+                        <dt className="text-ink-muted">Joined</dt>
+                        <dd className="font-medium text-ink">
+                          {formatDate(drawerUser.created_at)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                </section>
+              </div>
+            )}
           </ScrollableRegion>
         )}
       </Drawer>

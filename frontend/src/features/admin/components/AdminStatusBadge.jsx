@@ -5,6 +5,8 @@ import StatusBadge from '../../../shared/components/StatusBadge'
 const STATUS = {
   active: { tone: 'success', label: 'Active' },
   inactive: { tone: 'danger', label: 'Inactive' },
+  verified: { tone: 'success', label: 'Verified' },
+  unverified: { tone: 'warning', label: 'Unverified' },
   pending: { tone: 'warning', label: 'Pending' },
   approved: { tone: 'success', label: 'Approved' },
   rejected: { tone: 'danger', label: 'Rejected' },
