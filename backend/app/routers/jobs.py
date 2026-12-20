@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import String, cast, desc, func, or_, select, update
+from sqlalchemy import String, and_, cast, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from ..config import (
 )
 from ..core.time import utcnow
 from ..db import (
+    Applicant,
     Employer,
     ExternalJobSource,
     Job,
@@ -508,48 +509,84 @@ def get_jobs(
 
 def _get_job_detail_payload(job_id: int, db: Session, current_user) -> dict:
     now = utcnow()
-    job = db.scalars(select(Job).where(Job.id == job_id)).first()
-    if not job:
-        raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
-    employer = db.scalars(select(Employer).where(Employer.id == job.employer_id)).first()
-    metadata = db.scalars(select(JobMetadata).where(JobMetadata.job_id == job_id)).first()
-    external = db.scalars(
-        select(ExternalJobSource).where(ExternalJobSource.job_id == job_id)
+    job_row = db.execute(
+        select(Job, Employer, JobMetadata, ExternalJobSource)
+        .outerjoin(Employer, Job.employer_id == Employer.id)
+        .outerjoin(JobMetadata, JobMetadata.job_id == Job.id)
+        .outerjoin(ExternalJobSource, ExternalJobSource.job_id == Job.id)
+        .where(Job.id == job_id)
     ).first()
+    if job_row is None:
+        raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
+    job, employer, metadata, external = job_row
+
     is_external = getattr(job, "source_type", "internal") == "external"
     is_active = _job_active_now(job, external, now)
+    is_student = current_user is not None and getattr(current_user, "role", None) == "student"
+
+    # Public detail stays active-only, and inactive internal jobs are never
+    # accessible via detail even for students. Fail fast before student reads.
+    if not is_active and (not is_student or not is_external):
+        raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
 
     application = None
-    if current_user is not None and getattr(current_user, "role", None) == "student":
-        applicant = latest_applicant_for_user(db, current_user.id)
-        owner_filters = [JobApplication.user_id == current_user.id]
-        if applicant is not None:
-            owner_filters.append(JobApplication.applicant_id == applicant.id)
-        application = db.scalars(
-            select(JobApplication)
+    recommendation_state = None
+    if is_student:
+        latest_applicant_sq = (
+            select(Applicant.id)
+            .where(Applicant.user_id == current_user.id)
+            .order_by(Applicant.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        latest_applicant_cte = select(latest_applicant_sq.label("applicant_id")).cte(
+            "latest_applicant"
+        )
+        matching_application_id_sq = (
+            select(JobApplication.id)
             .where(
                 JobApplication.job_id == job_id,
-                or_(*owner_filters),
+                or_(
+                    JobApplication.user_id == current_user.id,
+                    JobApplication.applicant_id == latest_applicant_cte.c.applicant_id,
+                ),
             )
             .order_by(JobApplication.id.asc())
             .limit(1)
-        ).first()
-
-    # Public detail stays active-only. A student may still open an external
-    # listing they have tracked after it closes so their history remains useful.
-    if not is_active and not (is_external and application is not None):
-        raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
-
-    recommendation_state = None
-    if current_user is not None and getattr(current_user, "role", None) == "student":
-        applicant = latest_applicant_for_user(db, current_user.id)
-        if applicant is not None:
-            rec = db.scalars(
-                select(JobRecommendation).where(
-                    JobRecommendation.applicant_id == applicant.id,
+            .correlate(latest_applicant_cte)
+            .scalar_subquery()
+        )
+        student_ctx = (
+            select(
+                latest_applicant_cte.c.applicant_id,
+                matching_application_id_sq.label("application_id"),
+            )
+            .select_from(latest_applicant_cte)
+            .subquery("student_ctx")
+        )
+        student_row = db.execute(
+            select(student_ctx.c.applicant_id, JobApplication, JobRecommendation)
+            .select_from(student_ctx)
+            .outerjoin(JobApplication, JobApplication.id == student_ctx.c.application_id)
+            .outerjoin(
+                JobRecommendation,
+                and_(
+                    JobRecommendation.applicant_id == student_ctx.c.applicant_id,
                     JobRecommendation.job_id == job_id,
-                )
-            ).first()
+                ),
+            )
+        ).first()
+        applicant_id = None
+        rec = None
+        if student_row is not None:
+            applicant_id, application, rec = student_row
+
+        # A student may still open an external listing they have tracked after
+        # it closes so their history remains useful.
+        if not is_active and application is None:
+            raise HTTPException(status_code=404, detail=API_MESSAGES["JOB_NOT_FOUND"])
+
+        if applicant_id is not None:
             recommendation_state = {
                 "is_saved": bool(rec.is_saved) if rec else False,
                 "is_dismissed": (rec.status == "dismissed") if rec else False,
