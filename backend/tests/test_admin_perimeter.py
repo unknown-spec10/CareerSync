@@ -46,7 +46,11 @@ def _admin_routes():
         methods = getattr(route, "methods", None) or set()
         if not path:
             continue
-        resolved = path.replace("{user_id}", str(VICTIM_ID)).replace("{job_id}", str(VICTIM_ID))
+        resolved = (
+            path.replace("{user_id}", str(VICTIM_ID))
+            .replace("{job_id}", str(VICTIM_ID))
+            .replace("{employer_id}", str(VICTIM_ID))
+        )
         for method in sorted(methods - {"HEAD", "OPTIONS"}):
             routes.append((method, resolved))
     return routes
@@ -60,9 +64,11 @@ ADMIN_ROUTES = _admin_routes()
 ADMIN_HANDLER_CODES = {
     ("GET", "/api/admin/overview"): 200,
     ("GET", "/api/admin/users"): 200,
+    ("GET", "/api/admin/users/99"): 200,
     ("POST", "/api/admin/users/purge-deleted"): 200,
     ("PATCH", "/api/admin/users/99"): 422,
     ("DELETE", "/api/admin/users/99"): 200,
+    ("PATCH", "/api/admin/employers/99/verify"): 422,
     ("GET", "/api/admin/jobs"): 200,
     ("POST", "/api/admin/jobs/sync"): 200,
     ("GET", "/api/admin/companies"): 200,
