@@ -144,6 +144,7 @@ def test_every_learning_path_route_declares_its_model():
         "/api/learning-paths/{path_id}/delete",
         "/api/learning-paths/{path_id}/restore",
     }, f"full-document routes changed: {sorted(set(full_documents))}"
-    assert set(summaries) == {"/api/learning-paths/applicant/{applicant_id}"}, (
-        f"the list must not serialise the full document: {sorted(set(summaries))}"
-    )
+    assert set(summaries) == {
+        "/api/learning-paths/me",
+        "/api/learning-paths/applicant/{applicant_id}",
+    }, f"the list must not serialise the full document: {sorted(set(summaries))}"

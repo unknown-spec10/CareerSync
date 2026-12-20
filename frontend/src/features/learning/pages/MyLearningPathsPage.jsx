@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import api from '../../../shared/api/api'
 import { loadStudentApplicant } from '../../../shared/api/queries'
-import { fetchCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
+import { useCachedQuery, CACHE_KEYS } from '../../../shared/hooks/useCachedQuery'
 import secureStorage from '../../../shared/utils/secureStorage'
 import { BookOpen, Calendar, Target, Clock, Check, Trash2, RotateCcw, Search, X } from 'lucide-react'
 import { useToast } from '../../../shared/hooks/useToast'
@@ -35,6 +35,7 @@ const MyLearningPathsPage = () => {
     const [applicantId, setApplicantId] = useState(() => secureStorage.getItem('db_applicant_id') || null)
     const [createDrawerOpen, setCreateDrawerOpen] = useState(false)
     const [loading, setLoading] = useState(true)
+    const [hasSettled, setHasSettled] = useState(false)
     const [loadError, setLoadError] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
     const [statusFilter, setStatusFilter] = useState('all')
@@ -56,46 +57,71 @@ const MyLearningPathsPage = () => {
     const searchInputRef = useRef(null)
     const toast = useToast()
 
+    const { data: studentApplicant } = useCachedQuery(
+        CACHE_KEYS.studentApplicant,
+        loadStudentApplicant,
+        { enabled: !applicantId }
+    )
+
+    useEffect(() => {
+        const resolvedId = studentApplicant?.id != null ? String(studentApplicant.id) : null
+        if (!resolvedId) return
+        if (secureStorage.getItem('db_applicant_id') !== resolvedId) {
+            secureStorage.setItem('db_applicant_id', resolvedId)
+        }
+        setApplicantId(resolvedId)
+    }, [studentApplicant])
+
     useEffect(() => {
         fetchPaths()
     }, [])
 
-    const fetchPaths = async () => {
-        setLoading(true)
-        setLoadError('')
+    const fetchPaths = async ({ silent = false } = {}) => {
+        if (!silent) {
+            setLoading(true)
+            setLoadError('')
+        }
         try {
-            let resolvedApplicantId = secureStorage.getItem('db_applicant_id')
-
-            if (!resolvedApplicantId) {
-                try {
-                    const applicant = await fetchCachedQuery(
-                        CACHE_KEYS.studentApplicant,
-                        loadStudentApplicant
-                    )
-                    if (applicant && applicant.id) {
-                        resolvedApplicantId = applicant.id
-                        secureStorage.setItem('db_applicant_id', String(resolvedApplicantId))
-                    }
-                } catch (e) {
-                    logApiFailure("Profile fetch failed", e)
-                    setLoadError(getApiError(e, 'Unable to load your learning paths'))
-                    return
-                }
-            }
-
-            if (!resolvedApplicantId) {
-                setLoadError('Your applicant profile could not be found, so your learning paths could not be loaded.')
-                return
-            }
-            setApplicantId(resolvedApplicantId)
-            const response = await api.get(`/api/learning-paths/applicant/${resolvedApplicantId}`)
+            const response = await api.get('/api/learning-paths/me')
             setPaths(Array.isArray(response.data) ? response.data : [])
+            setLoadError('')
         } catch (error) {
             logApiFailure('Error fetching paths:', error)
-            setLoadError(getApiError(error, 'Unable to load your learning paths'))
+            if (!silent) {
+                setLoadError(getApiError(error, 'Unable to load your learning paths'))
+            }
         } finally {
             setLoading(false)
+            setHasSettled(true)
         }
+    }
+
+    const applyMutationPatch = (pathId, updated) => {
+        const isValidPayload = Boolean(
+            updated &&
+            typeof updated === 'object' &&
+            updated.id != null &&
+            String(updated.id) === String(pathId)
+        )
+        if (!isValidPayload) {
+            fetchPaths({ silent: true })
+            return
+        }
+        setPaths((prev) =>
+            prev.map((item) => {
+                if (item.id !== pathId) return item
+                return {
+                    ...item,
+                    ...(updated.status !== undefined ? { status: updated.status } : {}),
+                    ...(updated.progress_percentage !== undefined
+                        ? { progress_percentage: updated.progress_percentage }
+                        : {}),
+                    ...(updated.is_deleted !== undefined ? { is_deleted: updated.is_deleted } : {}),
+                    ...(updated.deleted_at !== undefined ? { deleted_at: updated.deleted_at } : {}),
+                    ...(updated.title !== undefined ? { title: updated.title } : {}),
+                }
+            })
+        )
     }
 
     const handleMarkCompleted = async (e, pathId) => {
@@ -104,9 +130,9 @@ const MyLearningPathsPage = () => {
         pendingPathRef.current.add(pathId)
         setPendingPathIds(new Set(pendingPathRef.current))
         try {
-            await api.post(`/api/learning-paths/${pathId}/complete`)
+            const response = await api.post(`/api/learning-paths/${pathId}/complete`)
             toast.success('Learning path marked as completed!')
-            fetchPaths()
+            applyMutationPatch(pathId, response?.data)
         } catch (err) {
             logApiFailure('Failed to complete path:', err)
             toast.error('Failed to complete path.')
@@ -124,13 +150,14 @@ const MyLearningPathsPage = () => {
 
     const performDeletePath = async () => {
         if (!deleteTarget || deleteInFlightRef.current) return
+        const targetId = deleteTarget
         deleteInFlightRef.current = true
         setDeleting(true)
         setDeleteError('')
         try {
-            await api.post(`/api/learning-paths/${deleteTarget}/delete`)
+            const response = await api.post(`/api/learning-paths/${targetId}/delete`)
             toast.success('Learning path moved to Trash.')
-            fetchPaths()
+            applyMutationPatch(targetId, response?.data)
             setDeleteTarget(null)
         } catch (err) {
             logApiFailure('Failed to delete path:', err)
@@ -147,9 +174,9 @@ const MyLearningPathsPage = () => {
         pendingPathRef.current.add(pathId)
         setPendingPathIds(new Set(pendingPathRef.current))
         try {
-            await api.post(`/api/learning-paths/${pathId}/restore`)
+            const response = await api.post(`/api/learning-paths/${pathId}/restore`)
             toast.success('Learning path successfully restored!')
-            fetchPaths()
+            applyMutationPatch(pathId, response?.data)
         } catch (err) {
             logApiFailure('Failed to restore path:', err)
             toast.error('Failed to restore path.')
@@ -159,7 +186,7 @@ const MyLearningPathsPage = () => {
         }
     }
 
-    if (loading) {
+    if (loading && !hasSettled) {
         return (
             <div role="status" className="flex items-center justify-center min-h-screen">
                 <span className="sr-only">Loading learning paths...</span>
@@ -241,7 +268,7 @@ const MyLearningPathsPage = () => {
                 <ErrorNotice
                     title="Could not load your learning paths"
                     message={loadError}
-                    onRetry={fetchPaths}
+                    onRetry={() => fetchPaths()}
                 />
             ) : activePaths.length === 0 ? (
                 <div className="surface-card border-dashed p-12 text-center">
