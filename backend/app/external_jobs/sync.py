@@ -411,25 +411,6 @@ async def sync_all_companies(
         _sync_lock.release()
 
 
-async def sync_company(
-    session_factory: Any,
-    company_id: int,
-    *,
-    client: Any = None,
-    polite_delay: tuple[float, float] = (0.0, 0.0),
-) -> SyncCompanyResult | None:
-    results = await sync_all_companies(
-        session_factory,
-        company_id=company_id,
-        client=client,
-        polite_delay=polite_delay,
-    )
-    return results[0] if results else None
-
-
 def make_session_factory(bind: Any) -> Any:
     """Create a short-lived session factory bound to an existing engine/connection."""
     return sessionmaker(bind=bind, autocommit=False, autoflush=False, expire_on_commit=False)
-
-
-_SUBMITTED_FILTER_EXCLUDED = _SUBMITTED_EXCLUDED

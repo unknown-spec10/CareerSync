@@ -477,30 +477,6 @@ class Embedder:
         self._applicant_cache[cache_key] = vector
         return vector
 
-    def get_cached_applicant_embedding_raw(
-        self, applicant_id: int, variant: str = "document"
-    ) -> list[float] | None:
-        """Fetch one stored applicant variant without computing anything.
-
-        ``variant`` is the row's ``embedding_model`` key ("document" or "_skills"); the
-        default is the full-resume vector. Returns None when that variant is missing or
-        its vector is stale (wrong dimensionality from the legacy Gemini era).
-        """
-        row = self.db.scalars(
-            select(ApplicantEmbedding)
-            .where(
-                ApplicantEmbedding.applicant_id == applicant_id,
-                ApplicantEmbedding.embedding_model == variant,
-            )
-            .order_by(ApplicantEmbedding.updated_at.desc())
-            .limit(1)
-        ).first()
-        if row and row.embedding_vector is not None:
-            vector = coerce_embedding_vector(row.embedding_vector)
-            if vector is not None and _is_fresh(vector):
-                return vector
-        return None
-
     # ------------------------------------------------------------------
     # Similarity utilities
     # ------------------------------------------------------------------

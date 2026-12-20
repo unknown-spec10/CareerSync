@@ -283,7 +283,6 @@ CODE_EXTS = {
     ".toml",
     ".ini",
 }
-TOP_DIRS = ("backend/", "frontend/", "deploy/", "docs/", "scripts/", "data/")
 
 
 def _candidate_paths(token: str, repo_root: Path | None = None) -> list[Path] | None:

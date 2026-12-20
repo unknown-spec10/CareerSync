@@ -13,7 +13,6 @@ from typing import Any
 
 import httpx
 
-from ..core.time import utcnow
 from .sanitize import html_to_text, is_valid_apply_url, sanitize_description
 
 logger = logging.getLogger(__name__)
@@ -415,7 +414,3 @@ def make_client() -> httpx.AsyncClient:
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     )
-
-
-def utcnow_naive() -> datetime.datetime:
-    return utcnow()
