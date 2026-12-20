@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Briefcase,
@@ -41,15 +41,17 @@ import JobCard from '../components/JobCard'
 import JobDescription from '../components/JobDescription'
 import SanitizedJobHtml from '../components/SanitizedJobHtml'
 import FilterBar from '../components/FilterBar'
-import BypassModal, { CooldownTimer } from '../components/BypassModal'
-import ApplyReviewModal from '../components/ApplyReviewModal'
-import Modal from '../../../shared/components/Modal'
+import { CooldownTimer } from '../components/CooldownTimer'
 import FormField from '../../../shared/components/FormField'
-import ResumeUploadModal from '../../../shared/components/ResumeUploadModal'
 import EmptyState from '../../../shared/components/EmptyState'
 import LiveRegion from '../../../shared/components/LiveRegion'
 import { startExternalApply } from '../utils/externalApply'
 import { isSubmittedApplicationStatus, isInProgressStatus } from '../../../shared/utils/applicationStatus'
+
+const BypassModal = lazy(() => import('../components/BypassModal'))
+const ApplyReviewModal = lazy(() => import('../components/ApplyReviewModal'))
+const Modal = lazy(() => import('../../../shared/components/Modal'))
+const ResumeUploadModal = lazy(() => import('../../../shared/components/ResumeUploadModal'))
 
 function safeExternalWebsite(url) {
   const trimmed = String(url || '').trim()
@@ -1199,11 +1201,12 @@ export default function JobsPage() {
       </div>
 
       {selectedJob && (
-        <Modal
-          isOpen
-          onClose={() => setSelectedJobDetails(null)}
-          size="xl"
-          title={selectedJob.title}
+        <Suspense fallback={null}>
+          <Modal
+            isOpen
+            onClose={() => setSelectedJobDetails(null)}
+            size="xl"
+            title={selectedJob.title}
           footer={(
             <div className="flex flex-wrap items-center gap-3">
               {!canApply ? (
@@ -1610,65 +1613,80 @@ export default function JobsPage() {
                   </div>
                 </div>
           </div>
-        </Modal>
+          </Modal>
+        </Suspense>
       )}
 
-      <ResumeUploadModal
-        isOpen={showUploadModal}
-        onClose={closeUploadModal}
-        hasProfile={!needsResume}
-        refreshResume={refreshResume}
-        refreshRecommendations={refreshRecommendations}
-        onLibraryUpdated={refreshResumes}
-        onUploadComplete={handleUploadComplete}
-        fileInputId="jobs-resume-file"
-        noValidate={true}
-      />
+      {showUploadModal && (
+        <Suspense fallback={null}>
+          <ResumeUploadModal
+            isOpen={showUploadModal}
+            onClose={closeUploadModal}
+            hasProfile={!needsResume}
+            refreshResume={refreshResume}
+            refreshRecommendations={refreshRecommendations}
+            onLibraryUpdated={refreshResumes}
+            onUploadComplete={handleUploadComplete}
+            fileInputId="jobs-resume-file"
+            noValidate={true}
+          />
+        </Suspense>
+      )}
 
-      <BypassModal
-        open={showBypassModal}
-        onClose={() => {
-          setBypassError('')
-          setBypassIsCreditError(false)
-          setShowBypassModal(false)
-        }}
-        cooldownExpiresAt={cooldownExpiresAt}
-        onCooldownEnd={handleCooldownEnd}
-        creditsBalance={creditsBalance}
-        bypassCost={bypassCost}
-        recalcLoading={recalcLoading}
-        onConfirmBypass={() => runRecommendations(true)}
-        error={bypassError}
-        isCreditError={bypassIsCreditError}
-      />
+      {showBypassModal && (
+        <Suspense fallback={null}>
+          <BypassModal
+            open={showBypassModal}
+            onClose={() => {
+              setBypassError('')
+              setBypassIsCreditError(false)
+              setShowBypassModal(false)
+            }}
+            cooldownExpiresAt={cooldownExpiresAt}
+            onCooldownEnd={handleCooldownEnd}
+            creditsBalance={creditsBalance}
+            bypassCost={bypassCost}
+            recalcLoading={recalcLoading}
+            onConfirmBypass={() => runRecommendations(true)}
+            error={bypassError}
+            isCreditError={bypassIsCreditError}
+          />
+        </Suspense>
+      )}
 
-      <ApplyReviewModal
-        isOpen={Boolean(applyReviewJob)}
-        job={applyReviewJob}
-        resumes={resumes}
-        selectedUploadId={selectedUploadId}
-        onUploadIdChange={setSelectedUploadId}
-        onResumeGenerated={addResume}
-        isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
-        submitError={applyError}
-        onClose={() => {
-          setApplyReviewJob(null)
-          setApplyError('')
-        }}
-        onSubmit={(coverLetter) => {
-          if (applyReviewJob) {
-            handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)
-          }
-        }}
-      />
+      {applyReviewJob && (
+        <Suspense fallback={null}>
+          <ApplyReviewModal
+            isOpen={Boolean(applyReviewJob)}
+            job={applyReviewJob}
+            resumes={resumes}
+            selectedUploadId={selectedUploadId}
+            onUploadIdChange={setSelectedUploadId}
+            onResumeGenerated={addResume}
+            isSubmitting={Boolean(applyReviewJob && applyingIds.has(applyReviewJob.id))}
+            submitError={applyError}
+            onClose={() => {
+              setApplyReviewJob(null)
+              setApplyError('')
+            }}
+            onSubmit={(coverLetter) => {
+              if (applyReviewJob) {
+                handleApply(applyReviewJob.id, coverLetter, selectedUploadId || null)
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
-      <Modal
-        isOpen={showSaveSearchModal}
-        onClose={handleCloseSaveSearch}
-        title="Save job search"
-        error={saveSearchError}
-        size="sm"
-      >
+      {showSaveSearchModal && (
+        <Suspense fallback={null}>
+          <Modal
+            isOpen={showSaveSearchModal}
+            onClose={handleCloseSaveSearch}
+            title="Save job search"
+            error={saveSearchError}
+            size="sm"
+          >
         <form onSubmit={handleSaveSearchSubmit} className="space-y-4">
           <FormField
             id="save-search-name"
@@ -1753,8 +1771,10 @@ export default function JobsPage() {
               {savingSearch ? 'Saving...' : 'Save search'}
             </button>
           </div>
-        </form>
-      </Modal>
+          </form>
+          </Modal>
+        </Suspense>
+      )}
 
       <ToastContainer toasts={toast.toasts} removeToast={toast.removeToast} />
     </div>
