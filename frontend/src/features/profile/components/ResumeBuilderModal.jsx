@@ -47,6 +47,121 @@ function formatEducationTitle(item) {
   return [institution, degree].filter(Boolean).join(' - ') || 'Education Entry'
 }
 
+
+function TailoringItemList({
+  items,
+  emptyLabel,
+  disabled,
+  onToggle,
+  onMove,
+  getTitle,
+  getMoveLabel,
+  getStatusLabel,
+  getCheckboxAriaLabel,
+  renderHeader,
+  renderExpandedBody,
+}) {
+  if (items.length === 0) {
+    return <p className="p-4 text-caption text-ink-muted">{emptyLabel}</p>
+  }
+
+  return (
+    <div className="divide-y divide-hairline">
+      {items.map((item, idx) => {
+        const titleText = getTitle ? getTitle(item, idx) : ''
+        const moveLabel = getMoveLabel ? getMoveLabel(item, idx, titleText) : titleText
+        const statusLabel = getStatusLabel ? getStatusLabel(item, idx, titleText) : moveLabel
+        const moveUpDisabled = disabled || idx === 0
+        const moveDownDisabled = disabled || idx === items.length - 1
+        const rowBgClass = item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
+
+        const checkbox = (
+          <input
+            type="checkbox"
+            checked={item.included}
+            aria-label={getCheckboxAriaLabel?.(item, idx)}
+            onChange={(e) => onToggle(idx, e.target.checked)}
+            disabled={disabled}
+            className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
+          />
+        )
+
+        const header = renderHeader ? (
+          renderHeader(item, idx, { checkbox, titleText })
+        ) : (
+          <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
+            {checkbox}
+            <span
+              className={`truncate text-caption ${
+                item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
+              }`}
+            >
+              {titleText}
+            </span>
+          </label>
+        )
+
+        const reorderControls = (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={(event) => {
+                if (moveUpDisabled) {
+                  event.preventDefault()
+                  return
+                }
+                onMove(idx, -1, statusLabel)
+              }}
+              aria-disabled={moveUpDisabled ? 'true' : undefined}
+              aria-label={`Move ${moveLabel} up`}
+              className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+            >
+              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                if (moveDownDisabled) {
+                  event.preventDefault()
+                  return
+                }
+                onMove(idx, 1, statusLabel)
+              }}
+              aria-disabled={moveDownDisabled ? 'true' : undefined}
+              aria-label={`Move ${moveLabel} down`}
+              className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
+            >
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )
+
+        if (!renderExpandedBody) {
+          return (
+            <div
+              key={item._id}
+              className={`flex items-center justify-between gap-2 p-3.5 transition-colors ${rowBgClass}`}
+            >
+              {header}
+              {reorderControls}
+            </div>
+          )
+        }
+
+        return (
+          <div key={item._id} className={`p-3.5 transition-colors ${rowBgClass}`}>
+            <div className="flex items-center justify-between gap-2">
+              {header}
+              {reorderControls}
+            </div>
+            {item.included && renderExpandedBody(item, idx, titleText)}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function ResumeBuilderModal({
   isOpen,
   onClose,
@@ -245,6 +360,19 @@ export default function ResumeBuilderModal({
       }
     },
     [markPreviewDirty]
+  )
+
+
+  const toggleListItem = useCallback(
+    (stateKey, idx, checked) => {
+      updateTailoring((prev) => ({
+        ...prev,
+        [stateKey]: prev[stateKey].map((entry, i) =>
+          i === idx ? { ...entry, included: checked } : entry
+        ),
+      }))
+    },
+    [updateTailoring]
   )
 
   const handleTemplateSelect = (nextTemplateId) => {
@@ -480,405 +608,198 @@ export default function ResumeBuilderModal({
           ? 'No experience entries in your master profile yet.'
           : 'No projects in your master profile yet.'
 
-      if (items.length === 0) {
-        return <p className="p-4 text-caption text-ink-muted">{emptyLabel}</p>
-      }
-
       return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => {
-            const titleText = titleFn(item.raw)
+        <TailoringItemList
+          items={items}
+          emptyLabel={emptyLabel}
+          disabled={generating}
+          getTitle={(item) => titleFn(item.raw)}
+          onToggle={(idx, checked) => toggleListItem(stateKey, idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem(stateKey, idx, delta, items.length, label)
+          }
+          renderExpandedBody={(item, idx, titleText) => {
             const entryKey = `${stateKey}:${item._id}`
-            const moveUpDisabled = generating || idx === 0
-            const moveDownDisabled = generating || idx === items.length - 1
             return (
-              <div
-                key={item._id}
-                className={`p-3.5 transition-colors ${
-                  item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
+              <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3 space-y-2">
+                {item.bullets.map((bullet, bulletIdx) => (
+                  <div key={bulletIdx} className="flex items-center gap-1.5">
                     <input
-                      type="checkbox"
-                      checked={item.included}
-                      onChange={(e) => {
-                        const checked = e.target.checked
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          [stateKey]: prev[stateKey].map((entry, i) =>
-                            i === idx ? { ...entry, included: checked } : entry
-                          ),
-                        }))
-                      }}
-                      disabled={generating}
-                      className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                    />
-                    <span
-                      className={`truncate text-caption ${
-                        item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
-                      }`}
-                    >
-                      {titleText}
-                    </span>
-                  </label>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        if (moveUpDisabled) {
-                          event.preventDefault()
-                          return
-                        }
-                        moveListItem(stateKey, idx, -1, items.length, titleText)
-                      }}
-                      aria-disabled={moveUpDisabled ? 'true' : undefined}
-                      aria-label={`Move ${titleText} up`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        if (moveDownDisabled) {
-                          event.preventDefault()
-                          return
-                        }
-                        moveListItem(stateKey, idx, 1, items.length, titleText)
-                      }}
-                      aria-disabled={moveDownDisabled ? 'true' : undefined}
-                      aria-label={`Move ${titleText} down`}
-                      className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {item.included && (
-                  <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3 space-y-2">
-                    {item.bullets.map((bullet, bulletIdx) => (
-                      <div key={bulletIdx} className="flex items-center gap-1.5">
-                        <input
-                          ref={setBulletInputRef(entryKey, bulletIdx)}
-                          type="text"
-                          value={bullet}
-                          aria-label={`${titleText} bullet ${bulletIdx + 1}`}
-                          onChange={(e) => {
-                            const nextVal = e.target.value
-                            updateTailoring((prev) => ({
-                              ...prev,
-                              [stateKey]: prev[stateKey].map((entry, i) =>
-                                i === idx
-                                  ? {
-                                      ...entry,
-                                      bullets: entry.bullets.map((b, bi) =>
-                                        bi === bulletIdx ? nextVal : b
-                                      ),
-                                    }
-                                  : entry
-                              ),
-                            }))
-                          }}
-                          disabled={generating}
-                          placeholder="Describe your impact with measurable outcomes..."
-                          className="app-input w-full py-1.5 text-caption"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (generating) return
-                            const remainingLength = item.bullets.length - 1
-                            pendingBulletFocusRef.current =
-                              remainingLength > 0
-                                ? {
-                                    type: 'bullet',
-                                    entryKey,
-                                    bulletIdx: Math.min(bulletIdx, remainingLength - 1),
-                                  }
-                                : { type: 'add', entryKey }
-                            const remainingLabel =
-                              remainingLength === 0
-                                ? 'No bullets remaining.'
-                                : `${remainingLength} ${remainingLength === 1 ? 'bullet' : 'bullets'} remaining.`
-                            updateTailoring(
-                              (prev) => ({
-                                ...prev,
-                                [stateKey]: prev[stateKey].map((entry, i) =>
-                                  i === idx
-                                    ? {
-                                        ...entry,
-                                        bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
-                                      }
-                                    : entry
-                                ),
-                              }),
-                              {
-                                statusMessage: `Removed bullet ${bulletIdx + 1} from ${titleText}. ${remainingLabel}`,
-                              }
-                            )
-                          }}
-                          disabled={generating}
-                          aria-label={`Remove bullet ${bulletIdx + 1} from ${titleText}`}
-                          className="rounded p-1.5 text-ink-muted transition-colors hover:bg-error/10 hover:text-error-ink disabled:opacity-40"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      ref={setAddBulletButtonRef(entryKey)}
-                      type="button"
-                      onClick={() => {
-                        if (generating) return
-                        const nextBulletIdx = item.bullets.length
-                        pendingBulletFocusRef.current = {
-                          type: 'bullet',
-                          entryKey,
-                          bulletIdx: nextBulletIdx,
-                        }
-                        updateTailoring(
-                          (prev) => ({
-                            ...prev,
-                            [stateKey]: prev[stateKey].map((entry, i) =>
-                              i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
-                            ),
-                          }),
-                          {
-                            statusMessage: `Added bullet ${nextBulletIdx + 1} to ${titleText}.`,
-                          }
-                        )
-                      }}
-                      disabled={generating}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400 disabled:opacity-40"
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>Add bullet</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )
-    }
-
-    if (sectionKey === 'education') {
-      const items = tailoring.educationItems
-      if (items.length === 0) {
-        return (
-          <p className="p-4 text-caption text-ink-muted">
-            No education entries in your master profile yet.
-          </p>
-        )
-      }
-
-      return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => {
-            const titleText = formatEducationTitle(item.raw)
-            return (
-              <div
-                key={item._id}
-                className={`p-3.5 transition-colors ${
-                  item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={item.included}
-                      onChange={(e) => {
-                        const checked = e.target.checked
-                        updateTailoring((prev) => ({
-                          ...prev,
-                          educationItems: prev.educationItems.map((entry, i) =>
-                            i === idx ? { ...entry, included: checked } : entry
-                          ),
-                        }))
-                      }}
-                      disabled={generating}
-                      className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                    />
-                    <span
-                      className={`truncate text-caption ${
-                        item.included ? 'font-semibold text-ink' : 'text-ink-muted line-through'
-                      }`}
-                    >
-                      {titleText}
-                    </span>
-                  </label>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {(() => {
-                      const moveUpDisabled = generating || idx === 0
-                      const moveDownDisabled = generating || idx === items.length - 1
-                      return (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              if (moveUpDisabled) {
-                                event.preventDefault()
-                                return
-                              }
-                              moveListItem('educationItems', idx, -1, items.length, titleText)
-                            }}
-                            aria-disabled={moveUpDisabled ? 'true' : undefined}
-                            aria-label={`Move ${titleText} up`}
-                            className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              if (moveDownDisabled) {
-                                event.preventDefault()
-                                return
-                              }
-                              moveListItem('educationItems', idx, 1, items.length, titleText)
-                            }}
-                            aria-disabled={moveDownDisabled ? 'true' : undefined}
-                            aria-label={`Move ${titleText} down`}
-                            className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </>
-                      )
-                    })()}
-                  </div>
-                </div>
-                {item.included && (
-                  <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3">
-                    <input
+                      ref={setBulletInputRef(entryKey, bulletIdx)}
                       type="text"
-                      value={item.description}
-                      aria-label={`${titleText} notes`}
+                      value={bullet}
+                      aria-label={`${titleText} bullet ${bulletIdx + 1}`}
                       onChange={(e) => {
                         const nextVal = e.target.value
                         updateTailoring((prev) => ({
                           ...prev,
-                          educationItems: prev.educationItems.map((entry, i) =>
-                            i === idx ? { ...entry, description: nextVal } : entry
+                          [stateKey]: prev[stateKey].map((entry, i) =>
+                            i === idx
+                              ? {
+                                  ...entry,
+                                  bullets: entry.bullets.map((b, bi) =>
+                                    bi === bulletIdx ? nextVal : b
+                                  ),
+                                }
+                              : entry
                           ),
                         }))
                       }}
                       disabled={generating}
-                      placeholder="Optional coursework, honors, or activities..."
+                      placeholder="Describe your impact with measurable outcomes..."
                       className="app-input w-full py-1.5 text-caption"
                     />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (generating) return
+                        const remainingLength = item.bullets.length - 1
+                        pendingBulletFocusRef.current =
+                          remainingLength > 0
+                            ? {
+                                type: 'bullet',
+                                entryKey,
+                                bulletIdx: Math.min(bulletIdx, remainingLength - 1),
+                              }
+                            : { type: 'add', entryKey }
+                        const remainingLabel =
+                          remainingLength === 0
+                            ? 'No bullets remaining.'
+                            : `${remainingLength} ${remainingLength === 1 ? 'bullet' : 'bullets'} remaining.`
+                        updateTailoring(
+                          (prev) => ({
+                            ...prev,
+                            [stateKey]: prev[stateKey].map((entry, i) =>
+                              i === idx
+                                ? {
+                                    ...entry,
+                                    bullets: entry.bullets.filter((_, bi) => bi !== bulletIdx),
+                                  }
+                                : entry
+                            ),
+                          }),
+                          {
+                            statusMessage: `Removed bullet ${bulletIdx + 1} from ${titleText}. ${remainingLabel}`,
+                          }
+                        )
+                      }}
+                      disabled={generating}
+                      aria-label={`Remove bullet ${bulletIdx + 1} from ${titleText}`}
+                      className="rounded p-1.5 text-ink-muted transition-colors hover:bg-error/10 hover:text-error-ink disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
-                )}
+                ))}
+                <button
+                  ref={setAddBulletButtonRef(entryKey)}
+                  type="button"
+                  onClick={() => {
+                    if (generating) return
+                    const nextBulletIdx = item.bullets.length
+                    pendingBulletFocusRef.current = {
+                      type: 'bullet',
+                      entryKey,
+                      bulletIdx: nextBulletIdx,
+                    }
+                    updateTailoring(
+                      (prev) => ({
+                        ...prev,
+                        [stateKey]: prev[stateKey].map((entry, i) =>
+                          i === idx ? { ...entry, bullets: [...entry.bullets, ''] } : entry
+                        ),
+                      }),
+                      {
+                        statusMessage: `Added bullet ${nextBulletIdx + 1} to ${titleText}.`,
+                      }
+                    )
+                  }}
+                  disabled={generating}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:underline dark:text-primary-400 disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>Add bullet</span>
+                </button>
               </div>
             )
-          })}
-        </div>
+          }}
+        />
+      )
+    }
+
+    if (sectionKey === 'education') {
+      return (
+        <TailoringItemList
+          items={tailoring.educationItems}
+          emptyLabel="No education entries in your master profile yet."
+          disabled={generating}
+          getTitle={(item) => formatEducationTitle(item.raw)}
+          onToggle={(idx, checked) => toggleListItem('educationItems', idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem('educationItems', idx, delta, tailoring.educationItems.length, label)
+          }
+          renderExpandedBody={(item, idx, titleText) => (
+            <div className="mt-2.5 ml-7 border-l-2 border-hairline pl-3">
+              <input
+                type="text"
+                value={item.description}
+                aria-label={`${titleText} notes`}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  updateTailoring((prev) => ({
+                    ...prev,
+                    educationItems: prev.educationItems.map((entry, i) =>
+                      i === idx ? { ...entry, description: nextVal } : entry
+                    ),
+                  }))
+                }}
+                disabled={generating}
+                placeholder="Optional coursework, honors, or activities..."
+                className="app-input w-full py-1.5 text-caption"
+              />
+            </div>
+          )}
+        />
       )
     }
 
     if (sectionKey === 'certifications') {
-      const items = tailoring.certificationItems
-      if (items.length === 0) {
-        return (
-          <p className="p-4 text-caption text-ink-muted">
-            No certifications in your master profile yet.
-          </p>
-        )
-      }
-
       return (
-        <div className="divide-y divide-hairline">
-          {items.map((item, idx) => (
-            <div
-              key={item._id}
-              className={`flex items-center justify-between gap-2 p-3.5 transition-colors ${
-                item.included ? 'bg-surface-raised' : 'bg-surface-sunken/40'
-              }`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={item.included}
-                  aria-label={`Include certification ${item.text || idx + 1}`}
-                  onChange={(e) => {
-                    const checked = e.target.checked
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: prev.certificationItems.map((entry, i) =>
-                        i === idx ? { ...entry, included: checked } : entry
-                      ),
-                    }))
-                  }}
-                  disabled={generating}
-                  className="h-4 w-4 shrink-0 rounded border-hairline text-primary-600 focus:ring-primary-500"
-                />
-                <input
-                  type="text"
-                  value={item.text}
-                  aria-label={`Certification ${idx + 1}`}
-                  onChange={(e) => {
-                    const nextVal = e.target.value
-                    updateTailoring((prev) => ({
-                      ...prev,
-                      certificationItems: prev.certificationItems.map((entry, i) =>
-                        i === idx ? { ...entry, text: nextVal } : entry
-                      ),
-                    }))
-                  }}
-                  disabled={generating || !item.included}
-                  className="app-input w-full py-1.5 text-caption disabled:opacity-60"
-                />
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {(() => {
-                  const moveUpDisabled = generating || idx === 0
-                  const moveDownDisabled = generating || idx === items.length - 1
-                  const certLabel = String(item.text || '').trim() || `Certification ${idx + 1}`
-                  return (
-                    <>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          if (moveUpDisabled) {
-                            event.preventDefault()
-                            return
-                          }
-                          moveListItem('certificationItems', idx, -1, items.length, certLabel)
-                        }}
-                        aria-disabled={moveUpDisabled ? 'true' : undefined}
-                        aria-label={`Move certification ${idx + 1} up`}
-                        className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          if (moveDownDisabled) {
-                            event.preventDefault()
-                            return
-                          }
-                          moveListItem('certificationItems', idx, 1, items.length, certLabel)
-                        }}
-                        aria-disabled={moveDownDisabled ? 'true' : undefined}
-                        aria-label={`Move certification ${idx + 1} down`}
-                        className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:opacity-35"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </>
-                  )
-                })()}
-              </div>
+        <TailoringItemList
+          items={tailoring.certificationItems}
+          emptyLabel="No certifications in your master profile yet."
+          disabled={generating}
+          getMoveLabel={(_, idx) => `certification ${idx + 1}`}
+          getStatusLabel={(item, idx) =>
+            String(item.text || '').trim() || `Certification ${idx + 1}`
+          }
+          getCheckboxAriaLabel={(item, idx) => `Include certification ${item.text || idx + 1}`}
+          onToggle={(idx, checked) => toggleListItem('certificationItems', idx, checked)}
+          onMove={(idx, delta, label) =>
+            moveListItem('certificationItems', idx, delta, tailoring.certificationItems.length, label)
+          }
+          renderHeader={(item, idx, { checkbox }) => (
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              {checkbox}
+              <input
+                type="text"
+                value={item.text}
+                aria-label={`Certification ${idx + 1}`}
+                onChange={(e) => {
+                  const nextVal = e.target.value
+                  updateTailoring((prev) => ({
+                    ...prev,
+                    certificationItems: prev.certificationItems.map((entry, i) =>
+                      i === idx ? { ...entry, text: nextVal } : entry
+                    ),
+                  }))
+                }}
+                disabled={generating || !item.included}
+                className="app-input w-full py-1.5 text-caption disabled:opacity-60"
+              />
             </div>
-          ))}
-        </div>
+          )}
+        />
       )
     }
 

@@ -448,7 +448,6 @@ describe('ResumeBuilderModal', () => {
       postSpy.mockRestore()
     }
   })
-})
 
   it('retains focus on boundary reorder buttons with aria-disabled and announces positions via persistent LiveRegion', async () => {
     const user = userEvent.setup()
@@ -712,5 +711,187 @@ describe('ResumeBuilderModal', () => {
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL
     }
+  })
+
+  it('supports education include toggles, notes edits, and reordering', async () => {
+    const user = userEvent.setup()
+    const onGenerate = vi.fn().mockResolvedValue({ ok: true })
+    const educationProp = [
+      {
+        institution: 'State University',
+        degree: 'B.S.',
+        field: 'Computer Science',
+        description: 'GPA 3.9',
+      },
+      {
+        institution: 'City College',
+        degree: 'A.S.',
+        field: 'Mathematics',
+        description: '',
+      },
+    ]
+
+    render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileEducation={educationProp}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^education$/i }))
+
+    const stateTitle = 'State University - B.S. in Computer Science'
+    const cityTitle = 'City College - A.S. in Mathematics'
+
+    // Boundary disabled states on reorder buttons
+    const stateUp = screen.getByRole('button', { name: `Move ${stateTitle} up` })
+    const stateDown = screen.getByRole('button', { name: `Move ${stateTitle} down` })
+    const cityUp = screen.getByRole('button', { name: `Move ${cityTitle} up` })
+    const cityDown = screen.getByRole('button', { name: `Move ${cityTitle} down` })
+    expect(stateUp).not.toBeDisabled()
+    expect(stateUp).toHaveAttribute('aria-disabled', 'true')
+    expect(stateDown).not.toBeDisabled()
+    expect(stateDown).not.toHaveAttribute('aria-disabled')
+    expect(cityUp).not.toBeDisabled()
+    expect(cityUp).not.toHaveAttribute('aria-disabled')
+    expect(cityDown).not.toBeDisabled()
+    expect(cityDown).toHaveAttribute('aria-disabled', 'true')
+
+    // Edit notes on the first education entry
+    const stateNotes = screen.getByLabelText(`${stateTitle} notes`)
+    await user.clear(stateNotes)
+    await user.type(stateNotes, "Dean's List, Distributed Systems TA")
+
+    // Reorder City College above State University
+    await user.click(screen.getByRole('button', { name: `Move ${cityTitle} up` }))
+    const cityUpAfter = screen.getByRole('button', { name: `Move ${cityTitle} up` })
+    const stateDownAfter = screen.getByRole('button', { name: `Move ${stateTitle} down` })
+    expect(cityUpAfter).not.toBeDisabled()
+    expect(cityUpAfter).toHaveAttribute('aria-disabled', 'true')
+    expect(stateDownAfter).not.toBeDisabled()
+    expect(stateDownAfter).toHaveAttribute('aria-disabled', 'true')
+
+    // Toggle City College off and verify its notes input hides
+    const cityCheckbox = screen.getByRole('checkbox', { name: cityTitle })
+    await user.click(cityCheckbox)
+    expect(cityCheckbox).not.toBeChecked()
+    expect(screen.queryByLabelText(`${cityTitle} notes`)).not.toBeInTheDocument()
+    expect(screen.getByText('1 of 2 included')).toBeInTheDocument()
+
+    // Toggle City College back on so both entries are included in the new order
+    await user.click(cityCheckbox)
+    expect(cityCheckbox).toBeChecked()
+    expect(screen.getByLabelText(`${cityTitle} notes`)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /generate & save pdf/i }))
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    const payload = onGenerate.mock.calls[0][0]
+    expect(payload.overrides.education.map((entry) => entry.institution)).toEqual([
+      'City College',
+      'State University',
+    ])
+    expect(payload.overrides.education[1].description).toBe("Dean's List, Distributed Systems TA")
+  })
+
+  it('supports certification include toggles, inline text edits, reordering, and empty states', async () => {
+    const user = userEvent.setup()
+    const onGenerate = vi.fn().mockResolvedValue({ ok: true })
+    const certsProp = ['AWS Certified Cloud Practitioner', 'CKA']
+
+    const { rerender } = render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileCertifications={certsProp}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^certifications$/i }))
+
+    // Boundary aria-disabled states and exact aria-labels
+    const cert1Up = screen.getByRole('button', { name: 'Move certification 1 up' })
+    const cert1Down = screen.getByRole('button', { name: 'Move certification 1 down' })
+    const cert2Up = screen.getByRole('button', { name: 'Move certification 2 up' })
+    const cert2Down = screen.getByRole('button', { name: 'Move certification 2 down' })
+    expect(cert1Up).not.toBeDisabled()
+    expect(cert1Up).toHaveAttribute('aria-disabled', 'true')
+    expect(cert1Down).not.toBeDisabled()
+    expect(cert1Down).not.toHaveAttribute('aria-disabled')
+    expect(cert2Up).not.toBeDisabled()
+    expect(cert2Up).not.toHaveAttribute('aria-disabled')
+    expect(cert2Down).not.toBeDisabled()
+    expect(cert2Down).toHaveAttribute('aria-disabled', 'true')
+
+    // Clicking and typing in the certification text input must NOT toggle its checkbox
+    const cert1Checkbox = screen.getByRole('checkbox', {
+      name: 'Include certification AWS Certified Cloud Practitioner',
+    })
+    const cert1Input = screen.getByLabelText('Certification 1')
+    expect(cert1Checkbox).toBeChecked()
+    await user.click(cert1Input)
+    expect(cert1Checkbox).toBeChecked()
+    await user.clear(cert1Input)
+    await user.type(cert1Input, 'AWS Solutions Architect Associate')
+    expect(cert1Checkbox).toBeChecked()
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Include certification AWS Solutions Architect Associate',
+      })
+    ).toBeChecked()
+
+    // Move certification 2 (CKA) up to position 1
+    await user.click(screen.getByRole('button', { name: 'Move certification 2 up' }))
+    expect(screen.getByLabelText('Certification 1')).toHaveValue('CKA')
+    expect(screen.getByLabelText('Certification 2')).toHaveValue(
+      'AWS Solutions Architect Associate'
+    )
+
+    // Exclude the second certification and verify its text input becomes disabled
+    const cert2Checkbox = screen.getByRole('checkbox', {
+      name: 'Include certification AWS Solutions Architect Associate',
+    })
+    await user.click(cert2Checkbox)
+    expect(cert2Checkbox).not.toBeChecked()
+    expect(screen.getByLabelText('Certification 2')).toBeDisabled()
+    expect(screen.getByText('1 of 2 included')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /generate & save pdf/i }))
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    expect(onGenerate.mock.calls[0][0].overrides.certifications).toEqual(['CKA'])
+
+    // Reopen with empty profile lists and verify empty-state copy for education & certifications
+    rerender(
+      <ResumeBuilderModal
+        isOpen={false}
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        onGenerate={onGenerate}
+      />
+    )
+    rerender(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileEducation={[]}
+        profileCertifications={[]}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^education$/i }))
+    expect(
+      screen.getByText('No education entries in your master profile yet.')
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^certifications$/i }))
+    expect(
+      screen.getByText('No certifications in your master profile yet.')
+    ).toBeInTheDocument()
   })
 })
