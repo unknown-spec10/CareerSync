@@ -155,6 +155,3 @@ export const getProfileCompletionBreakdown = (profileData) => {
 
   return { percentage, missingItems }
 }
-
-export const calculateProfileCompletion = (profileData) =>
-  getProfileCompletionBreakdown(profileData).percentage

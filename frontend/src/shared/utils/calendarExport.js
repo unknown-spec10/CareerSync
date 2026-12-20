@@ -9,7 +9,7 @@ function pad2(num) {
   return String(num).padStart(2, '0')
 }
 
-export function formatLocalDateKey(date) {
+function formatLocalDateKey(date) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
 }
 
@@ -215,7 +215,7 @@ export function escapeIcsText(value) {
  * Fold one iCalendar content line to <= 75 UTF-8 octets (RFC 5545 3.1).
  * Continuation lines begin with a single space which counts toward the limit.
  */
-export function foldIcsLine(line) {
+function foldIcsLine(line) {
   const text = String(line ?? '')
   const encoder = new TextEncoder()
   if (encoder.encode(text).length <= 75) return text

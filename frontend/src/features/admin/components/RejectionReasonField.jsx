@@ -1,8 +1,8 @@
 import { useId, useRef } from 'react'
 
-export const REJECTION_REASON_MAX_LENGTH = 500
+const REJECTION_REASON_MAX_LENGTH = 500
 
-export const REJECTION_REASON_PRESETS = [
+const REJECTION_REASON_PRESETS = [
   'Incomplete description',
   'Unverified employer',
   'Policy violation',
