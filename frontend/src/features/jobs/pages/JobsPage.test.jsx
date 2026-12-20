@@ -2486,4 +2486,183 @@ describe('JobsPage — job listing & application contract', () => {
     await screen.findByRole('button', { name: /submit application/i })
     expect(countResumeGets()).toBe(1)
   })
+
+  it('reversibly saves and unsaves an external catalog job from Quick View via recommendations, updates Saved tab, and preserves tracker badge', async () => {
+    const externalJob = {
+      id: 99,
+      title: 'Frontend Software Engineer',
+      company: 'Stripe',
+      location_city: 'Bengaluru',
+      work_type: 'hybrid',
+      description: 'Build Core Payments UI.',
+      required_skills: [{ name: 'React' }],
+      source_type: 'external',
+      experience_tier: 'intern',
+      apply_url: 'https://stripe.com/jobs/99',
+      user_status: 'in_progress',
+    }
+    let serverSaved = false
+
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({
+          data: { applications: [{ id: 501, job_id: 99, status: 'in_progress' }] },
+        })
+      }
+      if (url === '/api/student/applicant') {
+        return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      }
+      if (url === '/api/student/profile') {
+        return Promise.resolve({ data: { personal_info: { location: 'Bengaluru, India' }, skills: ['React'] } })
+      }
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 50 } })
+      }
+      if (url === '/api/student/saved-searches') {
+        return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      }
+      if (url === '/api/job/99') {
+        return Promise.resolve({
+          data: {
+            job: externalJob,
+            employer: { id: 3, company_name: 'Stripe' },
+            recommendation_state: { is_saved: serverSaved, is_dismissed: false, status: serverSaved ? 'recommended' : null },
+          },
+        })
+      }
+      if (url.startsWith('/api/recommendations/')) {
+        const savedList = serverSaved
+          ? [{ job: externalJob, match_score: 0.92, is_saved: true, status: 'recommended', match_factors: [] }]
+          : []
+        if (url.includes('saved_only=true')) {
+          return Promise.resolve({ data: { recommended: savedList, more_matches: [], saved_count: savedList.length } })
+        }
+        // Initially external job is only in the catalog (/api/jobs), absent from recommendations
+        return Promise.resolve({
+          data: { recommended: [recommendation], more_matches: [], saved_count: serverSaved ? 1 : 0 },
+        })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job, externalJob], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    api.patch.mockImplementation((url, body) => {
+      if (url === '/api/recommendations/7/jobs/99/save') {
+        serverSaved = Boolean(body?.is_saved)
+        return Promise.resolve({
+          data: {
+            job_id: 99,
+            is_saved: serverSaved,
+            status: 'recommended',
+            is_dismissed: false,
+            saved_count: serverSaved ? 1 : 0,
+          },
+        })
+      }
+      return Promise.reject(new Error(`unexpected PATCH ${url}`))
+    })
+
+    renderJobs()
+
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    // Tracker status badge ("In Progress") renders separately from bookmark state
+    expect(screen.getByText('In Progress')).toBeInTheDocument()
+
+    // Open Quick View for the external job
+    const externalCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(externalCard).getByRole('button', { name: /quick view/i }))
+
+    const dialog = await screen.findByRole('dialog', { name: /frontend software engineer/i })
+    const quickViewSaveBtn = within(dialog).getByRole('button', { name: /^save job$/i })
+    expect(quickViewSaveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Save from Quick View
+    await userEvent.click(quickViewSaveBtn)
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/99/save',
+        { is_saved: true }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/99/application', expect.anything())
+
+    const quickViewSavedBtn = await within(dialog).findByRole('button', { name: /^saved$/i })
+    expect(quickViewSavedBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tab', { name: /saved \(1\)/i })).toBeInTheDocument()
+    // Card bookmark button stays in sync
+    expect(within(externalCard).getByRole('button', { name: /remove from saved jobs/i })).toHaveAttribute('aria-pressed', 'true')
+    // Application tracker badge remains intact
+    expect(within(externalCard).getByText('In Progress')).toBeInTheDocument()
+
+    // Close Quick View and switch to the Saved (1) tab
+    await userEvent.click(within(dialog).getByRole('button', { name: /^close$/i }))
+    await userEvent.click(screen.getByRole('tab', { name: /saved \(1\)/i }))
+
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+    expect(screen.queryByText('React Developer')).not.toBeInTheDocument()
+
+    // Reopen Quick View from Saved tab and unsave reversibly
+    const savedCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(savedCard).getByRole('button', { name: /quick view/i }))
+    const savedDialog = await screen.findByRole('dialog', { name: /frontend software engineer/i })
+    await userEvent.click(within(savedDialog).getByRole('button', { name: /^saved$/i }))
+
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/99/save',
+        { is_saved: false }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/99/application', expect.anything())
+    expect(await within(savedDialog).findByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+
+    await userEvent.click(within(savedDialog).getByRole('button', { name: /^close$/i }))
+    expect(screen.queryByText('Frontend Software Engineer')).not.toBeInTheDocument()
+  })
+
+  it('rolls back optimistic save for an external catalog job absent from recommendations on failure', async () => {
+    const externalJob = {
+      id: 99,
+      title: 'Frontend Software Engineer',
+      company: 'Stripe',
+      location_city: 'Bengaluru',
+      work_type: 'hybrid',
+      description: 'Build Core Payments UI.',
+      required_skills: [{ name: 'React' }],
+      source_type: 'external',
+      apply_url: 'https://stripe.com/jobs/99',
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/student/applications/jobs') return Promise.resolve({ data: { applications: [] } })
+      if (url === '/api/student/applicant') return Promise.resolve({ data: { id: 7, location_city: 'bengaluru' } })
+      if (url === '/api/student/profile') return Promise.resolve({ data: { personal_info: { location: 'Bengaluru' } } })
+      if (url === '/api/credits/balance') return Promise.resolve({ data: { current_credits: 50 } })
+      if (url === '/api/student/saved-searches') return Promise.resolve({ data: { saved_searches: [], limit: 10 } })
+      if (url.startsWith('/api/recommendations/')) {
+        return Promise.resolve({ data: { recommended: [recommendation], more_matches: [], saved_count: 0 } })
+      }
+      if (url.startsWith('/api/jobs')) {
+        return Promise.resolve({ data: { jobs: [job, externalJob], total: 2 } })
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch.mockRejectedValueOnce({
+      response: { status: 500, data: { detail: 'Bookmark service unavailable' } },
+    })
+
+    renderJobs()
+    expect(await screen.findByText('Frontend Software Engineer')).toBeInTheDocument()
+
+    const externalCard = screen.getByText('Frontend Software Engineer').closest('.surface-card')
+    await userEvent.click(within(externalCard).getByRole('button', { name: /^save job$/i }))
+
+    expect(await screen.findByText('Bookmark service unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /saved \(0\)/i })).toBeInTheDocument()
+    expect(within(externalCard).getByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+  })
 })

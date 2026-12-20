@@ -805,4 +805,94 @@ describe('JobDetailsPage — practice-interview bridge', () => {
     expect(await screen.findByText('Student accounts only')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /apply for this position/i })).not.toBeInTheDocument()
   })
+
+  it('reversibly saves and unsaves an external job via recommendation bookmarks without patching /application', async () => {
+    seedStudentSession()
+    const externalJobPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://stripe.com/jobs/5',
+        experience_tier: 'intern',
+      },
+      application: { id: 91, job_id: 5, status: 'in_progress' },
+      recommendation_state: { is_saved: false, is_dismissed: false, status: null },
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) {
+        return Promise.resolve({ data: { applications: [{ id: 91, job_id: 5, status: 'in_progress' }] } })
+      }
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+    api.patch
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: true, status: 'recommended', is_dismissed: false, saved_count: 1 },
+      })
+      .mockResolvedValueOnce({
+        data: { job_id: 5, is_saved: false, status: 'recommended', is_dismissed: false, saved_count: 0 },
+      })
+
+    renderDetails()
+
+    // Even with an in_progress tracker row, Save Job derives from recommendation_state.is_saved
+    const saveBtn = await screen.findByRole('button', { name: /^save job$/i })
+    expect(saveBtn).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(saveBtn)
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/save',
+        { is_saved: true }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/5/application', expect.anything())
+
+    const savedBtn = await screen.findByRole('button', { name: /^saved$/i })
+    expect(savedBtn).toHaveAttribute('aria-pressed', 'true')
+
+    // Clicking Saved reversibly unsaves the external job
+    await userEvent.click(savedBtn)
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith(
+        '/api/recommendations/7/jobs/5/save',
+        { is_saved: false }
+      )
+    })
+    expect(api.patch).not.toHaveBeenCalledWith('/api/jobs/5/application', expect.anything())
+    expect(await screen.findByRole('button', { name: /^save job$/i })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('asks a student without an uploaded resume to upload one first when saving an external job', async () => {
+    sessionStorage.setItem('_secure_user', enc({ id: 5, email: 's@x.com', role: 'student' }))
+    sessionStorage.setItem('_secure_token', enc('tok'))
+    sessionStorage.setItem('_secure_login_time', enc(Date.now()))
+    // No db_applicant_id and /api/student/applicant returns 404 (no resume uploaded yet)
+    const externalJobPayload = {
+      ...jobPayload,
+      job: {
+        ...jobPayload.job,
+        source_type: 'external',
+        apply_url: 'https://stripe.com/jobs/5',
+      },
+      recommendation_state: null,
+    }
+    api.get.mockImplementation((url) => {
+      if (url === '/api/job/5') return Promise.resolve({ data: externalJobPayload })
+      if (url.startsWith('/api/student/applications/jobs')) return applicationsEmpty()
+      if (url.startsWith('/api/student/profile')) return Promise.resolve({ data: { skills: [] } })
+      if (url === '/api/student/applicant') return Promise.reject({ response: { status: 404 } })
+      return Promise.reject(new Error(`unexpected GET ${url}`))
+    })
+
+    renderDetails()
+
+    const saveBtn = await screen.findByRole('button', { name: /^save job$/i })
+    await userEvent.click(saveBtn)
+
+    expect(await screen.findByText('Please upload your resume first to save jobs.')).toBeInTheDocument()
+    expect(api.patch).not.toHaveBeenCalled()
+  })
 })
