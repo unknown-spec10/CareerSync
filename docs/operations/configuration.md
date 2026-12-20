@@ -1,7 +1,7 @@
 # Configuration
 
 Every setting this build reads, its default, and what changes when you set it. The list is
-complete for `backend/app/config.py` (71 pydantic fields) plus the handful of variables that
+complete for `backend/app/config.py` (75 pydantic fields) plus the handful of variables that
 are read straight from the environment by other modules.
 
 This checkout is the **demo profile**: one Cloud Run instance, a SQLite file copied to `/tmp`,
@@ -111,6 +111,17 @@ in-memory SQLite stub). Test-only.
 | `ALLOW_DEMO_PLAN_SWITCHING` | `False` | Opt-in flag for self-service demo plan switching (`POST /api/credits/upgrade` and `POST /api/credits/downgrade`). Disabled by default; the committed Cloud Run demo config sets it to `true`, while production deployments must opt in deliberately. Upgrade top-ups are still capped to one per weekly refill window. |
 | `ADMIN_EMAIL` | `(empty)` | With `ADMIN_PASSWORD`, seeds one verified, active `admin` user at startup (`backend/app/admin_seed.py`). Both empty → no seeding. An existing user with that email is left untouched, so changing the password here does not rotate it. |
 | `ADMIN_PASSWORD` | `(empty)` | Plaintext in the environment, hashed with bcrypt at seeding, never logged. Seeding failures are logged as a warning and do not block startup. |
+
+---
+
+## Billing (Stripe)
+
+| Variable | Default | Effect / why you'd change it |
+|---|---|---|
+| `STRIPE_SECRET_KEY` | `(empty)` | `[degrades]` Stripe API secret key used by `POST /api/billing/checkout-session` and `POST /api/billing/portal-session`. When unset, `checkout_enabled` and `portal_enabled` are `False`. Whitespace is trimmed at import. |
+| `STRIPE_WEBHOOK_SECRET` | `(empty)` | `[degrades]` Signing secret (`whsec_...`) used by `POST /api/billing/webhook` to verify `Stripe-Signature` headers with HMAC-SHA256. Whitespace is trimmed at import. |
+| `STRIPE_PRO_PRICE_ID` | `(empty)` | Stripe recurring Price ID (`price_...`) for the Practice Pro subscription checkout flow. Whitespace is trimmed at import. |
+| `STRIPE_CREDIT_PACKS` | `(empty)` | Optional JSON mapping or array defining one-time credit packs (`price_id`, `credits`, `label`, `price_display`) offered on `/dashboard/upgrade`. |
 
 ---
 

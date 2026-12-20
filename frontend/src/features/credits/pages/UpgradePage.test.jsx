@@ -12,12 +12,22 @@ vi.mock('../../../shared/api/api', () => ({
 
 import api from '../../../shared/api/api'
 
-function renderUpgrade() {
+function renderUpgrade(initialEntries = ['/dashboard/upgrade']) {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <UpgradePage />
     </MemoryRouter>
   )
+}
+
+const DEMO_FREE_BALANCE = {
+  is_premium: false,
+  current_credits: 60,
+  weekly_limit: 60,
+  checkout_enabled: false,
+  portal_enabled: false,
+  demo_switching_enabled: true,
+  credit_packs: [],
 }
 
 describe('UpgradePage — honest plan surface', () => {
@@ -25,14 +35,14 @@ describe('UpgradePage — honest plan surface', () => {
     vi.clearAllMocks()
     clearQueryCache()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    api.get.mockResolvedValue({ data: { is_premium: false, current_credits: 60 } })
+    api.get.mockResolvedValue({ data: DEMO_FREE_BALANCE })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('states that switching plans is a demo action with no payment', async () => {
+  it('states that switching plans is a demo action with no payment when demo_switching_enabled is true', async () => {
     renderUpgrade()
 
     await screen.findByText(/60 weekly practice credits/i)
@@ -40,6 +50,110 @@ describe('UpgradePage — honest plan surface', () => {
       screen.getByText(/switching plans is instant and takes no payment/i)
     ).toBeInTheDocument()
     expect(screen.getByText(/no card details are collected/i)).toBeInTheDocument()
+  })
+
+  it('shows a billing-unavailable state with no demo button when neither Stripe nor demo switching is enabled', async () => {
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: false,
+        current_credits: 60,
+        weekly_limit: 60,
+        checkout_enabled: false,
+        portal_enabled: false,
+        demo_switching_enabled: false,
+        credit_packs: [],
+      },
+    })
+    renderUpgrade()
+
+    await screen.findByText(/self-service billing and plan upgrades are not configured/i)
+    expect(screen.queryByText(/switching plans is instant/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /activate pro \(demo\)/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /billing currently unavailable/i })).toBeDisabled()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('renders live Stripe Checkout buttons for Practice Pro and credit packs when checkout_enabled is true', async () => {
+    const user = userEvent.setup()
+    const assignMock = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign: assignMock },
+    })
+
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: false,
+        current_credits: 60,
+        weekly_limit: 60,
+        checkout_enabled: true,
+        portal_enabled: false,
+        demo_switching_enabled: false,
+        credit_packs: [
+          { id: 'pack_50', label: '50 Credit Pack', credits: 50, price_display: '$5' },
+          { id: 'pack_150', label: '150 Credit Pack', credits: 150, price_display: '$12' },
+        ],
+      },
+    })
+    api.post
+      .mockResolvedValueOnce({
+        data: { url: 'https://checkout.stripe.com/c/pay/cs_pro', session_id: 'cs_pro' },
+      })
+      .mockResolvedValueOnce({
+        data: { url: 'https://checkout.stripe.com/c/pay/cs_pack', session_id: 'cs_pack' },
+      })
+
+    renderUpgrade()
+
+    const proBtn = await screen.findByRole('button', { name: /upgrade to practice pro/i })
+    expect(screen.queryByText(/demo build/i)).not.toBeInTheDocument()
+    expect(screen.getByText('50 Credit Pack')).toBeInTheDocument()
+    expect(screen.getByText('$5')).toBeInTheDocument()
+
+    await user.click(proBtn)
+    expect(api.post).toHaveBeenCalledWith('/api/billing/checkout-session', {
+      mode: 'subscription',
+    })
+    expect(assignMock).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_pro')
+
+    await user.click(screen.getByRole('button', { name: /buy 50 credits/i }))
+    expect(api.post).toHaveBeenCalledWith('/api/billing/checkout-session', {
+      mode: 'payment',
+      pack_id: 'pack_50',
+    })
+    expect(assignMock).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_pack')
+  })
+
+  it('renders a Manage billing portal button for Pro subscribers when portal_enabled is true', async () => {
+    const user = userEvent.setup()
+    const assignMock = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign: assignMock },
+    })
+
+    api.get.mockResolvedValueOnce({
+      data: {
+        is_premium: true,
+        current_credits: 300,
+        weekly_limit: 300,
+        checkout_enabled: true,
+        portal_enabled: true,
+        demo_switching_enabled: false,
+        credit_packs: [],
+      },
+    })
+    api.post.mockResolvedValueOnce({
+      data: { url: 'https://billing.stripe.com/p/session/bps_1', session_id: 'bps_1' },
+    })
+
+    renderUpgrade()
+
+    const portalBtn = await screen.findByRole('button', { name: /^manage billing$/i })
+    await user.click(portalBtn)
+
+    expect(api.post).toHaveBeenCalledWith('/api/billing/portal-session')
+    expect(assignMock).toHaveBeenCalledWith('https://billing.stripe.com/p/session/bps_1')
   })
 
   it('does not advertise an enterprise tier or a sales path that does not exist', async () => {
@@ -54,14 +168,12 @@ describe('UpgradePage — honest plan surface', () => {
     renderUpgrade()
 
     await screen.findByText(/60 weekly practice credits/i)
-    // Coding-question evaluation and micro-practice sessions were removed from
-    // the backend; the pricing copy must not sell them.
     expect(screen.queryByText(/coding question/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/micro-session/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/priority llm/i)).not.toBeInTheDocument()
   })
 
-  it('wires Pro activation to the live endpoint and reports the returned allowance', async () => {
+  it('wires demo Pro activation to the live endpoint and reports the returned allowance', async () => {
     const user = userEvent.setup()
     api.post.mockResolvedValueOnce({
       data: { is_premium: true, current_credits: 250, weekly_limit: 250 },
@@ -71,8 +183,6 @@ describe('UpgradePage — honest plan surface', () => {
     await user.click(await screen.findByRole('button', { name: /activate pro \(demo\)/i }))
 
     expect(api.post).toHaveBeenCalledWith('/api/credits/upgrade')
-    // The amount comes from the response, not from a hardcoded string: a
-    // response of 250 must never be reported as the old 300.
     expect(
       await screen.findByText(/pro plan activated \(demo\)\. weekly credits refilled to 250/i)
     ).toBeInTheDocument()
@@ -81,10 +191,11 @@ describe('UpgradePage — honest plan surface', () => {
 
   it('invalidates the shared credits cache so the layout wallet picks up the new plan', async () => {
     const user = userEvent.setup()
-    // First read: free. The read issued after invalidate: pro.
     api.get
-      .mockResolvedValueOnce({ data: { is_premium: false, current_credits: 60 } })
-      .mockResolvedValue({ data: { is_premium: true, current_credits: 300, weekly_limit: 300 } })
+      .mockResolvedValueOnce({ data: DEMO_FREE_BALANCE })
+      .mockResolvedValue({
+        data: { ...DEMO_FREE_BALANCE, is_premium: true, current_credits: 300, weekly_limit: 300 },
+      })
     api.post.mockResolvedValueOnce({
       data: { is_premium: true, current_credits: 300, weekly_limit: 300 },
     })
@@ -94,9 +205,7 @@ describe('UpgradePage — honest plan surface', () => {
 
     const balanceReads = () =>
       api.get.mock.calls.filter(([url]) => url === '/api/credits/balance').length
-    // invalidate('credits') revalidates the shared entry for every consumer.
     await waitFor(() => expect(balanceReads()).toBe(2))
-    // The page itself renders the revalidated plan, not a stale snapshot.
     expect(await screen.findByRole('button', { name: /pro plan activated/i })).toBeInTheDocument()
   })
 
@@ -118,8 +227,6 @@ describe('UpgradePage — honest plan surface', () => {
       await Promise.resolve()
     })
 
-    // The 402 detail is the only channel for this failure — one toast, no
-    // duplicate inline copy — and the button comes back from processing.
     const notice = await screen.findByText('Upgrade unavailable in this demo')
     expect(screen.getAllByText('Upgrade unavailable in this demo')).toHaveLength(1)
     expect(notice.closest('.toast-item')).not.toBeNull()
@@ -134,11 +241,13 @@ describe('UpgradePage — honest plan surface', () => {
     expect(caps).toHaveLength(2)
   })
 
-  it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading', async () => {
+  it('requires explicit ConfirmDialog confirmation showing exact forfeited credits before downgrading in demo mode', async () => {
     const user = userEvent.setup()
     api.get
-      .mockResolvedValueOnce({ data: { is_premium: true, current_credits: 240, weekly_limit: 300 } })
-      .mockResolvedValue({ data: { is_premium: false, current_credits: 60, weekly_limit: 60 } })
+      .mockResolvedValueOnce({
+        data: { ...DEMO_FREE_BALANCE, is_premium: true, current_credits: 240, weekly_limit: 300 },
+      })
+      .mockResolvedValue({ data: DEMO_FREE_BALANCE })
     api.post.mockResolvedValueOnce({
       data: { is_premium: false, current_credits: 60, weekly_limit: 60 },
     })
@@ -147,7 +256,6 @@ describe('UpgradePage — honest plan surface', () => {
     const switchBtn = await screen.findByRole('button', { name: /switch to free tier/i })
     await user.click(switchBtn)
 
-    // Clicking Switch to Free Tier must NOT downgrade immediately.
     expect(api.post).not.toHaveBeenCalled()
 
     const dialog = await screen.findByRole('dialog')
@@ -155,12 +263,10 @@ describe('UpgradePage — honest plan surface', () => {
     expect(dialog).toHaveTextContent(/caps your balance at 60 credits/i)
     expect(dialog).toHaveTextContent(/you will immediately lose 180 credits \(from 240 to 60\)/i)
 
-    // Cancelling leaves the plan unchanged and never posts.
     await user.click(screen.getByRole('button', { name: /keep practice pro/i }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
 
-    // Re-opening and confirming calls POST /api/credits/downgrade.
     await user.click(switchBtn)
     await screen.findByRole('dialog')
     await user.click(screen.getByRole('button', { name: /confirm downgrade/i }))
@@ -179,7 +285,9 @@ describe('UpgradePage — honest plan surface', () => {
   })
 
   it('de-emphasizes the Free Tier card with an opaque sunken surface instead of opacity for Pro users', async () => {
-    api.get.mockResolvedValueOnce({ data: { is_premium: true, current_credits: 300, weekly_limit: 300 } })
+    api.get.mockResolvedValueOnce({
+      data: { ...DEMO_FREE_BALANCE, is_premium: true, current_credits: 300, weekly_limit: 300 },
+    })
     renderUpgrade()
 
     const freeHeading = await screen.findByRole('heading', { name: /free student/i })
@@ -248,7 +356,7 @@ describe('UpgradePage — honest plan surface', () => {
       .mockRejectedValueOnce({
         response: { status: 500, data: { detail: 'Credit service unavailable' } },
       })
-      .mockResolvedValueOnce({ data: { is_premium: false, current_credits: 60 } })
+      .mockResolvedValueOnce({ data: DEMO_FREE_BALANCE })
 
     renderUpgrade()
 

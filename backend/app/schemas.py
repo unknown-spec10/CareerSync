@@ -669,6 +669,15 @@ class LearningPathSummary(BaseModel):
 # ============================================================
 
 
+class CreditPackOption(BaseModel):
+    """Configured one-time credit pack available for purchase"""
+
+    id: str
+    label: str
+    credits: int
+    price_display: str | None = None
+
+
 class CreditAccountResponse(BaseModel):
     """Credit account summary"""
 
@@ -683,6 +692,11 @@ class CreditAccountResponse(BaseModel):
     usage_this_week: dict[str, int]
     limits: dict[str, int]
     costs: dict[str, int]
+    checkout_enabled: bool = False
+    portal_enabled: bool = False
+    demo_switching_enabled: bool = False
+    subscription_status: str | None = None
+    credit_packs: list[CreditPackOption] = Field(default_factory=list)
 
 
 class CreditTransactionResponse(BaseModel):
@@ -697,6 +711,46 @@ class CreditTransactionResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CreditTransactionLedgerItem(CreditTransactionResponse):
+    """Credit transaction log entry with optional billing receipt link"""
+
+    receipt_url: str | None = None
+
+
+class CreditTransactionSummary(BaseModel):
+    """Server-aggregated lifetime totals across the account's full credit ledger"""
+
+    total_spent: int = 0
+    total_refilled: int = 0
+    total_bonuses: int = 0
+    total_refunded: int = 0
+
+
+class CreditTransactionLedgerResponse(BaseModel):
+    """Paginated credit transaction ledger with server-side lifetime totals"""
+
+    items: list[CreditTransactionLedgerItem]
+    total_count: int
+    skip: int
+    limit: int
+    has_more: bool
+    summary: CreditTransactionSummary
+
+
+class BillingCheckoutRequest(BaseModel):
+    """Request to create a hosted Stripe Checkout session"""
+
+    mode: Literal["subscription", "payment"] = "subscription"
+    pack_id: str | None = Field(default=None, max_length=64)
+
+
+class BillingSessionResponse(BaseModel):
+    """Hosted Stripe Checkout or Customer Portal redirect session"""
+
+    url: str
+    session_id: str
 
 
 class AdminCreditAdjustment(BaseModel):

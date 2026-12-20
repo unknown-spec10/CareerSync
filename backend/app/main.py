@@ -36,6 +36,7 @@ from .live_interview.router import router as live_interview_router
 from .routers.admin import router as admin_router
 from .routers.applications import router as applications_router
 from .routers.auth import router as auth_router
+from .routers.billing import router as billing_router
 from .routers.credits import router as credits_router
 from .routers.deps import (
     _clear_code_attempts as _clear_code_attempts,
@@ -261,6 +262,7 @@ app.include_router(jobs_router)
 app.include_router(applications_router)
 app.include_router(recommendations_router)
 app.include_router(credits_router)
+app.include_router(billing_router)
 app.include_router(misc_router)
 app.include_router(media_router)
 app.include_router(admin_router)

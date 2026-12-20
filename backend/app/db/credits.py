@@ -58,9 +58,14 @@ class CreditAccount(Base):
         Integer, default=60, nullable=False
     )  # Configurable by admin
 
-    # Premium status
+    # Premium status & Stripe billing linkage
     is_premium: Mapped[bool | None] = mapped_column(Boolean, default=False)
     premium_expires_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
+    subscription_status: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     # Admin adjustments
     admin_bonus_credits: Mapped[int | None] = mapped_column(
