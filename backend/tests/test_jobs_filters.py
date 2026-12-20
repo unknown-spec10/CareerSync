@@ -33,7 +33,7 @@ def env():
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    db = sessionmaker(autoflush=False, bind=engine)()
 
     student = User(
         id=101,
