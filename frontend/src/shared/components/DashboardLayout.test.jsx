@@ -351,7 +351,7 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(profileLink).toHaveAccessibleName('sam@example.com student , Profile settings')
   })
 
-  it('exposes unread notification count on the header bell and clears it on open', async () => {
+  it('exposes unread notification count on the header bell, preserves it on open, and clears it on Mark read', async () => {
     mockServer({ credits: { current_credits: 10, weekly_limit: 60 } })
     renderLayout()
 
@@ -360,6 +360,12 @@ describe('DashboardLayout — shared credit wallet (P1-24)', () => {
     expect(bell).toHaveAttribute('aria-expanded', 'false')
 
     await act(async () => bell.click())
+    // Opening the popover preserves unread state so students can scan new alerts
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument()
+
+    const panel = document.getElementById('notifications-panel')
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    await act(async () => markReadBtn.click())
     expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
   })
 
@@ -512,6 +518,10 @@ describe('DashboardLayout — notifications and fallbacks', () => {
 
     const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     await act(async () => bell.click())
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBeNull()
+
+    const panel = document.getElementById('notifications-panel')
+    await act(async () => within(panel).getByRole('button', { name: /mark read/i }).click())
     expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:101')
   })
 
@@ -569,12 +579,17 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
-    expect(within(panel).getByRole('button', { name: /interview today/i })).toHaveTextContent(
-      'Frontend Engineer at Stripe'
-    )
-    expect(within(panel).getByRole('button', { name: /interview tomorrow/i })).toHaveTextContent(
-      'SWE Intern at Figma'
-    )
+    const todayRow = within(panel).getByRole('button', { name: /interview today/i })
+    const tomorrowRow = within(panel).getByRole('button', { name: /interview tomorrow/i })
+    const scheduledRow = within(panel).getByRole('button', { name: /interview scheduled/i })
+    expect(todayRow).toHaveTextContent('Frontend Engineer at Stripe')
+    expect(tomorrowRow).toHaveTextContent('SWE Intern at Figma')
+    // Unread reminders use tinted surface and bold title; already-seen notice uses read styling.
+    expect(todayRow).toHaveClass('bg-primary-50/70')
+    expect(scheduledRow).toHaveClass('bg-transparent')
+    expect(scheduledRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
+
+    await act(async () => within(panel).getByRole('button', { name: /mark read/i }).click())
     expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe(
       `interview-reminder:201:today:${formatYmd(todayDate)}|interview-reminder:202:tomorrow:${formatYmd(tomorrowDate)}|interviewing-status:203`
     )
@@ -695,8 +710,11 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
     expect(bell.querySelector('.bg-error')).toBeInTheDocument()
 
-    // Opening the bell marks the current stable fingerprint seen in localStorage.
+    // Opening the bell preserves unread state; clicking "Mark read" persists the fingerprint.
     await act(async () => bell.click())
+    expect(bell.querySelector('.bg-error')).toBeInTheDocument()
+    const firstPanel = document.getElementById('notifications-panel')
+    await act(async () => within(firstPanel).getByRole('button', { name: /mark read/i }).click())
     expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
     expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('credits-low|interviewing-status:1')
     first.unmount()
@@ -841,7 +859,11 @@ describe('DashboardLayout — notifications and fallbacks', () => {
     const bell = screen.getByRole('button', { name: /notifications/i })
     await waitFor(() => expect(bell.querySelector('.bg-error')).toBeInTheDocument())
     await act(async () => bell.click())
+    expect(bell.querySelector('.bg-error')).toBeInTheDocument()
+    const panel = document.getElementById('notifications-panel')
+    await act(async () => within(panel).getByRole('button', { name: /mark read/i }).click())
     expect(bell.querySelector('.bg-error')).not.toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /low credits warning/i })).toBeInTheDocument()
   })
 
   it('uses email or Account fallback instead of hardcoded Alex Chen in the sidebar', async () => {
@@ -1096,7 +1118,7 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     vi.restoreAllMocks()
   })
 
-  it('merges unread job alerts into the bell popover, marks read on open, and navigates to /job/:id on click', async () => {
+  it('merges unread job alerts into the bell popover, preserves unread state on open, marks individual click read, and navigates to /job/:id', async () => {
     const alerts = [
       {
         id: 41,
@@ -1127,18 +1149,83 @@ describe('DashboardLayout — server-backed job alert notifications', () => {
     const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
     await act(async () => bell.click())
 
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/api/student/notifications/read-all')
-    )
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+    // Opening the popover must NOT mark alerts read automatically.
+    expect(api.post).not.toHaveBeenCalledWith('/api/student/notifications/read-all')
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument()
 
     const panel = document.getElementById('notifications-panel')
     const alertRow = within(panel).getByRole('button', { name: /new match: frontend engineer/i })
     expect(alertRow).toHaveTextContent('Acme Robotics')
+    expect(alertRow).toHaveClass('bg-primary-50/70')
     expect(within(panel).queryByRole('button', { name: /quota available/i })).not.toBeInTheDocument()
 
     await act(async () => alertRow.click())
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/student/notifications/41/read')
+    )
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
     expect(screen.getByTestId('current-path')).toHaveTextContent('/job/99')
+  })
+
+  it('keeps server alerts visible with read styling after Mark read even if read-all fails', async () => {
+    api.post.mockRejectedValueOnce(new Error('Network error'))
+    const alerts = [
+      {
+        id: 51,
+        job_id: 101,
+        saved_search_id: 8,
+        title: 'New match: Product Designer',
+        body: 'Northstar · remote',
+        is_read: false,
+      },
+      {
+        id: 52,
+        job_id: 102,
+        saved_search_id: 8,
+        title: 'New match: Staff Engineer',
+        body: 'Orbit · hybrid',
+        is_read: true,
+      },
+    ]
+    api.get.mockImplementation((url) => {
+      if (url === '/api/auth/me') return Promise.resolve({ data: STUDENT })
+      if (url === '/api/credits/balance') {
+        return Promise.resolve({ data: { current_credits: 60, weekly_limit: 60 } })
+      }
+      if (url === '/api/student/applications/jobs') {
+        return Promise.resolve({ data: { applications: [] } })
+      }
+      if (url === '/api/student/notifications') {
+        return Promise.resolve({ data: { notifications: alerts, unread_count: 1 } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderLayoutWithPath('/student/dashboard')
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1 unread)' })
+    await act(async () => bell.click())
+
+    const panel = document.getElementById('notifications-panel')
+    const unreadRow = within(panel).getByRole('button', { name: /product designer/i })
+    const readRow = within(panel).getByRole('button', { name: /staff engineer/i })
+    expect(unreadRow).toHaveClass('bg-primary-50/70')
+    expect(within(unreadRow).getByText('New match: Product Designer')).toHaveClass('font-semibold', 'text-ink')
+    expect(readRow).toHaveClass('bg-transparent', 'hov-surface')
+    expect(within(readRow).getByText('New match: Staff Engineer')).toHaveClass('font-normal', 'text-ink-muted')
+    expect(readRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
+
+    const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
+    await act(async () => markReadBtn.click())
+
+    expect(api.post).toHaveBeenCalledWith('/api/student/notifications/read-all')
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument()
+    // Rows stay visible and transition to read styling even when read-all rejects.
+    expect(within(panel).queryByText('No new notifications.')).not.toBeInTheDocument()
+    const afterRow = within(panel).getByRole('button', { name: /product designer/i })
+    expect(afterRow).toHaveClass('bg-transparent', 'hov-surface')
+    expect(within(afterRow).getByText('New match: Product Designer')).toHaveClass('font-normal', 'text-ink-muted')
+    expect(afterRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
   })
 
   it('does not fetch student notifications for an admin session', async () => {
@@ -1589,10 +1676,16 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     expect(within(mobileNav).getByRole('link', { name: /^recommended jobs$/i })).not.toHaveAttribute('aria-current')
   })
 
-  it('announces cleared notifications via a persistent LiveRegion inside the notifications panel while keeping focus on Mark read', async () => {
+  it('preserves notification rows with read styling and announces read state via LiveRegion while keeping focus on Mark read', async () => {
+    mockStudentServer({
+      credits: { current_credits: 10, weekly_limit: 60 },
+      applications: [
+        { application_id: 401, job_id: 12, status: 'interviewing', job_title: 'Backend Engineer' },
+      ],
+    })
     renderLayoutWithPath('/student/dashboard')
 
-    const bell = await screen.findByRole('button', { name: /notifications/i })
+    const bell = await screen.findByRole('button', { name: 'Notifications (2 unread)' })
     await act(async () => bell.click())
 
     const panel = document.getElementById('notifications-panel')
@@ -1602,25 +1695,46 @@ describe('DashboardLayout — singular detail route active navigation', () => {
     expect(liveRegion).toHaveAttribute('aria-live', 'polite')
     expect(liveRegion).toHaveTextContent('')
 
+    const warningRow = within(panel).getByRole('button', { name: /low credits warning/i })
+    const interviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
+    expect(warningRow).toHaveClass('bg-primary-50/70')
+    expect(within(warningRow).getByText('Low Credits Warning')).toHaveClass('font-semibold', 'text-ink')
+    expect(warningRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-warning')
+
+    // Clicking an individual unread derived notice marks only that item read in state & storage.
+    await act(async () => interviewRow.click())
+    expect(localStorage.getItem(`notifications-seen:${STUDENT.id}`)).toBe('interviewing-status:401')
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeInTheDocument()
+
+    // Reopen the popover and verify mixed read/unread styling before clicking Mark read.
+    await act(async () => bell.click())
+    expect(within(panel).getByRole('button', { name: /low credits warning/i })).toHaveClass('bg-primary-50/70')
+    const readInterviewRow = within(panel).getByRole('button', { name: /interview scheduled/i })
+    expect(readInterviewRow).toHaveClass('bg-transparent', 'hov-surface')
+    expect(within(readInterviewRow).getByText('Interview Scheduled')).toHaveClass('font-normal', 'text-ink-muted')
+    expect(readInterviewRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
+
     const markReadBtn = within(panel).getByRole('button', { name: /mark read/i })
     markReadBtn.focus()
     await act(async () => {
       fireEvent.click(markReadBtn)
+      await Promise.resolve()
     })
 
-    expect(liveRegion).toHaveTextContent(
-      /all notifications marked as read\.|notifications are already cleared\./i
-    )
+    expect(liveRegion).toHaveTextContent('All notifications marked as read.')
     expect(markReadBtn).toHaveFocus()
-    expect(within(panel).getByText('No new notifications.')).toBeInTheDocument()
+    expect(within(panel).queryByText('No new notifications.')).not.toBeInTheDocument()
+    const readWarningRow = within(panel).getByRole('button', { name: /low credits warning/i })
+    expect(readWarningRow).toHaveClass('bg-transparent', 'hov-surface')
+    expect(within(readWarningRow).getByText('Low Credits Warning')).toHaveClass('font-normal', 'text-ink-muted')
+    expect(readWarningRow.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-hairline-strong')
 
-    // Repeated Mark read re-announces the cleared state and keeps focus.
-    const clearedText = liveRegion.textContent
+    // Repeated Mark read announces that all notifications are already read and keeps focus.
     await act(async () => {
       fireEvent.click(markReadBtn)
       await Promise.resolve()
     })
-    expect(liveRegion).toHaveTextContent(clearedText)
+    expect(liveRegion).toHaveTextContent('All notifications are already read.')
     expect(markReadBtn).toHaveFocus()
 
     // Closing and reopening the panel resets the live-region message.

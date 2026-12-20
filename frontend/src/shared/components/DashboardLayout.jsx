@@ -409,12 +409,16 @@ export default function DashboardLayout({ children }) {
       isRead: Boolean(alert.is_read),
     }))
 
-    const list = [...alertList, ...derivedList]
     const fingerprint = notificationFingerprint(derivedList)
     notificationFingerprintRef.current = fingerprint
     const seenFingerprint = readSeenFingerprint(userId)
-    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|') : [])
-    const unreadDerivedCount = derivedList.filter((item) => !seenIds.has(item.id)).length
+    const seenIds = new Set(seenFingerprint ? seenFingerprint.split('|').filter(Boolean) : [])
+    const derivedWithRead = derivedList.map((item) => ({
+      ...item,
+      isRead: seenIds.has(item.id),
+    }))
+    const list = [...alertList, ...derivedWithRead]
+    const unreadDerivedCount = derivedWithRead.filter((item) => !item.isRead).length
     const unreadTotal = unreadDerivedCount + serverUnreadAlertsCount
 
     setNotifications(list)
@@ -448,7 +452,7 @@ export default function DashboardLayout({ children }) {
           invalidate(CACHE_KEYS.notifications)
         })
         .catch(() => {
-          // silent-ok: server read-all retries on next bell open or revalidation
+          // silent-ok: server read-all retries on next mark read or revalidation
         })
     }
   }
@@ -461,7 +465,6 @@ export default function DashboardLayout({ children }) {
   } = usePopover({
     id: 'notifications-panel',
     label: 'Notifications',
-    onOpen: markNotificationsSeen,
   })
 
   // Clear any previous status announcement when the panel opens so a repeated
@@ -481,6 +484,22 @@ export default function DashboardLayout({ children }) {
 
   const handleNotificationClick = (notif) => {
     closeNotificationsPanel({ restoreFocus: false })
+    if (!notif.isRead) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item))
+      )
+      const nextUnreadCount = Math.max(0, unreadNotificationCount - 1)
+      setUnreadNotificationCount(nextUnreadCount)
+      setHasNewNotifications(nextUnreadCount > 0)
+      if (notif.action !== 'job_alert') {
+        const currentSeen = readSeenFingerprint(userId)
+        const seenIds = new Set(currentSeen ? currentSeen.split('|').filter(Boolean) : [])
+        if (!seenIds.has(notif.id)) {
+          seenIds.add(notif.id)
+          writeSeenFingerprint(userId, Array.from(seenIds).join('|'))
+        }
+      }
+    }
     if (notif.action === 'job_alert') {
       if (!notif.isRead && notif.alertId) {
         api
@@ -833,13 +852,16 @@ export default function DashboardLayout({ children }) {
                         <button
                           type="button"
                           onClick={() => {
-                            const hadNotifications = notifications.length > 0
-                            setNotifications([])
+                            const hasUnread =
+                              notifications.some((item) => !item.isRead) || hasNewNotifications
+                            setNotifications((prev) =>
+                              prev.map((item) => (item.isRead ? item : { ...item, isRead: true }))
+                            )
                             markNotificationsSeen()
                             announceNotificationStatus(
-                              hadNotifications
+                              hasUnread
                                 ? 'All notifications marked as read.'
-                                : 'Notifications are already cleared.'
+                                : 'All notifications are already read.'
                             )
                           }}
                           className="text-[10px] text-primary-600 dark:text-primary-400 cursor-pointer font-semibold hover:underline bg-transparent border-0 p-0"
@@ -853,21 +875,30 @@ export default function DashboardLayout({ children }) {
                       ) : (
                         <div className="space-y-1">
                           {notifications.map((notif) => {
-                            const dotColor = NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info
+                            const isRead = Boolean(notif.isRead)
+                            const dotColor = isRead
+                              ? 'bg-hairline-strong'
+                              : (NOTIFICATION_DOT_COLORS[notif.type] || NOTIFICATION_DOT_COLORS.info)
+                            const rowSurface = isRead
+                              ? 'bg-transparent hov-surface'
+                              : 'bg-primary-50/70 hover:bg-primary-50 dark:bg-primary-500/15 dark:hover:bg-primary-500/25'
+                            const titleTone = isRead
+                              ? 'font-normal text-ink-muted'
+                              : 'font-semibold text-ink'
 
                             return (
                               <button
                                 key={notif.id}
                                 type="button"
                                 onClick={() => handleNotificationClick(notif)}
-                                className="w-full text-left p-2 hov-surface rounded-card flex items-start gap-sm transition-colors cursor-pointer group"
+                                className={`w-full text-left p-2 rounded-card flex items-start gap-sm transition-colors cursor-pointer group ${rowSurface}`}
                               >
                                 <span
                                   aria-hidden="true"
                                   className={`w-2 h-2 mt-1.5 rounded-pill shrink-0 ${dotColor}`}
                                 />
                                 <span className="flex-1 min-w-0">
-                                  <span className="block font-body text-caption font-semibold text-ink truncate">{notif.title}</span>
+                                  <span className={`block font-body text-caption truncate ${titleTone}`}>{notif.title}</span>
                                   <span className="block text-[11px] text-ink-muted leading-tight mt-0.5">{notif.body}</span>
                                   {notif.time && (
                                     <span className="text-[9px] text-ink-subtle block mt-1">{notif.time}</span>
