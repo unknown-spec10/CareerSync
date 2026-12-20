@@ -405,4 +405,166 @@ describe('ResumeBuilderModal', () => {
       'false'
     )
   })
+
+  it('supports education include toggles, notes edits, and reordering', async () => {
+    const user = userEvent.setup()
+    const onGenerate = vi.fn().mockResolvedValue({ ok: true })
+    const educationProp = [
+      {
+        institution: 'State University',
+        degree: 'B.S.',
+        field: 'Computer Science',
+        description: 'GPA 3.9',
+      },
+      {
+        institution: 'City College',
+        degree: 'A.S.',
+        field: 'Mathematics',
+        description: '',
+      },
+    ]
+
+    render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileEducation={educationProp}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^education$/i }))
+
+    const stateTitle = 'State University - B.S. in Computer Science'
+    const cityTitle = 'City College - A.S. in Mathematics'
+
+    // Boundary disabled states on reorder buttons
+    expect(screen.getByRole('button', { name: `Move ${stateTitle} up` })).toBeDisabled()
+    expect(screen.getByRole('button', { name: `Move ${stateTitle} down` })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: `Move ${cityTitle} up` })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: `Move ${cityTitle} down` })).toBeDisabled()
+
+    // Edit notes on the first education entry
+    const stateNotes = screen.getByLabelText(`${stateTitle} notes`)
+    await user.clear(stateNotes)
+    await user.type(stateNotes, "Dean's List, Distributed Systems TA")
+
+    // Reorder City College above State University
+    await user.click(screen.getByRole('button', { name: `Move ${cityTitle} up` }))
+    expect(screen.getByRole('button', { name: `Move ${cityTitle} up` })).toBeDisabled()
+    expect(screen.getByRole('button', { name: `Move ${stateTitle} down` })).toBeDisabled()
+
+    // Toggle City College off and verify its notes input hides
+    const cityCheckbox = screen.getByRole('checkbox', { name: cityTitle })
+    await user.click(cityCheckbox)
+    expect(cityCheckbox).not.toBeChecked()
+    expect(screen.queryByLabelText(`${cityTitle} notes`)).not.toBeInTheDocument()
+    expect(screen.getByText('1 of 2 included')).toBeInTheDocument()
+
+    // Toggle City College back on so both entries are included in the new order
+    await user.click(cityCheckbox)
+    expect(cityCheckbox).toBeChecked()
+    expect(screen.getByLabelText(`${cityTitle} notes`)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /generate & save pdf/i }))
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    const payload = onGenerate.mock.calls[0][0]
+    expect(payload.overrides.education.map((entry) => entry.institution)).toEqual([
+      'City College',
+      'State University',
+    ])
+    expect(payload.overrides.education[1].description).toBe("Dean's List, Distributed Systems TA")
+  })
+
+  it('supports certification include toggles, inline text edits, reordering, and empty states', async () => {
+    const user = userEvent.setup()
+    const onGenerate = vi.fn().mockResolvedValue({ ok: true })
+    const certsProp = ['AWS Certified Cloud Practitioner', 'CKA']
+
+    const { rerender } = render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileCertifications={certsProp}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^certifications$/i }))
+
+    // Boundary disabled states and exact aria-labels
+    expect(screen.getByRole('button', { name: 'Move certification 1 up' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move certification 1 down' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move certification 2 up' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move certification 2 down' })).toBeDisabled()
+
+    // Clicking and typing in the certification text input must NOT toggle its checkbox
+    const cert1Checkbox = screen.getByRole('checkbox', {
+      name: 'Include certification AWS Certified Cloud Practitioner',
+    })
+    const cert1Input = screen.getByLabelText('Certification 1')
+    expect(cert1Checkbox).toBeChecked()
+    await user.click(cert1Input)
+    expect(cert1Checkbox).toBeChecked()
+    await user.clear(cert1Input)
+    await user.type(cert1Input, 'AWS Solutions Architect Associate')
+    expect(cert1Checkbox).toBeChecked()
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Include certification AWS Solutions Architect Associate',
+      })
+    ).toBeChecked()
+
+    // Move certification 2 (CKA) up to position 1
+    await user.click(screen.getByRole('button', { name: 'Move certification 2 up' }))
+    expect(screen.getByLabelText('Certification 1')).toHaveValue('CKA')
+    expect(screen.getByLabelText('Certification 2')).toHaveValue(
+      'AWS Solutions Architect Associate'
+    )
+
+    // Exclude the second certification and verify its text input becomes disabled
+    const cert2Checkbox = screen.getByRole('checkbox', {
+      name: 'Include certification AWS Solutions Architect Associate',
+    })
+    await user.click(cert2Checkbox)
+    expect(cert2Checkbox).not.toBeChecked()
+    expect(screen.getByLabelText('Certification 2')).toBeDisabled()
+    expect(screen.getByText('1 of 2 included')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /generate & save pdf/i }))
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    expect(onGenerate.mock.calls[0][0].overrides.certifications).toEqual(['CKA'])
+
+    // Reopen with empty profile lists and verify empty-state copy for education & certifications
+    rerender(
+      <ResumeBuilderModal
+        isOpen={false}
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        onGenerate={onGenerate}
+      />
+    )
+    rerender(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="Backend engineer."
+        profileEducation={[]}
+        profileCertifications={[]}
+        onGenerate={onGenerate}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /^education$/i }))
+    expect(
+      screen.getByText('No education entries in your master profile yet.')
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^certifications$/i }))
+    expect(
+      screen.getByText('No certifications in your master profile yet.')
+    ).toBeInTheDocument()
+  })
 })
