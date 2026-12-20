@@ -68,6 +68,7 @@ from .jobs import (
     UserFeedback,
 )
 from .live_interview import (
+    AiGuruCoachMessage,
     LiveDebrief,
     LiveProblem,
     LiveSession,
@@ -125,6 +126,7 @@ __all__ = [
     "InterviewAnswer",
     "LearningPath",
     # live interview (Cadence engine)
+    "AiGuruCoachMessage",
     "LiveProblem",
     "LiveSession",
     "LiveTurn",

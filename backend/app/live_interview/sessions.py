@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DBSession
 
 from ..api_deps import _get_applicant, get_db
@@ -28,6 +28,7 @@ from ..core.credit_service import (
 )
 from ..core.time import utcnow
 from ..db import (
+    AiGuruCoachMessage,
     Job,
     LiveDebrief,
     LiveProblem,
@@ -40,6 +41,7 @@ from ..db import (
 from ..routers.deps import rate_limit
 from . import runner_client
 from .ai_guru import (
+    AI_GURU_COACH_MAX_HISTORY,
     ScoredSessionSummary,
     answer_ai_guru_question,
     build_practice_links,
@@ -1282,38 +1284,88 @@ def _refresh_ai_guru_profile(db: DBSession, current_user):
     return _enrich_ai_guru_profile(regenerated, scored_sessions)
 
 
+AI_GURU_COACH_MESSAGES_LIMIT = 50
+
+
+def _serialize_coach_message(msg: AiGuruCoachMessage) -> dict:
+    return {
+        "id": msg.id,
+        "role": msg.role,
+        "text": msg.text,
+        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+    }
+
+
+def _fetch_coach_messages(
+    db: DBSession, applicant_id: int, limit: int = AI_GURU_COACH_MESSAGES_LIMIT
+) -> list[dict]:
+    rows = db.scalars(
+        select(AiGuruCoachMessage)
+        .where(AiGuruCoachMessage.applicant_id == applicant_id)
+        .order_by(AiGuruCoachMessage.id.desc())
+        .limit(limit)
+    ).all()
+    return [_serialize_coach_message(row) for row in reversed(rows)]
+
+
 def _ai_guru_coach(body: AiGuruCoachRequest, db: DBSession, current_user):
     applicant = _get_applicant(current_user, db)
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Please enter a question for AI Guru.")
-    if not applicant.candidate_profile:
-        has_scored_session = (
-            db.scalars(
-                select(LiveSession.id)
-                .where(
-                    LiveSession.applicant_id == applicant.id,
-                    LiveSession.status == "ready",
-                    LiveSession.overall_score.isnot(None),
-                )
-                .limit(1)
-            ).first()
-            is not None
-        )
-        if not has_scored_session:
-            raise HTTPException(
-                status_code=400,
-                detail="Complete at least one live interview session before asking AI Guru.",
-            )
     check_ai_guru_coach_limits(applicant.id)
-    history = [{"role": t.role, "text": t.text} for t in body.history]
+    persisted_rows = db.scalars(
+        select(AiGuruCoachMessage)
+        .where(AiGuruCoachMessage.applicant_id == applicant.id)
+        .order_by(AiGuruCoachMessage.id.desc())
+        .limit(AI_GURU_COACH_MAX_HISTORY)
+    ).all()
+    if persisted_rows:
+        history = [{"role": row.role, "text": row.text} for row in reversed(persisted_rows)]
+    else:
+        history = [{"role": t.role, "text": t.text} for t in body.history]
     answer = answer_ai_guru_question(applicant.id, db, question, history=history)
     if not answer:
         raise HTTPException(
             status_code=503,
             detail="AI Guru coaching is temporarily unavailable. Please try again in a moment.",
         )
-    return {"answer": answer}
+    now = utcnow()
+    db.add_all(
+        [
+            AiGuruCoachMessage(
+                applicant_id=applicant.id,
+                role="user",
+                text=question,
+                created_at=now,
+            ),
+            AiGuruCoachMessage(
+                applicant_id=applicant.id,
+                role="assistant",
+                text=answer,
+                created_at=now,
+            ),
+        ]
+    )
+    db.commit()
+    return {
+        "answer": answer,
+        "messages": _fetch_coach_messages(db, applicant.id),
+    }
+
+
+def _get_ai_guru_coach_messages(db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    return {"messages": _fetch_coach_messages(db, applicant.id)}
+
+
+def _delete_ai_guru_coach_messages(db: DBSession, current_user):
+    applicant = _get_applicant(current_user, db)
+    result = db.execute(
+        delete(AiGuruCoachMessage).where(AiGuruCoachMessage.applicant_id == applicant.id)
+    )
+    db.commit()
+    return {"deleted": int(result.rowcount or 0), "messages": []}
 
 
 @router.get("/ai-guru")
@@ -1341,8 +1393,26 @@ def coach_ai_guru(
     db: Annotated[DBSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role("student"))],
 ):
-    """Answer a follow-up coaching question grounded in the caller's AI Guru profile."""
+    """Answer a coaching question grounded in the caller's profile and resume."""
     return _ai_guru_coach(body, db, current_user)
+
+
+@router.get("/ai-guru/coach/messages")
+def list_ai_guru_coach_messages(
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """List up to 50 chronological persisted AI Guru coaching messages for the caller."""
+    return _get_ai_guru_coach_messages(db, current_user)
+
+
+@router.delete("/ai-guru/coach/messages")
+def clear_ai_guru_coach_messages(
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """Clear all persisted AI Guru coaching messages for the caller."""
+    return _delete_ai_guru_coach_messages(db, current_user)
 
 
 @router.get("/{session_id}")
@@ -1391,3 +1461,21 @@ def coach_ai_guru_legacy(
 ):
     """Legacy-path alias of POST /api/live-interview/ai-guru/coach (same handler)."""
     return _ai_guru_coach(body, db, current_user)
+
+
+@legacy_ai_guru_router.get("/ai-guru/coach/messages")
+def list_ai_guru_coach_messages_legacy(
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """Legacy-path alias of GET /api/live-interview/ai-guru/coach/messages (same handler)."""
+    return _get_ai_guru_coach_messages(db, current_user)
+
+
+@legacy_ai_guru_router.delete("/ai-guru/coach/messages")
+def clear_ai_guru_coach_messages_legacy(
+    db: Annotated[DBSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role("student"))],
+):
+    """Legacy-path alias of DELETE /api/live-interview/ai-guru/coach/messages (same handler)."""
+    return _delete_ai_guru_coach_messages(db, current_user)

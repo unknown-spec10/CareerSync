@@ -678,9 +678,14 @@ def enrich_technical_skills(
 
 
 AI_GURU_COACH_SYSTEM = """You are AI Guru, a concise, practical technical interview coach inside CareerSync.
-Ground every answer in the candidate's cumulative AI Guru profile and their latest mock interview debrief below.
-Give concrete, actionable habits, checklists, or drill ideas tailored to their actual strengths, weaknesses, and rubric scores.
+Ground every answer in the candidate's cumulative AI Guru profile, latest mock interview debrief, and parsed resume context below.
+If the candidate has no completed mock interviews yet (empty profile and debrief), give role-grounded interview prep advice tailored to their resume context (target role, skills, projects, experience) without inventing mock session scores or debrief facts.
+If neither mock interviews nor a parsed resume are available, give concise general technical interview prep advice and invite them to upload a resume or start a mock interview.
+Give concrete, actionable habits, checklists, or drill ideas tailored to their actual context.
 Keep answers focused (2-5 short bullet points or 1-2 tight paragraphs). Never invent session scores or facts not present in the context.
+
+CANDIDATE RESUME CONTEXT:
+{resume_context_json}
 
 CANDIDATE AI GURU PROFILE:
 {profile_json}
@@ -698,12 +703,28 @@ def answer_ai_guru_question(
     question: str,
     history: list[dict[str, str]] | None = None,
 ) -> str | None:
-    """Answer a follow-up coaching question grounded in the candidate's AI Guru
-    profile and latest scored debrief. Releases the DB transaction before the
-    LLM call."""
+    """Answer a coaching question grounded in the candidate's AI Guru profile,
+    latest scored debrief, and parsed resume context. Releases the DB
+    transaction before the LLM call."""
     applicant = db.scalars(select(Applicant).where(Applicant.id == applicant_id).limit(1)).first()
     if not applicant:
         return None
+
+    from ..resume.profile_view import summary_fields
+
+    fields = summary_fields(applicant.parsed_record)
+    resume_context = {
+        "has_resume": applicant.parsed_record is not None,
+        "name": applicant.display_name or fields["name"] or "Candidate",
+        "location": f"{applicant.location_city or ''}, {applicant.location_state or ''}".strip(
+            ", "
+        ),
+        "target_role": resolve_role(fields["target_role"]),
+        "experience_years": fields["experience_years"],
+        "experience_level": fields["experience_level"],
+        "skills": fields["skills"],
+        "projects": fields["projects"],
+    }
 
     profile = dict(applicant.candidate_profile or {})
     latest = db.execute(
@@ -745,6 +766,7 @@ def answer_ai_guru_question(
         return None
 
     system_prompt = AI_GURU_COACH_SYSTEM.format(
+        resume_context_json=json.dumps(resume_context)[:3000],
         profile_json=json.dumps(profile)[:6000],
         latest_debrief_json=json.dumps(latest_debrief_data)[:4000],
     )

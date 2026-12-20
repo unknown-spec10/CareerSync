@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import AiGuruPage from './AiGuruPage'
 
 vi.mock('../../../shared/api/api', () => ({
-  default: { get: vi.fn(), post: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '../../../shared/api/api'
@@ -181,6 +181,76 @@ describe('AiGuruPage — layout and naming contract', () => {
     expect(
       await within(log).findByText(/Pause for 60 seconds to verify boundary inputs/i)
     ).toBeInTheDocument()
+  })
+
+  it('renders Ask AI Guru below a compact banner in pre-mock state with pre-mock starter prompts', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/api/interview/ai-guru') {
+        return Promise.resolve({
+          data: { status: 'no_sessions', message: 'Complete at least one live interview session.' },
+        })
+      }
+      if (url === '/api/interview/ai-guru/coach/messages') {
+        return Promise.resolve({ data: { messages: [] } })
+      }
+      return Promise.resolve({ data: {} })
+    })
+
+    renderAiGuru()
+
+    expect(await screen.findByText('Unlock full session insights')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Start your first mock session/i })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Ask AI Guru' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'What should I review first for my target role?' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByPlaceholderText('Ask a question about your resume or upcoming interviews...')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear history' })).not.toBeInTheDocument()
+  })
+
+  it('hydrates saved coaching messages on mount and clears history via DELETE', async () => {
+    const user = userEvent.setup()
+    api.get.mockImplementation((url) => {
+      if (url === '/api/interview/ai-guru') {
+        return Promise.resolve({
+          data: { status: 'no_sessions', message: 'Complete at least one live interview session.' },
+        })
+      }
+      if (url === '/api/interview/ai-guru/coach/messages') {
+        return Promise.resolve({
+          data: {
+            messages: [
+              { id: 1, role: 'user', text: 'What should I review first for Backend Engineer?' },
+              { id: 2, role: 'assistant', text: 'Focus on FastAPI async patterns and SQL indexing.' },
+            ],
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.delete.mockResolvedValueOnce({ data: { deleted: 2, messages: [] } })
+
+    renderAiGuru()
+
+    expect(
+      await screen.findByText('What should I review first for Backend Engineer?')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Focus on FastAPI async patterns and SQL indexing.')
+    ).toBeInTheDocument()
+
+    const clearBtn = screen.getByRole('button', { name: 'Clear history' })
+    await user.click(clearBtn)
+
+    expect(api.delete).toHaveBeenCalledWith('/api/interview/ai-guru/coach/messages')
+    expect(
+      screen.queryByText('What should I review first for Backend Engineer?')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear history' })).not.toBeInTheDocument()
   })
 
   it('links multi-mode skill pills directly to their exact debriefs with mode badges and tooltips', async () => {

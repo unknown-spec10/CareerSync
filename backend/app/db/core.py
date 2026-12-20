@@ -171,6 +171,9 @@ class Applicant(Base):
     live_sessions: Mapped[list[LiveSession]] = relationship(
         "LiveSession", back_populates="applicant", cascade="all, delete-orphan"
     )
+    ai_guru_coach_messages: Mapped[list[AiGuruCoachMessage]] = relationship(
+        "AiGuruCoachMessage", back_populates="applicant", cascade="all, delete-orphan"
+    )
     learning_paths: Mapped[list[LearningPath]] = relationship(
         "LearningPath", back_populates="applicant", cascade="all, delete-orphan"
     )

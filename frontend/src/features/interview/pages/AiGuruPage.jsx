@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Sparkles, Award, TrendingUp, Clock, AlertTriangle, ArrowRight,
-  Shield, BrainCircuit, UserCheck, MessageSquare, Zap, BookOpen, Layers, CheckCircle,
+  Shield, BrainCircuit, UserCheck, MessageSquare, BookOpen, Layers, CheckCircle,
   RefreshCw, ChevronDown, ChevronUp,
 } from 'lucide-react'
 import api from '../../../shared/api/api'
@@ -27,6 +27,12 @@ const PATTERN_ROWS = [
 const STARTER_PROMPTS = [
   'How do I avoid rushing edge cases?',
   'What should I focus on in my next mock interview?',
+]
+
+const PRE_MOCK_STARTER_PROMPTS = [
+  'What should I review first for my target role?',
+  'How do I structure a 45-minute coding interview?',
+  'Drill me on a project from my resume',
 ]
 
 function resolvePracticeLink(practiceLinks, weakness, index) {
@@ -97,13 +103,15 @@ export default function AiGuruPage() {
   const [refreshing, setRefreshing] = useState(false)
   const refreshingRef = useRef(false)
 
-  // Session-local inline coaching chat state.
+  // Persisted inline coaching chat state.
   const [coachOpen, setCoachOpen] = useState(true)
   const [coachInput, setCoachInput] = useState('')
   const [coachMessages, setCoachMessages] = useState([])
   const [coachBusy, setCoachBusy] = useState(false)
   const [coachAnnouncement, setCoachAnnouncement] = useState('')
   const coachBusyRef = useRef(false)
+  const [clearingHistory, setClearingHistory] = useState(false)
+  const clearingHistoryRef = useRef(false)
 
   useEffect(() => {
     fetchAiGuru()
@@ -118,10 +126,19 @@ export default function AiGuruPage() {
       if (data && data.status === 'generation_failed') {
         setProfile(null)
         setError(data.message || 'AI Guru insights could not be generated right now. Please try again.')
-      } else if (data && data.status !== 'no_sessions') {
+        return
+      }
+      if (data && data.status !== 'no_sessions') {
         setProfile(data)
       } else {
         setProfile(null)
+      }
+      try {
+        const historyRes = await api.get('/api/interview/ai-guru/coach/messages')
+        const saved = historyRes?.data?.messages
+        setCoachMessages(Array.isArray(saved) ? saved : [])
+      } catch {
+        // Keep the page usable if saved thread hydration is transiently unavailable.
       }
     } catch (err) {
       // A failed read is not "no sessions": keep it visible and retryable.
@@ -166,7 +183,10 @@ export default function AiGuruPage() {
         history: nextHistory,
       })
       const answer = (res.data?.answer || '').trim()
-      if (answer) {
+      if (Array.isArray(res.data?.messages)) {
+        setCoachMessages(res.data.messages)
+        setCoachAnnouncement(answer)
+      } else if (answer) {
         setCoachMessages((prev) => [
           ...prev,
           { id: `a-${Date.now()}`, role: 'assistant', text: answer },
@@ -183,6 +203,22 @@ export default function AiGuruPage() {
     } finally {
       coachBusyRef.current = false
       setCoachBusy(false)
+    }
+  }
+
+  const handleClearHistory = async () => {
+    if (clearingHistoryRef.current || coachBusyRef.current || coachMessages.length === 0) return
+    clearingHistoryRef.current = true
+    setClearingHistory(true)
+    try {
+      await api.delete('/api/interview/ai-guru/coach/messages')
+      setCoachMessages([])
+      toast.success('Coaching history cleared.')
+    } catch (err) {
+      toast.error(getApiError(err, 'Could not clear coaching history right now.'))
+    } finally {
+      clearingHistoryRef.current = false
+      setClearingHistory(false)
     }
   }
 
@@ -204,6 +240,138 @@ export default function AiGuruPage() {
   }
 
   const practiceLinks = Array.isArray(profile?.practice_links) ? profile.practice_links : []
+  const starterPrompts = profile ? STARTER_PROMPTS : PRE_MOCK_STARTER_PROMPTS
+
+  const coachCard = (
+    <section className="surface-card p-6 md:p-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="app-section-title flex items-center gap-2">
+          <Sparkles className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+          Ask AI Guru
+        </h2>
+        <div className="flex items-center gap-3">
+          {coachMessages.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearHistory}
+              disabled={coachBusy || clearingHistory}
+              className="rounded-card px-2.5 py-1 text-caption font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors disabled:opacity-60"
+            >
+              {clearingHistory ? 'Clearing…' : 'Clear history'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCoachOpen((open) => !open)}
+            aria-expanded={coachOpen}
+            aria-controls="ai-guru-coach-panel"
+            className="inline-flex items-center gap-1 rounded-card px-2.5 py-1 text-caption font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors"
+          >
+            <span>{coachOpen ? 'Collapse' : 'Expand'}</span>
+            {coachOpen ? (
+              <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      <LiveRegion message={coachAnnouncement} />
+
+      {coachOpen && (
+        <div id="ai-guru-coach-panel" className="mt-4 space-y-4">
+          <div
+            role="log"
+            aria-label="AI Guru conversation"
+            aria-live="off"
+            className="rounded-card border border-hairline bg-surface-sunken p-4 md:p-5 space-y-4"
+          >
+            {coachMessages.length === 0 ? (
+              <p className="text-caption leading-relaxed text-ink-muted">
+                {profile
+                  ? 'Ask a follow-up grounded in your mock sessions and latest debrief.'
+                  : 'Ask a question grounded in your resume and upcoming interviews.'}
+              </p>
+            ) : (
+              coachMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  {msg.role === 'user' ? (
+                    <div className="max-w-xl rounded-card bg-primary-600 px-4 py-2.5 text-white">
+                      <p className="text-caption leading-relaxed">{msg.text}</p>
+                    </div>
+                  ) : (
+                    <div className="max-w-2xl rounded-card border border-hairline bg-surface-raised px-4 py-3.5 space-y-2">
+                      <div className="flex items-center gap-1.5 text-caption font-semibold text-ink">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
+                        <span>AI Guru</span>
+                      </div>
+                      <div className="text-caption leading-relaxed text-ink-muted">
+                        <Markdown text={msg.text} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+            {coachBusy && (
+              <div className="flex justify-start">
+                <div className="rounded-card border border-hairline bg-surface-raised px-4 py-2.5 text-caption text-ink-subtle">
+                  AI Guru is thinking…
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {starterPrompts.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                disabled={coachBusy}
+                onClick={() => void submitCoachQuestion(suggestion)}
+                className="rounded-pill border border-hairline bg-surface-sunken px-3.5 py-1.5 text-caption text-ink-muted hover:border-primary-600 hover:text-primary-600 dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors disabled:opacity-60"
+              >
+                {suggestion}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={handleCoachSubmit}
+            className="flex flex-col gap-3 sm:flex-row sm:items-center"
+          >
+            <input
+              type="text"
+              value={coachInput}
+              onChange={(e) => {
+                if (!coachBusy) setCoachInput(e.target.value)
+              }}
+              readOnly={coachBusy}
+              aria-busy={coachBusy}
+              aria-label="Ask AI Guru a follow-up question"
+              placeholder={
+                profile
+                  ? 'Ask a follow-up about your interview habits...'
+                  : 'Ask a question about your resume or upcoming interviews...'
+              }
+              className={`app-input flex-1 ${coachBusy ? 'opacity-60' : ''}`}
+            />
+            <button
+              type="submit"
+              disabled={coachBusy || !coachInput.trim()}
+              className="app-btn-primary shrink-0 px-6"
+            >
+              {coachBusy ? 'Asking…' : 'Ask'}
+            </button>
+          </form>
+        </div>
+      )}
+    </section>
+  )
 
   return (
     <div className="relative pb-8">
@@ -215,7 +383,9 @@ export default function AiGuruPage() {
             <p className="eyebrow mb-2">Interview intelligence</p>
             <h1 className="app-page-title">AI Guru</h1>
             <p className="app-page-subtitle">
-              How you interview, learned from your own mock sessions — not from a score alone.
+              {profile
+                ? 'How you interview, learned from your own mock sessions — not from a score alone.'
+                : 'Prep with AI Guru using your resume now, and unlock deeper session insights after your first mock.'}
             </p>
           </div>
           {profile && (
@@ -253,23 +423,31 @@ export default function AiGuruPage() {
             onRetry={fetchAiGuru}
           />
         ) : !profile ? (
-          <section className="mx-auto my-8 max-w-xl rounded-panel border border-dashed border-hairline-strong bg-surface-raised p-10 text-center">
-            <BrainCircuit className="mx-auto mb-4 h-12 w-12 text-primary-500/60" aria-hidden="true" />
-            <h2 className="text-title text-ink">Unlock your AI Guru</h2>
-            <p className="mx-auto mt-2 max-w-md text-caption leading-relaxed text-ink-muted">
-              Complete a mock interview and AI Guru builds a living analysis of how you explain
-              concepts, handle pressure, and work with AI — from your own sessions.
-            </p>
-            <button
-              type="button"
-              onClick={() => navigate('/dashboard/interview')}
-              className="app-btn-primary mt-6 inline-flex items-center justify-center gap-2"
-            >
-              <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Start your first mock session</span>
-              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </button>
-          </section>
+          <div className="flex flex-col gap-6">
+            <section className="flex flex-col gap-4 rounded-panel border border-dashed border-hairline-strong bg-surface-raised p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-4 sm:items-center">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card bg-primary-500/10 text-primary-600 dark:text-primary-400">
+                  <BrainCircuit className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-0.5">
+                  <h2 className="text-body font-semibold text-ink">Unlock full session insights</h2>
+                  <p className="text-caption leading-relaxed text-ink-muted">
+                    Completing a mock interview adds persona analysis, strengths, and skill trajectories.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/interview')}
+                className="app-btn-primary inline-flex shrink-0 items-center justify-center gap-2"
+              >
+                <span>Start your first mock session</span>
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            </section>
+
+            {coachCard}
+          </div>
         ) : (
           <div className="flex flex-col gap-6">
             {/* Persona */}
@@ -292,117 +470,7 @@ export default function AiGuruPage() {
             </section>
 
             {/* Inline collapsible Ask AI Guru coaching card */}
-            <section className="surface-card p-6 md:p-8">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="app-section-title flex items-center gap-2">
-                  <Sparkles className="h-5 w-5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-                  Ask AI Guru
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setCoachOpen((open) => !open)}
-                  aria-expanded={coachOpen}
-                  aria-controls="ai-guru-coach-panel"
-                  className="inline-flex items-center gap-1 rounded-card px-2.5 py-1 text-caption font-medium text-ink-muted hover:bg-surface-sunken hover:text-ink transition-colors"
-                >
-                  <span>{coachOpen ? 'Collapse' : 'Expand'}</span>
-                  {coachOpen ? (
-                    <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-
-              <LiveRegion message={coachAnnouncement} />
-
-              {coachOpen && (
-                <div id="ai-guru-coach-panel" className="mt-4 space-y-4">
-                  <div
-                    role="log"
-                    aria-label="AI Guru conversation"
-                    aria-live="off"
-                    className="rounded-card border border-hairline bg-surface-sunken p-4 space-y-3"
-                  >
-                    {coachMessages.length === 0 ? (
-                      <div className="space-y-3">
-                        <p className="text-caption leading-relaxed text-ink-muted">
-                          Ask a follow-up grounded in your mock sessions and latest debrief.
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          {STARTER_PROMPTS.map((suggestion) => (
-                            <button
-                              key={suggestion}
-                              type="button"
-                              disabled={coachBusy}
-                              onClick={() => void submitCoachQuestion(suggestion)}
-                              className="rounded-pill border border-hairline bg-surface-raised px-3 py-1.5 text-caption text-ink hover:border-primary-600 hover:text-primary-600 dark:hover:border-primary-400 dark:hover:text-primary-400 transition-colors disabled:opacity-60"
-                            >
-                              {suggestion}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      coachMessages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                        >
-                          {msg.role === 'user' ? (
-                            <div className="max-w-2xl rounded-card border border-hairline bg-surface-raised px-4 py-2.5">
-                              <p className="text-caption leading-relaxed text-ink">{msg.text}</p>
-                            </div>
-                          ) : (
-                            <div className="max-w-3xl rounded-card border border-hairline bg-surface-raised px-4 py-3 space-y-1.5">
-                              <div className="flex items-center gap-1.5 text-caption font-semibold text-ink">
-                                <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary-600 dark:text-primary-400" aria-hidden="true" />
-                                <span>AI Guru</span>
-                              </div>
-                              <div className="text-caption leading-relaxed text-ink-muted">
-                                <Markdown text={msg.text} />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ))
-                    )}
-                    {coachBusy && (
-                      <div className="flex justify-start">
-                        <div className="rounded-card border border-hairline bg-surface-raised px-4 py-2.5 text-caption text-ink-subtle">
-                          AI Guru is thinking…
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <form
-                    onSubmit={handleCoachSubmit}
-                    className="flex flex-col gap-3 sm:flex-row sm:items-center"
-                  >
-                    <input
-                      type="text"
-                      value={coachInput}
-                      onChange={(e) => {
-                        if (!coachBusy) setCoachInput(e.target.value)
-                      }}
-                      readOnly={coachBusy}
-                      aria-busy={coachBusy}
-                      aria-label="Ask AI Guru a follow-up question"
-                      placeholder="Ask a follow-up about your interview habits..."
-                      className={`app-input flex-1 ${coachBusy ? 'opacity-60' : ''}`}
-                    />
-                    <button
-                      type="submit"
-                      disabled={coachBusy || !coachInput.trim()}
-                      className="app-btn-primary shrink-0 px-6"
-                    >
-                      {coachBusy ? 'Asking…' : 'Ask'}
-                    </button>
-                  </form>
-                </div>
-              )}
-            </section>
+            {coachCard}
 
             {/* Strengths & improvement areas */}
             <section className="surface-card p-6 md:p-8">

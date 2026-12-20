@@ -320,7 +320,9 @@ def test_coach_skips_eligibility_query_when_candidate_profile_exists(env, monkey
         )
 
     assert resp.status_code == 200
-    assert resp.json() == {"answer": "Focused advice."}
+    body = resp.json()
+    assert body["answer"] == "Focused advice."
+    assert [m["role"] for m in body["messages"]] == ["user", "assistant"]
     session_queries = [s for s in statements if _is_live_sessions_select(s)]
     assert session_queries == [], (
         f"Expected zero live_sessions eligibility queries when profile exists, got: "
@@ -328,8 +330,8 @@ def test_coach_skips_eligibility_query_when_candidate_profile_exists(env, monkey
     )
 
 
-def test_coach_runs_single_limit_1_id_check_when_candidate_profile_empty(env, monkeypatch):
-    """POST /api/interview/ai-guru/coach uses a single LIMIT 1 id query when profile is empty."""
+def test_coach_runs_zero_live_session_eligibility_queries_when_profile_empty(env, monkeypatch):
+    """POST /api/interview/ai-guru/coach no longer gates on live_sessions when profile is empty."""
     from app.live_interview import sessions as live_sessions_module
 
     monkeypatch.setattr(
@@ -344,17 +346,18 @@ def test_coach_runs_single_limit_1_id_check_when_candidate_profile_empty(env, mo
         )
 
     assert resp.status_code == 200
+    assert resp.json()["answer"] == "Focused advice."
     session_queries = [s for s in statements if _is_live_sessions_select(s)]
-    assert len(session_queries) == 1
-    query = session_queries[0].lower()
-    assert "select live_sessions.id" in query
-    assert "notepad" not in query
-    assert "role_context" not in query
-    assert "limit ?" in query or "limit 1" in query
+    assert session_queries == []
 
 
-def test_coach_rejects_student_with_no_profile_and_no_sessions(env):
-    """POST /api/interview/ai-guru/coach returns 400 with a single LIMIT 1 check when ineligible."""
+def test_coach_allows_student_with_no_profile_and_no_sessions(env, monkeypatch):
+    """POST /api/interview/ai-guru/coach allows pre-mock coaching without a live_sessions gate."""
+    from app.live_interview import sessions as live_sessions_module
+
+    monkeypatch.setattr(
+        live_sessions_module, "answer_ai_guru_question", lambda *a, **k: "Pre-mock advice."
+    )
     env["state"]["user_id"] = EMPTY_STUDENT_ID
     env["db"].expire_all()
 
@@ -364,12 +367,10 @@ def test_coach_rejects_student_with_no_profile_and_no_sessions(env):
             json={"question": "Any tips?"},
         )
 
-    assert resp.status_code == 400
+    assert resp.status_code == 200
+    assert resp.json()["answer"] == "Pre-mock advice."
     session_queries = [s for s in statements if _is_live_sessions_select(s)]
-    assert len(session_queries) == 1
-    query = session_queries[0].lower()
-    assert "select live_sessions.id" in query
-    assert "limit ?" in query or "limit 1" in query
+    assert session_queries == []
 
 
 def test_answer_ai_guru_question_projects_latest_metadata_only(env, monkeypatch):
