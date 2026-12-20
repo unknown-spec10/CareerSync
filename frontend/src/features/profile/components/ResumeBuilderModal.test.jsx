@@ -405,4 +405,268 @@ describe('ResumeBuilderModal', () => {
       'false'
     )
   })
+
+  it('retains focus on boundary reorder buttons with aria-disabled and announces positions via persistent LiveRegion', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="CS junior."
+        profileExperience={[
+          { title: 'Backend Intern', company: 'Alpha', responsibilities: ['Built APIs.'] },
+          { title: 'Frontend Intern', company: 'Beta', responsibilities: ['Built UI.'] },
+        ]}
+        profileEducation={[
+          { institution: 'State University', degree: 'B.S.', field: 'CS' },
+          { institution: 'Tech Institute', degree: 'M.S.', field: 'CS' },
+        ]}
+        profileCertifications={['AWS Cloud Practitioner', 'CKA']}
+        onGenerate={vi.fn()}
+      />
+    )
+
+    const liveRegion = screen.getByRole('status')
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+    expect(liveRegion).toHaveTextContent('')
+
+    // Move second experience item up to index 0 -> button stays focused and becomes aria-disabled="true"
+    const moveExpUp = screen.getByRole('button', { name: /move frontend intern - beta up/i })
+    moveExpUp.focus()
+    await user.click(moveExpUp)
+
+    expect(moveExpUp).toHaveFocus()
+    expect(moveExpUp).not.toBeDisabled()
+    expect(moveExpUp).toHaveAttribute('aria-disabled', 'true')
+    expect(liveRegion).toHaveTextContent('Moved Frontend Intern - Beta to position 1 of 2.')
+
+    // Clicking the boundary button again is a guarded no-op and keeps focus
+    await user.click(moveExpUp)
+    expect(moveExpUp).toHaveFocus()
+    expect(liveRegion).toHaveTextContent('Moved Frontend Intern - Beta to position 1 of 2.')
+
+    // Move Education item down to last index -> button stays focused with aria-disabled="true"
+    await user.click(screen.getByRole('button', { name: /^education$/i }))
+    const moveEduDown = screen.getByRole('button', {
+      name: /move state university - b\.s\. in cs down/i,
+    })
+    moveEduDown.focus()
+    await user.click(moveEduDown)
+
+    expect(moveEduDown).toHaveFocus()
+    expect(moveEduDown).not.toBeDisabled()
+    expect(moveEduDown).toHaveAttribute('aria-disabled', 'true')
+    expect(liveRegion).toHaveTextContent('Moved State University - B.S. in CS to position 2 of 2.')
+
+    // Move Certification up to index 0 -> button stays focused with aria-disabled="true"
+    await user.click(screen.getByRole('button', { name: /^certifications$/i }))
+    const moveCertUp = screen.getByRole('button', { name: /move certification 2 up/i })
+    moveCertUp.focus()
+    await user.click(moveCertUp)
+
+    expect(moveCertUp).toHaveFocus()
+    expect(moveCertUp).not.toBeDisabled()
+    expect(moveCertUp).toHaveAttribute('aria-disabled', 'true')
+    expect(liveRegion).toHaveTextContent('Moved CKA to position 1 of 2.')
+
+    // Move second top-level section up to index 0 -> button stays focused with aria-disabled="true"
+    const moveEducationSectionUp = screen.getByRole('button', {
+      name: /move education section up/i,
+    })
+    moveEducationSectionUp.focus()
+    await user.click(moveEducationSectionUp)
+
+    expect(moveEducationSectionUp).toHaveFocus()
+    expect(moveEducationSectionUp).not.toBeDisabled()
+    expect(moveEducationSectionUp).toHaveAttribute('aria-disabled', 'true')
+    expect(liveRegion).toHaveTextContent('Moved Education section to position 1 of 6.')
+  })
+
+  it('restores focus to adjacent bullet input or Add bullet button after bullet edits and announces changes', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <ResumeBuilderModal
+        isOpen
+        onClose={vi.fn()}
+        profileSummary="CS junior."
+        profileExperience={[
+          {
+            title: 'Backend Intern',
+            company: 'Alpha',
+            responsibilities: ['First bullet', 'Second bullet', 'Third bullet'],
+          },
+        ]}
+        onGenerate={vi.fn()}
+      />
+    )
+
+    const liveRegion = screen.getByRole('status')
+
+    // Remove bullet 1 of 3 -> focus moves to the new bullet 1 ("Second bullet")
+    await user.click(
+      screen.getByRole('button', { name: /remove bullet 1 from backend intern - alpha/i })
+    )
+    const firstRemaining = screen.getByLabelText(/backend intern - alpha bullet 1/i)
+    expect(firstRemaining).toHaveValue('Second bullet')
+    expect(firstRemaining).toHaveFocus()
+    expect(liveRegion).toHaveTextContent(
+      'Removed bullet 1 from Backend Intern - Alpha. 2 bullets remaining.'
+    )
+
+    // Remove bullet 2 of 2 (last bullet) -> focus moves to previous bullet 1 ("Second bullet")
+    await user.click(
+      screen.getByRole('button', { name: /remove bullet 2 from backend intern - alpha/i })
+    )
+    const onlyRemaining = screen.getByLabelText(/backend intern - alpha bullet 1/i)
+    expect(onlyRemaining).toHaveValue('Second bullet')
+    expect(onlyRemaining).toHaveFocus()
+    expect(liveRegion).toHaveTextContent(
+      'Removed bullet 2 from Backend Intern - Alpha. 1 bullet remaining.'
+    )
+
+    // Remove final bullet -> focus moves to Add bullet button
+    await user.click(
+      screen.getByRole('button', { name: /remove bullet 1 from backend intern - alpha/i })
+    )
+    const addBulletBtn = screen.getByRole('button', { name: /add bullet/i })
+    expect(addBulletBtn).toHaveFocus()
+    expect(liveRegion).toHaveTextContent(
+      'Removed bullet 1 from Backend Intern - Alpha. No bullets remaining.'
+    )
+
+    // Add bullet -> focus moves to the newly created bullet input
+    await user.click(addBulletBtn)
+    const addedInput = screen.getByLabelText(/backend intern - alpha bullet 1/i)
+    expect(addedInput).toHaveFocus()
+    expect(liveRegion).toHaveTextContent('Added bullet 1 to Backend Intern - Alpha.')
+  })
+
+  it('keeps preview buttons focusable with aria-disabled/aria-busy and announces preview lifecycle via single persistent LiveRegion', async () => {
+    const user = userEvent.setup()
+    let resolveFirstPreview
+    let resolveSecondPreview
+    const onPreview = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstPreview = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondPreview = resolve
+          })
+      )
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = vi
+      .fn()
+      .mockReturnValueOnce('blob:live-preview-1')
+      .mockReturnValueOnce('blob:live-preview-2')
+    URL.revokeObjectURL = vi.fn()
+
+    try {
+      const { rerender } = render(
+        <ResumeBuilderModal
+          isOpen
+          onClose={vi.fn()}
+          profileSummary=""
+          onPreview={onPreview}
+          onGenerate={vi.fn()}
+        />
+      )
+
+      const liveRegion = screen.getByRole('status')
+      const previewBtn = screen.getByRole('button', { name: /^preview pdf$/i })
+
+      previewBtn.focus()
+      await user.click(previewBtn)
+
+      // Preview PDF remains focusable with aria-disabled/aria-busy, and only one role="status" exists
+      expect(previewBtn).toHaveFocus()
+      expect(previewBtn).not.toBeDisabled()
+      expect(previewBtn).toHaveAttribute('aria-disabled', 'true')
+      expect(previewBtn).toHaveAttribute('aria-busy', 'true')
+      expect(screen.getAllByRole('status')).toHaveLength(1)
+      expect(liveRegion).toHaveTextContent('Rendering dry-run PDF preview…')
+
+      // Duplicate clicks while busy are blocked
+      await user.click(previewBtn)
+      expect(onPreview).toHaveBeenCalledTimes(1)
+
+      // Resolve first preview -> persistent LiveRegion announces completion with page count
+      await act(async () => {
+        resolveFirstPreview({
+          ok: true,
+          blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+          pageCount: 2,
+        })
+        await Promise.resolve()
+      })
+
+      expect(liveRegion).toHaveTextContent('PDF preview ready: 2 pages.')
+      expect(previewBtn).not.toHaveAttribute('aria-disabled')
+      expect(previewBtn).not.toHaveAttribute('aria-busy')
+
+      // Switch back to Tailor tab and edit summary -> announces stale transition
+      await user.click(screen.getByRole('tab', { name: /1\. tailor sections/i }))
+      expect(screen.getByRole('status')).toBe(liveRegion)
+      const summaryInput = screen.getByLabelText('Tailored Summary')
+      await user.type(summaryInput, 'Updated summary')
+      expect(liveRegion).toHaveTextContent(
+        'Changes made since last preview. Refresh preview to update.'
+      )
+
+      // Switch to Preview tab and click Refresh Preview -> button stays focused and busy
+      await user.click(screen.getByRole('tab', { name: /2\. preview pdf/i }))
+      const refreshBtn = screen.getByRole('button', { name: /refresh preview/i })
+      refreshBtn.focus()
+      await user.click(refreshBtn)
+
+      expect(refreshBtn).toHaveFocus()
+      expect(refreshBtn).not.toBeDisabled()
+      expect(refreshBtn).toHaveAttribute('aria-disabled', 'true')
+      expect(refreshBtn).toHaveAttribute('aria-busy', 'true')
+      expect(liveRegion).toHaveTextContent('Rendering dry-run PDF preview…')
+
+      // Close modal while second preview is in flight -> stale response cannot overwrite status
+      rerender(
+        <ResumeBuilderModal
+          isOpen={false}
+          onClose={vi.fn()}
+          profileSummary=""
+          onPreview={onPreview}
+          onGenerate={vi.fn()}
+        />
+      )
+
+      await act(async () => {
+        resolveSecondPreview({
+          ok: true,
+          blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+          pageCount: 1,
+        })
+        await Promise.resolve()
+      })
+
+      // Reopen modal -> live status message was reset and not polluted by stale response
+      rerender(
+        <ResumeBuilderModal
+          isOpen
+          onClose={vi.fn()}
+          profileSummary=""
+          onPreview={onPreview}
+          onGenerate={vi.fn()}
+        />
+      )
+      expect(screen.getByRole('status')).toHaveTextContent('')
+    } finally {
+      URL.createObjectURL = origCreateObjectURL
+      URL.revokeObjectURL = origRevokeObjectURL
+    }
+  })
 })
