@@ -466,21 +466,26 @@ These are enforced by review, by `src/test/uiFeedback.test.js`, and by the two a
   so both directions animate; `inert` keeps the closed panel out of the tab
   order. `frontend/src/test/shellChunk.test.js` walks the static import graph from `App.jsx` and
   fails if any framer-motion export other than `MotionConfig` becomes reachable from the entry.
-- **Vendor code sits in long-lived chunks.** `frontend/vendorChunks.mjs` (wired into
-  `vite.config.mjs` as `build.rollupOptions.output.manualChunks`) splits `react` + `react-dom` +
-  `scheduler` into `vendor-react` (**142.22 kB raw / 45.57 kB gzip**), `react-router` +
-  `react-router-dom` + `@remix-run` into `vendor-router` (**21.57 / 8.03**) and `axios` into
-  `vendor-axios` (**36.28 / 14.69**). Before → after for the app-owned entry: **295.10 kB raw /
-  92.49 kB gzip → 95.27 kB raw / 25.41 kB gzip**. A deploy that only changes app code now re-hashes
-  the entry alone; the vendor URLs stay in the browser cache. `framer-motion` was deliberately never
-  a manual chunk (the entry imported its config export, so chunking the package would have made the
-  whole ~110 kB runtime an eager dependency); the package has since been removed entirely, so there
-  is no such chunk to exclude. Lucide is excluded from manual chunks to keep lazy-only icons out of
-  the eager shell; instead, `vite.config.mjs` sets `build.rollupOptions.output.experimentalMinChunkSize`
-  to `5000` bytes and marks `createLucideIcon` in `build.rollupOptions.treeshake.manualPureFunctions`
-  so Rollup 4 merges tiny side-effect-free shared chunks (per-icon modules and small helpers) and
-  eliminates sub-1 kB micro-chunk waterfalls on lazy routes. `frontend/src/test/assets.test.js` pins
-  the vendor exclusions, the minimum chunk size, and the nginx gzip threshold.
+- **Vendor and shared UI code sits in explicit long-lived chunks.** `frontend/vendorChunks.mjs`
+  (wired into `vite.config.mjs` as `build.rollupOptions.output.manualChunks`) splits core packages
+  and shared primitives into dedicated chunks: `react` + `react-dom` + `scheduler` in
+  `vendor-react`, `react-router` + `react-router-dom` + `@remix-run` in `vendor-router`, `axios` in
+  `vendor-axios`, tree-shaken `lucide-react` icons in `vendor-icons`, and shared public-facing UI
+  primitives under `frontend/src/shared/components/` in `shared-ui`. A deploy that only changes
+  route code leaves the vendor and icon URLs cached in returning browsers. Route-group shells
+  (`Navbar`, `Hero`, `Footer`, `DashboardLayout`), eager app-shell wrappers (`ProtectedRoute`,
+  `ErrorBoundary`, `LoadingTransition`), and feature drawers/modals (`CreditsDrawer`,
+  `CoverLetterComposer`, `ResumeUploadModal`, `HelpSupportModal`) stay excluded from `shared-ui` so
+  public routes never pull dashboard chrome or credits logic. `monaco-editor`,
+  `@monaco-editor/react`, and `@excalidraw/excalidraw` also remain excluded from `manualChunks` so
+  they stay behind lazy interview routes and Vite never injects them as site-wide `modulepreload`
+  links in `index.html`. Rollup's `output.experimentalMinChunkSize` and
+  `treeshake.manualPureFunctions` are intentionally not used because merging tiny shared modules
+  caused Rollup to fold icons and helpers into unrelated Monaco grammar, Excalidraw, and lazy route
+  chunks. `frontend/src/test/assets.test.js` pins the `vendorChunkFor` rules and nginx gzip
+  threshold, and `frontend/src/test/chunkGraph.test.js` builds with `--manifest` to fail if any
+  public route's static import closure pulls Monaco, Excalidraw, `credits`, or unrelated lazy
+  routes.
 - **The logo ships at the size it is drawn.** The source art was 1024×1024 / **56,168 B** and was
   used as the favicon and in eight inline brand marks drawn at 28–40 px.
   `frontend/public/logo-64.png` (**3,401 B**) is the favicon (`sizes="64x64"`) and every inline
